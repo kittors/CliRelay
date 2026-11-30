@@ -169,3 +169,37 @@ func findAuthByRef(auths []*Auth, ref string) *Auth {
 	}
 	return nil
 }
+
+// releaseBinding drops key from both the shared affinity store (if configured)
+// and the local mirror when it still points at authID.
+func (s *SessionStickySelector) releaseBinding(ctx context.Context, key, authID string) {
+	if s == nil || key == "" {
+		return
+	}
+	if store := s.deps.sessionAffinity(); store != nil && authID != "" {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		_ = store.Release(context.WithoutCancel(ctx), key, AffinityAccountRef(authID))
+	}
+	s.mu.Lock()
+	if binding := s.bindings[key]; binding != nil && (authID == "" || binding.authID == authID) {
+		delete(s.bindings, key)
+	}
+	s.mu.Unlock()
+}
+
+// releaseStickyBinding releases the sticky binding associated with key if it
+// still points at authID. Must be called without holding m.mu because shared
+// affinity release performs network I/O.
+func (m *Manager) releaseStickyBinding(ctx context.Context, key, authID string) {
+	if m == nil || key == "" {
+		return
+	}
+	m.mu.RLock()
+	sticky := m.sessionStickySelector
+	m.mu.RUnlock()
+	if sticky != nil {
+		sticky.releaseBinding(ctx, key, authID)
+	}
+}

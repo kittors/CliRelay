@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/routetrace"
@@ -40,6 +41,14 @@ type mixedExecutionScope struct {
 	// bound account found at its concurrency limit is queued on rather than
 	// failed over (selector_session_sticky_saturation.go).
 	sticky stickyPickNote
+	// sessionKey is the tenant-scoped client conversation identity used for
+	// session safety circuit breaking and account safety protection windows.
+	sessionKey string
+	// avoidAuths lists credentials this session already hit an upstream safety
+	// block on recently; selection avoids them when other healthy accounts exist
+	// and falls back once in single-account pools.
+	avoidAuths      map[string]struct{}
+	avoidedFallback bool
 }
 
 type mixedExecutionCandidate struct {
@@ -47,9 +56,10 @@ type mixedExecutionCandidate struct {
 	executor ProviderExecutor
 	provider string
 	// group is the route group the credential was picked in.
-	group   string
-	execCtx context.Context
-	execReq cliproxyexecutor.Request
+	group     string
+	stickyKey string
+	execCtx   context.Context
+	execReq   cliproxyexecutor.Request
 }
 
 func newExecutionService(manager *Manager) executionService {
@@ -150,10 +160,12 @@ func (s executionService) executeMixedOnce(ctx context.Context, providers []stri
 		}
 		releaseSlot()
 		result := Result{
-			AuthID:   candidate.auth.ID,
-			Provider: candidate.provider,
-			Model:    scope.routeModel,
-			Success:  errExec == nil,
+			AuthID:     candidate.auth.ID,
+			Provider:   candidate.provider,
+			Model:      scope.routeModel,
+			Success:    errExec == nil,
+			SessionKey: scope.sessionKey,
+			StickyKey:  candidate.stickyKey,
 		}
 		if errExec != nil {
 			if errCtx := candidate.execCtx.Err(); errCtx != nil {
@@ -249,6 +261,8 @@ func (s executionService) executeStreamMixedOnce(ctx context.Context, providers 
 				Error:      rerr,
 				RetryAfter: retryAfterFromError(errStream),
 				Headers:    headersFromError(errStream),
+				SessionKey: scope.sessionKey,
+				StickyKey:  candidate.stickyKey,
 			}
 			s.manager.MarkResult(candidate.execCtx, result)
 			s.manager.finishTracedAttempt(attempt, candidate.auth.ID, scope.routeModel, errStream, true)
@@ -261,7 +275,7 @@ func (s executionService) executeStreamMixedOnce(ctx context.Context, providers 
 		}
 
 		attempt.Streaming()
-		wrapped := s.wrapStreamResult(candidate.execCtx, candidate.auth, candidate.provider, scope.routeModel, scope.opts.SourceFormat, streamResult, releaseSlot, attempt)
+		wrapped := s.wrapStreamResult(candidate.execCtx, candidate.auth, candidate.provider, scope.routeModel, scope.sessionKey, candidate.stickyKey, scope.opts.SourceFormat, streamResult, releaseSlot, attempt)
 		wrapped.AuthID = candidate.auth.ID
 		wrapped.FailedAuthIDs = scope.failed
 		return wrapped, nil
@@ -276,12 +290,23 @@ func (s executionService) newMixedScope(providers []string, req cliproxyexecutor
 	routeModel := req.Model
 	opts = ensureRequestedModelMetadata(opts, routeModel)
 
+	sessionKey := safetySessionKeyFromOptions(opts)
+	avoidAuths, blockErr := s.manager.checkSessionSafety(sessionKey, time.Now())
+	if blockErr != nil {
+		return mixedExecutionScope{}, blockErr
+	}
+
 	scope := mixedExecutionScope{
 		providers:       providers,
 		routeModel:      routeModel,
 		opts:            opts,
 		singlePickRoute: isSinglePickRouteRequest(opts.Metadata),
 		tried:           make(map[string]struct{}),
+		sessionKey:      sessionKey,
+		avoidAuths:      avoidAuths,
+	}
+	for authID := range avoidAuths {
+		scope.tried[authID] = struct{}{}
 	}
 	applyRetryExclusions(&scope)
 	return scope, nil
@@ -396,6 +421,18 @@ func (s executionService) waitForSaturatedSlot(ctx context.Context, scope *mixed
 func (s executionService) nextMixedCandidate(ctx context.Context, scope *mixedExecutionScope, req cliproxyexecutor.Request) (*mixedExecutionCandidate, error) {
 	scope.sticky.record("")
 	auth, executor, provider, routeGroup, errPick := newSelectorService(s.manager).pickMixed(withStickyPickNote(ctx, &scope.sticky), scope.providers, scope.routeModel, scope.opts, scope.tried)
+	if errPick != nil && len(scope.avoidAuths) > 0 && !scope.avoidedFallback {
+		// In a single-account pool (or when all other accounts are unavailable),
+		// relax the soft avoidance once so the session can either recover or hit
+		// its circuit-breaker threshold; accounts already in protective cooldown
+		// remain blocked by getAvailableAuths.
+		scope.avoidedFallback = true
+		for authID := range scope.avoidAuths {
+			delete(scope.tried, authID)
+		}
+		scope.sticky.record("")
+		auth, executor, provider, routeGroup, errPick = newSelectorService(s.manager).pickMixed(withStickyPickNote(ctx, &scope.sticky), scope.providers, scope.routeModel, scope.opts, scope.tried)
+	}
 	if errPick != nil {
 		return nil, errPick
 	}
@@ -406,12 +443,13 @@ func (s executionService) nextMixedCandidate(ctx context.Context, scope *mixedEx
 	scope.tried[auth.ID] = struct{}{}
 
 	return &mixedExecutionCandidate{
-		auth:     auth,
-		executor: executor,
-		provider: provider,
-		group:    routeGroup,
-		execCtx:  s.executionContext(ctx, auth, scope.routeModel),
-		execReq:  s.rewriteRequestForAuth(req, scope.routeModel, auth),
+		auth:      auth,
+		executor:  executor,
+		provider:  provider,
+		group:     routeGroup,
+		stickyKey: scope.sticky.key,
+		execCtx:   s.executionContext(ctx, auth, scope.routeModel),
+		execReq:   s.rewriteRequestForAuth(req, scope.routeModel, auth),
 	}, nil
 }
 
@@ -437,6 +475,8 @@ func (s executionService) wrapStreamResult(
 	auth *Auth,
 	provider string,
 	routeModel string,
+	sessionKey string,
+	stickyKey string,
 	sourceFormat sdktranslator.Format,
 	streamResult *cliproxyexecutor.StreamResult,
 	releaseSlot func(),
@@ -478,6 +518,8 @@ func (s executionService) wrapStreamResult(
 					Error:      rerr,
 					RetryAfter: retryAfterFromError(chunk.Err),
 					Headers:    chunkHeaders,
+					SessionKey: sessionKey,
+					StickyKey:  stickyKey,
 				})
 				s.manager.finishTracedAttempt(attempt, streamAuth.ID, routeModel, chunk.Err, !delivered)
 			}
@@ -506,6 +548,8 @@ func (s executionService) wrapStreamResult(
 					Error:      rerr,
 					RetryAfter: retryAfterFromError(err),
 					Headers:    headers.Clone(),
+					SessionKey: sessionKey,
+					StickyKey:  stickyKey,
 				})
 				s.manager.finishTracedAttempt(attempt, streamAuth.ID, routeModel, err, !delivered)
 				if forward {
@@ -523,11 +567,13 @@ func (s executionService) wrapStreamResult(
 		}
 		if !failed {
 			s.manager.MarkResult(streamCtx, Result{
-				AuthID:   streamAuth.ID,
-				Provider: streamProvider,
-				Model:    routeModel,
-				Success:  true,
-				Headers:  headers.Clone(),
+				AuthID:     streamAuth.ID,
+				Provider:   streamProvider,
+				Model:      routeModel,
+				Success:    true,
+				Headers:    headers.Clone(),
+				SessionKey: sessionKey,
+				StickyKey:  stickyKey,
 			})
 			attempt.Finish(routetrace.Outcome{Outcome: routetrace.OutcomeSuccess})
 		}

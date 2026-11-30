@@ -82,7 +82,8 @@ func (m *Manager) PinnedAuthHeldBack(authID, model string) (bool, string) {
 	}
 	// The selector lets a credential through a non-quota block that ends this
 	// soon (earliestOptimisticCandidate), so the pinned request still runs.
-	if block.reason == blockReasonOther && !block.next.IsZero() && !block.next.After(now.Add(optimisticRetryWindow)) {
+	// Protective safety holds are never bypassed optimistically.
+	if block.reason == blockReasonOther && !accountSafetyCooldownActive(auth, now) && !block.next.IsZero() && !block.next.After(now.Add(optimisticRetryWindow)) {
 		return false, ""
 	}
 	return true, describePinBlock(block)

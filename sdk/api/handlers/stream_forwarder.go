@@ -98,7 +98,24 @@ func (h *BaseAPIHandler) ForwardStream(c *gin.Context, flusher http.Flusher, can
 			flusher.Flush()
 		case errMsg, ok := <-errs:
 			if !ok {
+				errs = nil
 				continue
+			}
+			// Drain any already-buffered data chunks before surfacing the terminal
+			// error so a select race cannot drop an upstream error event that was
+			// sent on data immediately before errMsg arrived on errs.
+		drainData:
+			for {
+				select {
+				case chunk, ok := <-data:
+					if !ok {
+						break drainData
+					}
+					writeChunk(chunk)
+					flusher.Flush()
+				default:
+					break drainData
+				}
 			}
 			if errMsg != nil {
 				terminalErr = errMsg

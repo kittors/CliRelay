@@ -62,29 +62,41 @@ func (m *Manager) cooldownPublishing() bool {
 	return m != nil && m.cooldownPublisher.Load() != nil
 }
 
-// cooldownBeforeLocked records the deadline a result is about to change.
+type cooldownBeforeSnapshot struct {
+	modelUntil   time.Time
+	accountUntil time.Time
+}
+
+// cooldownBeforeLocked records the deadlines a result is about to change.
 // Callers must hold m.mu.
-func (m *Manager) cooldownBeforeLocked(auth *Auth, result Result, now time.Time) time.Time {
+func (m *Manager) cooldownBeforeLocked(auth *Auth, result Result, now time.Time) cooldownBeforeSnapshot {
 	if !m.cooldownPublishing() || result.Success {
-		return time.Time{}
+		return cooldownBeforeSnapshot{}
 	}
-	until, _ := cooldownDeadline(auth, result.Model, now)
-	return until
+	modelUntil, _ := cooldownDeadline(auth, result.Model, now)
+	accountUntil, _ := cooldownDeadline(auth, "", now)
+	return cooldownBeforeSnapshot{modelUntil: modelUntil, accountUntil: accountUntil}
 }
 
 // cooldownNoticeLocked reports the cooldown a failed result set or extended,
 // or nil. Callers must hold m.mu.
-func (m *Manager) cooldownNoticeLocked(auth *Auth, result Result, effects resultStateEffects, before, now time.Time) *CooldownNotice {
+func (m *Manager) cooldownNoticeLocked(auth *Auth, result Result, effects resultStateEffects, before cooldownBeforeSnapshot, now time.Time) *CooldownNotice {
 	if !m.cooldownPublishing() || result.Success {
 		return nil
 	}
-	until, quota := cooldownDeadline(auth, result.Model, now)
-	if until.IsZero() || !until.After(before) {
+	noticeModel := result.Model
+	beforeUntil := before.modelUntil
+	if effects.accountWideCooldown {
+		noticeModel = ""
+		beforeUntil = before.accountUntil
+	}
+	until, quota := cooldownDeadline(auth, noticeModel, now)
+	if until.IsZero() || !until.After(beforeUntil) {
 		return nil
 	}
 	return &CooldownNotice{
 		AuthID:     auth.ID,
-		Model:      result.Model,
+		Model:      noticeModel,
 		Until:      until,
 		StatusCode: statusCodeFromResult(result.Error),
 		Reason:     effects.suspendReason,
@@ -232,8 +244,11 @@ func extendAuthCooldownLocked(auth *Auth, n CooldownNotice, until, now time.Time
 	auth.NextRetryAfter = until
 	auth.Status = StatusError
 	auth.StatusMessage = message
-	if auth.LastError == nil {
+	if auth.LastError == nil || n.Reason == CooldownReasonSafetyBlock {
 		auth.LastError = peerCooldownError(n, message)
+	}
+	if n.Reason == CooldownReasonSafetyBlock {
+		holdCredentialModelsLocked(auth, nil, auth.LastError, until, now)
 	}
 	if n.Quota {
 		auth.Quota.Exceeded = true
@@ -261,5 +276,9 @@ func peerCooldownMessage(n CooldownNotice) string {
 }
 
 func peerCooldownError(n CooldownNotice, message string) *Error {
-	return &Error{Code: "peer_cooldown", Message: message, HTTPStatus: n.StatusCode, Retryable: true}
+	code := "peer_cooldown"
+	if strings.EqualFold(strings.TrimSpace(n.Reason), CooldownReasonSafetyBlock) {
+		code = CooldownReasonSafetyBlock
+	}
+	return &Error{Code: code, Message: message, HTTPStatus: n.StatusCode, Retryable: true}
 }
