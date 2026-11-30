@@ -504,6 +504,10 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 	// wrote is whether any event of the reply reached the client; past the first
 	// one the turn cannot be placed again.
 	wrote := false
+	// terminalErrorForwarded tracks whether an upstream "error" or
+	// "response.failed" frame was already forwarded to the client on data, so
+	// the trailing error signal on errs does not duplicate or overwrite it.
+	terminalErrorForwarded := false
 	placeAgain := func(errMsg *interfaces.ErrorMessage) bool {
 		if wrote || releasePin == nil || !releasePin() {
 			return false
@@ -514,6 +518,38 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			cancel(nil)
 		}
 		return true
+	}
+	handleDataChunk := func(chunk []byte) error {
+		payloads := websocketJSONPayloadsFromChunk(chunk)
+		for i := range payloads {
+			eventType := gjson.GetBytes(payloads[i], "type").String()
+			collected.observe(payloads[i])
+			// The terminal event goes to the client under its own name: Codex 0.110
+			// and later end a turn only on response.completed or response.incomplete
+			// and wait out the idle timeout on anything else.
+			if websocketResponseFinished(eventType) {
+				completed = true
+				completedOutput = collected.output(payloads[i])
+				responseID = strings.TrimSpace(gjson.GetBytes(payloads[i], "response.id").String())
+			}
+			if eventType == wsEventTypeError || eventType == "response.failed" {
+				terminalErrorForwarded = true
+			}
+			markAPIResponseTimestamp(c)
+			appendWebsocketEvent(wsBodyLog, "response", payloads[i])
+			wrote = true
+			if errWrite := conn.WriteMessage(websocket.TextMessage, payloads[i]); errWrite != nil {
+				log.Warnf(
+					"responses websocket: downstream_out write failed id=%s event=%s error=%v",
+					sessionID,
+					websocketPayloadEventType(payloads[i]),
+					errWrite,
+				)
+				cancel(errWrite)
+				return errWrite
+			}
+		}
+		return nil
 	}
 
 	for {
@@ -526,30 +562,42 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 				errs = nil
 				continue
 			}
+			// Drain ready data chunks before emitting a synthesized error so an
+			// upstream error payload already queued on data is preserved intact.
+		drainWSData:
+			for {
+				select {
+				case chunk, ok := <-data:
+					if !ok {
+						break drainWSData
+					}
+					if errWrite := handleDataChunk(chunk); errWrite != nil {
+						return completedOutput, responseID, errWrite
+					}
+				default:
+					break drainWSData
+				}
+			}
 			if errMsg != nil && placeAgain(errMsg) {
 				return completedOutput, responseID, errResponsesWebsocketPinReleased
 			}
 			if errMsg != nil {
 				h.LoggingAPIResponseError(context.WithValue(c.Request.Context(), util.ContextKeyGin, c), errMsg)
-				markAPIResponseTimestamp(c)
-				errorPayload, errWrite := writeResponsesWebsocketError(conn, errMsg)
-				appendWebsocketEvent(wsBodyLog, "response", errorPayload)
-				log.Infof(
-					"responses websocket: downstream_out id=%s type=%d event=%s payload=%s",
-					sessionID,
-					websocket.TextMessage,
-					websocketPayloadEventType(errorPayload),
-					websocketPayloadPreview(errorPayload),
-				)
-				if errWrite != nil {
-					// log.Warnf(
-					// 	"responses websocket: downstream_out write failed id=%s event=%s error=%v",
-					// 	sessionID,
-					// 	websocketPayloadEventType(errorPayload),
-					// 	errWrite,
-					// )
-					cancel(errMsg.Error)
-					return completedOutput, responseID, errWrite
+				if !terminalErrorForwarded {
+					markAPIResponseTimestamp(c)
+					errorPayload, errWrite := writeResponsesWebsocketError(conn, errMsg)
+					appendWebsocketEvent(wsBodyLog, "response", errorPayload)
+					log.Infof(
+						"responses websocket: downstream_out id=%s type=%d event=%s payload=%s",
+						sessionID,
+						websocket.TextMessage,
+						websocketPayloadEventType(errorPayload),
+						websocketPayloadPreview(errorPayload),
+					)
+					if errWrite != nil {
+						cancel(errMsg.Error)
+						return completedOutput, responseID, errWrite
+					}
 				}
 			}
 			if errMsg != nil {
@@ -560,6 +608,23 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			return completedOutput, responseID, nil
 		case chunk, ok := <-data:
 			if !ok {
+				if terminalErrorForwarded {
+					var pending *interfaces.ErrorMessage
+					select {
+					case errMsg, ok := <-errs:
+						if ok && errMsg != nil {
+							pending = errMsg
+						}
+					default:
+					}
+					if pending != nil {
+						h.LoggingAPIResponseError(context.WithValue(c.Request.Context(), util.ContextKeyGin, c), pending)
+						cancel(pending.Error)
+					} else {
+						cancel(nil)
+					}
+					return completedOutput, responseID, nil
+				}
 				if !completed {
 					errMsg := &interfaces.ErrorMessage{
 						StatusCode: http.StatusRequestTimeout,
@@ -608,38 +673,8 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 				return completedOutput, responseID, nil
 			}
 
-			payloads := websocketJSONPayloadsFromChunk(chunk)
-			for i := range payloads {
-				eventType := gjson.GetBytes(payloads[i], "type").String()
-				collected.observe(payloads[i])
-				// The terminal event goes to the client under its own name: Codex 0.110
-				// and later end a turn only on response.completed or response.incomplete
-				// and wait out the idle timeout on anything else.
-				if websocketResponseFinished(eventType) {
-					completed = true
-					completedOutput = collected.output(payloads[i])
-					responseID = strings.TrimSpace(gjson.GetBytes(payloads[i], "response.id").String())
-				}
-				markAPIResponseTimestamp(c)
-				appendWebsocketEvent(wsBodyLog, "response", payloads[i])
-				// log.Infof(
-				// 	"responses websocket: downstream_out id=%s type=%d event=%s payload=%s",
-				// 	sessionID,
-				// 	websocket.TextMessage,
-				// 	websocketPayloadEventType(payloads[i]),
-				// 	websocketPayloadPreview(payloads[i]),
-				// )
-				wrote = true
-				if errWrite := conn.WriteMessage(websocket.TextMessage, payloads[i]); errWrite != nil {
-					log.Warnf(
-						"responses websocket: downstream_out write failed id=%s event=%s error=%v",
-						sessionID,
-						websocketPayloadEventType(payloads[i]),
-						errWrite,
-					)
-					cancel(errWrite)
-					return completedOutput, responseID, errWrite
-				}
+			if errWrite := handleDataChunk(chunk); errWrite != nil {
+				return completedOutput, responseID, errWrite
 			}
 		}
 	}

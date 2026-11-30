@@ -180,6 +180,7 @@ var failureRank = map[string]int{
 	coreauth.CooldownReasonPaymentRequired: 3,
 	coreauth.CooldownReasonNotFound:        2,
 	coreauth.CooldownReasonUpstreamError:   1,
+	coreauth.CooldownReasonSafetyBlock:     1,
 }
 
 // accountFailure judges whether an account is not working and why, from the
@@ -217,7 +218,7 @@ func accountFailure(auth *coreauth.Auth, now time.Time) alerting.FailureSample {
 		sample.Class = alerting.FailureRevoked
 	case coreauth.CooldownReasonUnauthorized, coreauth.CooldownReasonPaymentRequired, coreauth.CooldownReasonNotFound:
 		sample.Class = alerting.FailureNeedsAction
-	case coreauth.CooldownReasonUpstreamError:
+	case coreauth.CooldownReasonUpstreamError, coreauth.CooldownReasonSafetyBlock:
 		if !at.IsZero() && now.Sub(at) <= transientFailureMemory {
 			sample.Class = alerting.FailureTransient
 		}

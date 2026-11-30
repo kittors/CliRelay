@@ -36,6 +36,9 @@ type stickyPickNote struct {
 	// bound is the account the latest pick kept or started a session binding
 	// on, "" when that pick was not sticky.
 	bound string
+	// key is the exact sticky selection key used for bound, so safety-block
+	// recovery can release both local and shared bindings without recomputing it.
+	key string
 	// overflow is set once the bound account could not take the request within
 	// the queue wait: the request's later picks serve it elsewhere and leave the
 	// binding alone.
@@ -62,6 +65,16 @@ func stickyPickNoteFrom(ctx context.Context) *stickyPickNote {
 func (n *stickyPickNote) record(authID string) {
 	if n != nil {
 		n.bound = authID
+		if authID == "" {
+			n.key = ""
+		}
+	}
+}
+
+func (n *stickyPickNote) recordBinding(authID, key string) {
+	if n != nil {
+		n.bound = authID
+		n.key = key
 	}
 }
 
@@ -93,7 +106,7 @@ func (s *SessionStickySelector) pick(ctx context.Context, provider, model string
 
 	limits := stickyLimitsFromMetadata(opts.Metadata)
 	if bound := s.honour(ctx, key, model, available, limits, now); bound != nil {
-		note.record(bound.ID)
+		note.recordBinding(bound.ID, key)
 		return bound, nil
 	}
 
@@ -105,7 +118,7 @@ func (s *SessionStickySelector) pick(ctx context.Context, provider, model string
 		// The full list, not the narrowed one: a binding another process made
 		// first wins even while its account is saturated.
 		selected = s.bindSelected(ctx, key, selected, available, now)
-		note.record(selected.ID)
+		note.recordBinding(selected.ID, key)
 	}
 	return selected, nil
 }

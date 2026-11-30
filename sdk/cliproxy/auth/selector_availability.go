@@ -265,6 +265,9 @@ func earliestOptimisticCandidate(auths []*Auth, model string, now time.Time) *Au
 	var bestNext time.Time
 	deadline := now.Add(optimisticRetryWindow)
 	for _, candidate := range auths {
+		if accountSafetyCooldownActive(candidate, now) {
+			continue
+		}
 		blocked, reason, next := isAuthBlockedForModel(candidate, model, now)
 		if !blocked || reason != blockReasonOther {
 			continue
@@ -316,6 +319,19 @@ func authBlockForModel(auth *Auth, model string, now time.Time) authBlock {
 			blocked: true,
 			reason:  blockReasonOther,
 			lastErr: codexOAuthReauthBlockError(auth),
+		}
+	}
+
+	// Protective safety cooldown holds the entire account across every model
+	// (including models not yet in ModelStates and peer nodes after
+	// ApplyPeerCooldown) so repeated safety blocks cannot keep hammering it.
+	if accountSafetyCooldownActive(auth, now) {
+		return authBlock{
+			blocked: true,
+			reason:  blockReasonOther,
+			next:    auth.NextRetryAfter,
+			lastErr: auth.LastError,
+			quota:   &auth.Quota,
 		}
 	}
 

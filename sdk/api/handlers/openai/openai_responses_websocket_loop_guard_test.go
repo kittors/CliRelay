@@ -286,3 +286,58 @@ func TestResponsesWebsocketSurfacesTheErrorOfAStreamThatEndedWithOne(t *testing.
 		}
 	}
 }
+
+func TestResponsesWebsocketDoesNotDuplicateForwardedUpstreamError(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := NewOpenAIResponsesAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, coreauth.NewManager(nil, nil, nil)))
+	rawErrJSON := `{"type":"error","error":{"type":"invalid_request_error","code":"misalignment_policy_violation","message":"This request was blocked by our safety systems. Reason: Potentially unintended activity.","misalignment":{"detailed_explanation":"policy detail"}}}`
+	router := gin.New()
+	router.GET("/ws", func(c *gin.Context) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(c.Writer, c.Request, nil)
+		if err != nil {
+			t.Errorf("upgrade: %v", err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		data := make(chan []byte, 2)
+		data <- []byte("event: response.created\ndata: {\"type\":\"response.created\"}\n\n")
+		data <- []byte("event: error\ndata: " + rawErrJSON + "\n\n")
+		close(data)
+		errs := make(chan *interfaces.ErrorMessage, 1)
+		errs <- &interfaces.ErrorMessage{
+			StatusCode: http.StatusBadRequest,
+			Error:      errors.New(rawErrJSON),
+		}
+		close(errs)
+		_, _, _ = h.forwardResponsesWebsocket(c, conn, func(...interface{}) {}, data, errs, &strings.Builder{}, "test", nil)
+	})
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	// Run repeatedly to prove select ordering between data and errs never drops
+	// the full upstream error event or emits a second flattened error frame.
+	for i := 0; i < 50; i++ {
+		conn := dialWS(t, "ws"+strings.TrimPrefix(server.URL, "http")+"/ws")
+		var frames []string
+		for {
+			_, message, err := conn.ReadMessage()
+			if err != nil {
+				break
+			}
+			frames = append(frames, string(message))
+		}
+		_ = conn.Close()
+		if len(frames) != 2 {
+			t.Fatalf("turn %d: got %d frames (%v), want exactly 2 (response.created + original error)", i, len(frames), frames)
+		}
+		if got := gjson.Get(frames[0], "type").String(); got != "response.created" {
+			t.Fatalf("turn %d: frame[0].type = %q, want response.created", i, got)
+		}
+		if got := gjson.Get(frames[1], "error.code").String(); got != "misalignment_policy_violation" {
+			t.Fatalf("turn %d: frame[1] = %s, want original misalignment_policy_violation", i, frames[1])
+		}
+		if got := gjson.Get(frames[1], "error.misalignment.detailed_explanation").String(); got != "policy detail" {
+			t.Fatalf("turn %d: frame[1] lost misalignment detail: %s", i, frames[1])
+		}
+	}
+}

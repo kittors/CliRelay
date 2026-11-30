@@ -337,6 +337,9 @@ func streamErrorMessageFromErr(streamErr error) *StreamErrorMessage {
 	if msg := providerAccessFrozenMessage(streamErr); msg != nil {
 		return msg
 	}
+	if msg := sessionSafetyBlockedMessage(streamErr); msg != nil {
+		return msg
+	}
 	status := http.StatusInternalServerError
 	if se, ok := streamErr.(interface{ StatusCode() int }); ok && se != nil {
 		if code := se.StatusCode(); code > 0 {

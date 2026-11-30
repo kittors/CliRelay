@@ -32,6 +32,9 @@ const (
 	CooldownReasonNotFound = "not_found"
 	// CooldownReasonUpstreamError is a timeout or 5xx from the upstream.
 	CooldownReasonUpstreamError = "upstream_error"
+	// CooldownReasonSafetyBlock is an account-wide protective pause started
+	// after repeated upstream safety blocks or suspicious 400s on the account.
+	CooldownReasonSafetyBlock = "safety_block"
 )
 
 // CooldownReasonOf names why a model or account is held back, from the state the
@@ -45,6 +48,9 @@ func CooldownReasonOf(lastErr *Error, quota QuotaState) string {
 	}
 	if lastErr == nil {
 		return ""
+	}
+	if strings.EqualFold(strings.TrimSpace(lastErr.Code), CooldownReasonSafetyBlock) || isUpstreamSafetyBlockError(lastErr) {
+		return CooldownReasonSafetyBlock
 	}
 	switch status := lastErr.HTTPStatus; {
 	case status == http.StatusUnauthorized:
