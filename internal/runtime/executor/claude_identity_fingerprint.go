@@ -164,6 +164,8 @@ const claudeCodeIdentityText = "You are Claude Code, Anthropic's official CLI fo
 func applyClaudeFingerprintSystem(payload []byte, fp config.ClaudeIdentityFingerprintConfig) []byte {
 	system := gjson.GetBytes(payload, "system")
 	remaining := make([]map[string]any, 0)
+	var identityCacheControl any
+	hasIdentityCacheControl := false
 	appendText := func(text string, cache bool) {
 		text = strings.TrimSpace(text)
 		if text == "" || isClaudeFingerprintBillingText(text) || isClaudeFingerprintPrefixText(text) {
@@ -179,6 +181,18 @@ func applyClaudeFingerprintSystem(payload []byte, fp config.ClaudeIdentityFinger
 		for _, item := range system.Array() {
 			text := item.Get("text").String()
 			if isClaudeFingerprintBillingText(text) || isClaudeFingerprintPrefixText(text) {
+				// Preserve the client's cache_control (for example ttl="1h") when it already
+				// provided the Claude Code identity block instead of downgrading it to 5m.
+				if !hasIdentityCacheControl &&
+					item.Get("type").String() == "text" &&
+					strings.TrimSpace(text) == claudeCodeIdentityText &&
+					item.Get("cache_control").IsObject() {
+					var cc map[string]any
+					if err := json.Unmarshal([]byte(item.Get("cache_control").Raw), &cc); err == nil && len(cc) > 0 {
+						identityCacheControl = cc
+						hasIdentityCacheControl = true
+					}
+				}
 				continue
 			}
 			var block map[string]any
@@ -190,12 +204,15 @@ func applyClaudeFingerprintSystem(payload []byte, fp config.ClaudeIdentityFinger
 		appendText(system.String(), false)
 	}
 
+	if !hasIdentityCacheControl {
+		identityCacheControl = map[string]string{"type": "ephemeral"}
+	}
 	next := []map[string]any{
 		{"type": "text", "text": buildClaudeBillingHeader(payload, fp)},
 		{
 			"type":          "text",
 			"text":          claudeCodeIdentityText,
-			"cache_control": map[string]string{"type": "ephemeral"},
+			"cache_control": identityCacheControl,
 		},
 	}
 	next = append(next, remaining...)
