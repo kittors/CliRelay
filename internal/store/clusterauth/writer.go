@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/cluster"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
@@ -177,6 +179,10 @@ func (s *Store) flush(ctx context.Context) {
 				log.WithError(errPatch).Warnf("cluster auth: runtime state of %s keeps failing to write, retrying", id)
 			}
 			failedPatches[id] = patch
+			continue
+		}
+		if shouldBroadcastRuntimePatch(patch.set) {
+			s.publishRuntimeSync(ctx, id)
 		}
 	}
 	failedWrites := make(map[string]*deferredWrite)
@@ -217,6 +223,69 @@ func (s *Store) requeue(patches map[string]*runtimePatch, writes map[string]*def
 		failed.notBefore = now.Add(writeBackoff(s.opts.FlushInterval, failed.failures))
 		s.writes[id] = failed
 	}
+}
+
+func (s *Store) flushRuntimeNow(ctx context.Context, id string) error {
+	s.mu.Lock()
+	patch := s.patches[id]
+	if patch != nil {
+		delete(s.patches, id)
+	}
+	s.mu.Unlock()
+	if patch == nil {
+		s.publishRuntimeSync(ctx, id)
+		return nil
+	}
+	b, err := s.backendFor(ctx)
+	if err != nil {
+		s.requeue(map[string]*runtimePatch{id: patch}, nil)
+		return err
+	}
+	set := make(map[string]json.RawMessage, len(patch.set))
+	for key, raw := range patch.set {
+		set[key] = raw
+	}
+	if errPatch := b.patchRuntime(ctx, id, s.nodeID(), set, patch.removedKeys()); errPatch != nil {
+		s.requeue(map[string]*runtimePatch{id: patch}, nil)
+		return errPatch
+	}
+	s.publishRuntimeSync(ctx, id)
+	return nil
+}
+
+func (s *Store) publishRuntimeSync(ctx context.Context, id string) {
+	s.mu.Lock()
+	entry := s.known[id]
+	var version int64
+	var deleted bool
+	if entry != nil {
+		version = entry.version
+		deleted = entry.deleted
+	}
+	s.mu.Unlock()
+	if version <= 0 || deleted {
+		return
+	}
+	if err := s.coordinator().Publish(ctx, cluster.TopicAuth, cluster.AuthEvent{ID: id, Version: version, Deleted: false}); err != nil {
+		log.WithError(err).Debugf("cluster auth: publish runtime sync for %s", id)
+	}
+}
+
+// shouldBroadcastRuntimePatch reports whether a buffered runtime patch carries
+// a terminal auth-health transition (such as Codex reauth_required) that peers
+// must learn about immediately rather than waiting for a credential version bump.
+func shouldBroadcastRuntimePatch(set map[string][]byte) bool {
+	raw, ok := set[coreauth.CodexOAuthHealthMetadataKey]
+	if !ok || len(raw) == 0 {
+		return false
+	}
+	var health struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &health); err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(health.Status), "reauth_required")
 }
 
 func writeBackoff(base time.Duration, failures int) time.Duration {

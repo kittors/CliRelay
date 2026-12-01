@@ -220,7 +220,22 @@ func acceptCredentialReload(incoming, existing *coreauth.Auth) bool {
 		return false
 	}
 	if version == current {
+		// Keep this node's transient runtime observations, but never overwrite a
+		// peer-synced terminal reauth_required state for the same refresh token.
+		incomingReauth := coreauth.IsCodexOAuthReauthRequired(incoming) &&
+			!coreauth.IsCodexOAuthReauthRequired(existing) &&
+			!coreauth.CredentialRefreshTokenChanged(incoming, existing)
+		var incomingCodexHealth any
+		if incomingReauth && incoming.Metadata != nil {
+			incomingCodexHealth = incoming.Metadata[coreauth.CodexOAuthHealthMetadataKey]
+		}
 		coreauth.PreserveRuntimeMetadata(incoming, existing)
+		if incomingReauth && incomingCodexHealth != nil {
+			if incoming.Metadata == nil {
+				incoming.Metadata = make(map[string]any)
+			}
+			incoming.Metadata[coreauth.CodexOAuthHealthMetadataKey] = incomingCodexHealth
+		}
 	}
 	return true
 }

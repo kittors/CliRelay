@@ -163,6 +163,9 @@ func (m *Manager) Update(ctx context.Context, auth *Auth) (*Auth, error) {
 		}
 		releasedAuthFailures := preserveAvailabilityRuntimeForUpdateWithOptions(snapshot, previous, now, dropAuthFailures)
 		releasedModels = append(releasedAuthFailures, releaseCoolingOnDisable(snapshot, previous, now)...)
+		if !credentialCreate && !refreshChanged && codexOAuthReauthRequired(snapshot) && !codexOAuthReauthRequired(previous) {
+			applyPeerCodexReauthRequiredLocked(snapshot, snapshot, now)
+		}
 	}
 	m.auths[auth.ID] = snapshot
 	m.mu.Unlock()

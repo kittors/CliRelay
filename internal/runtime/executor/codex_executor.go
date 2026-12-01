@@ -664,7 +664,9 @@ func (e *CodexExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*
 		return nil, errProxy
 	}
 	ua, originator := codexAuthClientIdentity(e.cfg, auth, ctx)
-	svc := codexauth.NewCodexAuthWithProxy(e.cfg, proxyURL).WithClientIdentity(ua, originator)
+	svc := codexauth.NewCodexAuthWithProxy(e.cfg, proxyURL).
+		WithClientIdentity(ua, originator).
+		WithRefreshReason(codexAuthRefreshReason(auth))
 	td, err := svc.RefreshTokensWithRetry(ctx, refreshToken, 3)
 	if err != nil {
 		return nil, err

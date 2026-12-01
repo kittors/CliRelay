@@ -2,12 +2,14 @@ package management
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -71,4 +73,108 @@ func TestOAuthSaveRecordLeavesProxyUnsetWhenDialogPickedNone(t *testing.T) {
 	if _, exists := record.Metadata["proxy_id"]; exists {
 		t.Fatal("an unset proxy must not be written to metadata")
 	}
+}
+
+func TestResolveOAuthProxyStrict_ReusesBoundProxyAndFailsClosed(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cfg := &config.Config{
+		AuthDir: t.TempDir(),
+		SDKConfig: config.SDKConfig{
+			ProxyURL: "socks5://global.example.com:443",
+		},
+		ProxyPool: []config.ProxyPoolEntry{
+			{ID: "us-west-res", Name: "US West", URL: "http://162.141.102.60:443", Enabled: true},
+			{ID: "sg-alt", Name: "SG Alt", URL: "socks5://23.177.152.227:443", Enabled: true},
+			{ID: "disabled-proxy", Name: "Disabled", URL: "http://10.0.0.1:443", Enabled: false},
+		},
+	}
+	mgr := coreauth.NewManager(nil, nil, nil)
+	seed := func(fileName, proxyID, proxyURL string) {
+		t.Helper()
+		auth := &coreauth.Auth{
+			ID:       identity.SystemTenantID + "/" + fileName,
+			TenantID: identity.SystemTenantID,
+			FileName: fileName,
+			Provider: "codex",
+			ProxyID:  proxyID,
+			ProxyURL: proxyURL,
+			Metadata: map[string]any{"type": "codex", "email": "u@example.com"},
+		}
+		if _, err := mgr.Register(context.Background(), auth); err != nil {
+			t.Fatalf("Register %s: %v", fileName, err)
+		}
+	}
+	seed("codex-bound-pro.json", "us-west-res", "")
+	seed("codex-disabled-proxy-pro.json", "disabled-proxy", "")
+	seed("codex-missing-proxy-pro.json", "deleted-proxy", "")
+	seed("codex-direct-url-pro.json", "", "http://198.51.100.2:8080")
+	seed("codex-unbound-pro.json", "", "")
+
+	h := &Handler{cfg: cfg, authManager: mgr}
+
+	newCtx := func(rawURL string) *gin.Context {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, rawURL, nil)
+		return c
+	}
+
+	t.Run("reauth_file inherits existing account bound proxy_id", func(t *testing.T) {
+		got, err := h.resolveOAuthProxyStrict(newCtx("/codex-auth-url?is_webui=true&reauth_file=codex-bound-pro.json"))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != "http://162.141.102.60:443" {
+			t.Fatalf("proxyURL = %q, want bound account proxy", got)
+		}
+	})
+
+	t.Run("explicit proxy_id overrides existing account bound proxy", func(t *testing.T) {
+		got, err := h.resolveOAuthProxyStrict(newCtx("/codex-auth-url?is_webui=true&reauth_file=codex-bound-pro.json&proxy_id=sg-alt"))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != "socks5://23.177.152.227:443" {
+			t.Fatalf("proxyURL = %q, want explicit proxy_id", got)
+		}
+	})
+
+	t.Run("reauth_file with disabled bound proxy fails closed", func(t *testing.T) {
+		got, err := h.resolveOAuthProxyStrict(newCtx("/codex-auth-url?is_webui=true&reauth_file=codex-disabled-proxy-pro.json"))
+		if !errors.Is(err, config.ErrBoundProxyUnavailable) {
+			t.Fatalf("err = %v (url=%q), want ErrBoundProxyUnavailable", err, got)
+		}
+	})
+
+	t.Run("reauth_file with deleted bound proxy fails closed", func(t *testing.T) {
+		got, err := h.resolveOAuthProxyStrict(newCtx("/codex-auth-url?is_webui=true&reauth_file=codex-missing-proxy-pro.json"))
+		if !errors.Is(err, config.ErrBoundProxyUnavailable) {
+			t.Fatalf("err = %v (url=%q), want ErrBoundProxyUnavailable", err, got)
+		}
+	})
+
+	t.Run("explicit disabled proxy_id fails closed", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/codex-auth-url?is_webui=true&proxy_id=disabled-proxy", nil)
+		h.RequestCodexToken(c)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("HTTP status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("reauth_file with direct proxy_url reuses it", func(t *testing.T) {
+		got, err := h.resolveOAuthProxyStrict(newCtx("/codex-auth-url?is_webui=true&auth_file=codex-direct-url-pro.json"))
+		if err != nil || got != "http://198.51.100.2:8080" {
+			t.Fatalf("got = (%q, %v), want direct proxy url", got, err)
+		}
+	})
+
+	t.Run("reauth_file without proxy binding falls back cleanly to default", func(t *testing.T) {
+		got, err := h.resolveOAuthProxyStrict(newCtx("/codex-auth-url?is_webui=true&reauth_file=codex-unbound-pro.json"))
+		if err != nil || got != "" {
+			t.Fatalf("got = (%q, %v), want empty default", got, err)
+		}
+	})
 }

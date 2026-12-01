@@ -2,11 +2,13 @@ package codex
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -390,4 +392,90 @@ func TestRefreshTokensWithRetry_RetriesPreSendDialFailureAndTransient503(t *test
 			t.Fatalf("attempts = %d, want 2", got)
 		}
 	})
+}
+
+func TestCodexRefreshUsesOfficialJSONProtocol(t *testing.T) {
+	var (
+		gotContentType string
+		gotBody        []byte
+	)
+	svc := &CodexAuth{
+		httpClient: &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				gotContentType = req.Header.Get("Content-Type")
+				var err error
+				gotBody, err = io.ReadAll(req.Body)
+				if err != nil {
+					t.Fatalf("ReadAll: %v", err)
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader(`{"access_token":"at","refresh_token":"rt2","expires_in":3600}`)),
+					Header:     make(http.Header),
+					Request:    req,
+				}, nil
+			}),
+		},
+	}
+
+	if _, err := svc.RefreshTokens(context.Background(), "rt-json-check"); err != nil {
+		t.Fatalf("RefreshTokens: %v", err)
+	}
+	if gotContentType != "application/json" {
+		t.Fatalf("Content-Type = %q, want application/json (official codex-rs TokenEncoding::Json)", gotContentType)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(gotBody, &decoded); err != nil {
+		t.Fatalf("refresh body must be valid JSON, got %q: %v", string(gotBody), err)
+	}
+	if decoded["client_id"] != ClientID || decoded["grant_type"] != "refresh_token" || decoded["refresh_token"] != "rt-json-check" {
+		t.Fatalf("unexpected refresh payload: %#v", decoded)
+	}
+	if _, hasScope := decoded["scope"]; hasScope {
+		t.Fatalf("refresh payload must not send scope (official codex-rs omits it): %#v", decoded)
+	}
+	if decoded["refresh_reason"] != "proactive_expiry" {
+		t.Fatalf("refresh_reason = %v, want proactive_expiry", decoded["refresh_reason"])
+	}
+
+	// Custom refresh_reason (e.g. 401 unauthorized recovery) must propagate.
+	svc.WithRefreshReason(RefreshReasonUnauthorizedRecovery)
+	if _, err := svc.RefreshTokens(context.Background(), "rt-json-recovery"); err != nil {
+		t.Fatalf("RefreshTokens recovery: %v", err)
+	}
+	decoded = nil
+	if err := json.Unmarshal(gotBody, &decoded); err != nil {
+		t.Fatalf("Unmarshal recovery body: %v", err)
+	}
+	if decoded["refresh_reason"] != RefreshReasonUnauthorizedRecovery {
+		t.Fatalf("recovery refresh_reason = %v, want %q", decoded["refresh_reason"], RefreshReasonUnauthorizedRecovery)
+	}
+
+	// Authorization-code exchange stays form-encoded (matching official codex-rs TokenEncoding::Form).
+	if _, err := svc.ExchangeCodeForTokensWithRedirect(context.Background(), "code-1", RedirectURI, &PKCECodes{CodeVerifier: "ver-1"}); err != nil {
+		t.Fatalf("ExchangeCodeForTokensWithRedirect: %v", err)
+	}
+	if gotContentType != "application/x-www-form-urlencoded" {
+		t.Fatalf("code exchange Content-Type = %q, want application/x-www-form-urlencoded", gotContentType)
+	}
+}
+
+func TestCodexGenerateAuthURLMatchesOfficialParams(t *testing.T) {
+	svc := (&CodexAuth{}).WithClientIdentity("Codex Desktop/0.171.0 (Mac OS 15.8.3; arm64)", "Codex Desktop")
+	rawURL, err := svc.GenerateAuthURL("state-123", &PKCECodes{CodeChallenge: "challenge-xyz"})
+	if err != nil {
+		t.Fatalf("GenerateAuthURL: %v", err)
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatalf("url.Parse: %v", err)
+	}
+	q := parsed.Query()
+	if got := q.Get("originator"); got != "Codex Desktop" {
+		t.Fatalf("originator = %q, want %q", got, "Codex Desktop")
+	}
+	wantScope := "openid profile email offline_access api.connectors.read api.connectors.invoke"
+	if got := q.Get("scope"); got != wantScope {
+		t.Fatalf("scope = %q, want %q", got, wantScope)
+	}
 }

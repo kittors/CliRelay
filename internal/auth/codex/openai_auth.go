@@ -5,6 +5,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,15 +30,25 @@ const (
 	TokenURL    = "https://auth.openai.com/oauth/token"
 	ClientID    = "app_EMoamEEZ73f0CkXaXp7hrann"
 	RedirectURI = "http://localhost:1455/auth/callback"
+
+	// RefreshReason values mirror official openai/codex (codex-rs/login/src/oauth/client.rs).
+	RefreshReasonProactiveExpiry      = "proactive_expiry"
+	RefreshReasonScheduled            = "scheduled"
+	RefreshReasonUnauthorizedRecovery = "unauthorized_recovery"
+	RefreshReasonForced               = "forced"
+
+	// officialAuthorizeScope matches codex-rs/login/src/server.rs build_authorize_url.
+	officialAuthorizeScope = "openid profile email offline_access api.connectors.read api.connectors.invoke"
 )
 
 // CodexAuth handles the OpenAI OAuth2 authentication flow.
 // It manages the HTTP client and provides methods for generating authorization URLs,
 // exchanging authorization codes for tokens, and refreshing access tokens.
 type CodexAuth struct {
-	httpClient *http.Client
-	userAgent  string
-	originator string
+	httpClient    *http.Client
+	userAgent     string
+	originator    string
+	refreshReason string
 }
 
 // NewCodexAuth creates a new CodexAuth service instance.
@@ -75,6 +86,36 @@ func (o *CodexAuth) WithClientIdentity(userAgent, originator string) *CodexAuth 
 		o.originator = trimmed
 	}
 	return o
+}
+
+// WithRefreshReason pins the caller-reported refresh_reason sent on the JSON
+// refresh body (mirroring official codex-rs RefreshReason).
+func (o *CodexAuth) WithRefreshReason(reason string) *CodexAuth {
+	if o == nil {
+		return nil
+	}
+	if trimmed := strings.TrimSpace(reason); trimmed != "" {
+		o.refreshReason = trimmed
+	}
+	return o
+}
+
+func (o *CodexAuth) resolvedOriginator() string {
+	if o != nil {
+		if originator := strings.TrimSpace(o.originator); originator != "" {
+			return originator
+		}
+	}
+	return config.DefaultCodexFingerprintOriginator
+}
+
+func (o *CodexAuth) resolvedRefreshReason() string {
+	if o != nil {
+		if reason := strings.TrimSpace(o.refreshReason); reason != "" {
+			return reason
+		}
+	}
+	return RefreshReasonProactiveExpiry
 }
 
 // ApplyAuthIdentityHeaders writes the canonical Codex auth-plane headers
@@ -148,13 +189,14 @@ func (o *CodexAuth) GenerateAuthURL(state string, pkceCodes *PKCECodes) (string,
 		"client_id":                  {ClientID},
 		"response_type":              {"code"},
 		"redirect_uri":               {RedirectURI},
-		"scope":                      {"openid email profile offline_access"},
+		"scope":                      {officialAuthorizeScope},
 		"state":                      {state},
 		"code_challenge":             {pkceCodes.CodeChallenge},
 		"code_challenge_method":      {"S256"},
 		"prompt":                     {"login"},
 		"id_token_add_organizations": {"true"},
 		"codex_cli_simplified_flow":  {"true"},
+		"originator":                 {o.resolvedOriginator()},
 	}
 
 	authURL := fmt.Sprintf("%s?%s", AuthURL, params.Encode())
@@ -306,11 +348,26 @@ func (e *refreshAttemptError) Unwrap() error {
 }
 
 func (o *CodexAuth) refreshOnce(ctx context.Context, refreshToken string) (*CodexTokenData, error) {
-	data := url.Values{
-		"client_id":     {ClientID},
-		"grant_type":    {"refresh_token"},
-		"refresh_token": {refreshToken},
-		"scope":         {"openid profile email"},
+	// Official openai/codex (codex-rs/login/src/oauth/client.rs) sends ChatGPT
+	// refresh grants as JSON with client_id, grant_type, refresh_token, and
+	// refresh_reason — deliberately omitting scope (which form-encoded clients
+	// used to send without offline_access).
+	payloadBytes, err := json.Marshal(struct {
+		ClientID      string `json:"client_id"`
+		GrantType     string `json:"grant_type"`
+		RefreshToken  string `json:"refresh_token"`
+		RefreshReason string `json:"refresh_reason,omitempty"`
+	}{
+		ClientID:      ClientID,
+		GrantType:     "refresh_token",
+		RefreshToken:  refreshToken,
+		RefreshReason: o.resolvedRefreshReason(),
+	})
+	if err != nil {
+		return nil, &refreshAttemptError{
+			retryable: false,
+			cause:     fmt.Errorf("failed to marshal refresh payload: %w", err),
+		}
 	}
 
 	var requestSent atomic.Bool
@@ -322,7 +379,7 @@ func (o *CodexAuth) refreshOnce(ctx context.Context, refreshToken string) (*Code
 		},
 	})
 
-	req, err := http.NewRequestWithContext(traceCtx, "POST", TokenURL, strings.NewReader(data.Encode()))
+	req, err := http.NewRequestWithContext(traceCtx, "POST", TokenURL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return nil, &refreshAttemptError{
 			retryable: false,
@@ -330,7 +387,7 @@ func (o *CodexAuth) refreshOnce(ctx context.Context, refreshToken string) (*Code
 		}
 	}
 
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	o.applyIdentityHeaders(req)
 

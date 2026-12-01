@@ -130,3 +130,26 @@ func TestApplyCodexWebsocketHeadersIdentityFingerprintOverridesClientHeaders(t *
 		t.Fatalf("x-codex-turn-state = %q, want custom fingerprint value", turn)
 	}
 }
+
+func TestApplyCodexIdentityFingerprintHeadersWebsocketBetaFallback(t *testing.T) {
+	headers := http.Header{}
+	applyCodexIdentityFingerprintHeaders(headers, config.CodexIdentityFingerprintConfig{
+		Enabled:    true,
+		UserAgent:  "Codex Desktop/0.171.0 (Mac OS 15.8.3; arm64)",
+		Originator: "Codex Desktop",
+		// WebsocketBeta intentionally empty (learned from HTTP-only traffic)
+	}, true)
+	if got := headers.Get("OpenAI-Beta"); got != config.DefaultCodexFingerprintWebsocketBeta {
+		t.Fatalf("OpenAI-Beta = %q, want fallback %q", got, config.DefaultCodexFingerprintWebsocketBeta)
+	}
+}
+
+func TestScopedPromptCacheKeyEmitsStandardUUIDWithoutBrandPrefix(t *testing.T) {
+	key := scopedPromptCacheKey(nil, "gpt-5-codex", "session-seed-1")
+	if key == "" || key[:9] == "clirelay-" {
+		t.Fatalf("scopedPromptCacheKey returned branded or empty key: %q", key)
+	}
+	if len(key) != 36 {
+		t.Fatalf("scopedPromptCacheKey = %q (len=%d), want 36-char UUID", key, len(key))
+	}
+}

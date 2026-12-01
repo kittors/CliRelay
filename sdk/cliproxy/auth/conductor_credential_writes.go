@@ -200,7 +200,15 @@ func mergeLatestCredential(current, latest *Auth) *Auth {
 	for key, value := range latest.Metadata {
 		merged.Metadata[key] = value
 	}
+	latestReauth := codexOAuthReauthRequired(latest) && !codexOAuthReauthRequired(current) && !CredentialRefreshTokenChanged(current, latest)
+	var latestCodexHealth map[string]any
+	if latestReauth {
+		latestCodexHealth = cloneCodexOAuthHealth(latest)
+	}
 	PreserveRuntimeMetadata(merged, current)
+	if latestReauth && len(latestCodexHealth) > 0 {
+		merged.Metadata[CodexOAuthHealthMetadataKey] = latestCodexHealth
+	}
 	merged.Prefix = latest.Prefix
 	merged.ProxyURL = latest.ProxyURL
 	merged.ProxyID = latest.ProxyID

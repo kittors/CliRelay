@@ -138,6 +138,11 @@ func CodexProfileOutboundEligibility(record *LearnedRecord) (bool, string) {
 	if IsLegacyCodexProfileKey(classifiedKey) {
 		return false, "legacy_client_product"
 	}
+	// Guard outbound replay as well as ingestion so poisoned historical records
+	// already sitting in storage can never be selected as an account's identity.
+	if ok, reason := ValidateCodexClientIdentity(userAgent, learnedFieldOrVersion(record, FieldCodexVersion)); !ok {
+		return false, reason
+	}
 	switch family {
 	case ProfileFamilyCLI, ProfileFamilyIDE, ProfileFamilyDesktop:
 		return true, ""

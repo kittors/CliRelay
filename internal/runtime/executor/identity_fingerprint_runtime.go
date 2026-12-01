@@ -54,13 +54,20 @@ var runtimeIdentityFingerprintCache = struct {
 	records: map[string]identityFingerprintCacheEntry{},
 }
 
+type pendingIdentityFingerprintPersist struct {
+	input     identityfingerprint.LearnInput
+	signature string
+}
+
 var runtimeIdentityFingerprintAsync = struct {
 	sync.Mutex
-	loads    map[string]struct{}
-	persists map[string]struct{}
+	loads           map[string]struct{}
+	persists        map[string]struct{}
+	pendingPersists map[string]pendingIdentityFingerprintPersist
 }{
-	loads:    map[string]struct{}{},
-	persists: map[string]struct{}{},
+	loads:           map[string]struct{}{},
+	persists:        map[string]struct{}{},
+	pendingPersists: map[string]pendingIdentityFingerprintPersist{},
 }
 
 func init() {
@@ -198,9 +205,17 @@ func scheduleRuntimeIdentityFingerprintPersist(input identityfingerprint.LearnIn
 	if provider == "" || accountKey == "" || profileKey == "" {
 		return
 	}
-	key := runtimeIdentityFingerprintCacheKey(provider, accountKey, profileKey) + "\x00" + strings.TrimSpace(signature)
+	// Coalesce concurrent writes by (provider, accountKey, profileKey) rather
+	// than by observation signature: multiple client variants sharing one
+	// profile row would otherwise pile up on PostgreSQL SELECT ... FOR UPDATE
+	// row locks and hit 5s transaction timeouts.
+	key := runtimeIdentityFingerprintCacheKey(provider, accountKey, profileKey)
 	runtimeIdentityFingerprintAsync.Lock()
 	if _, ok := runtimeIdentityFingerprintAsync.persists[key]; ok {
+		runtimeIdentityFingerprintAsync.pendingPersists[key] = pendingIdentityFingerprintPersist{
+			input:     input,
+			signature: signature,
+		}
 		runtimeIdentityFingerprintAsync.Unlock()
 		return
 	}
@@ -208,24 +223,30 @@ func scheduleRuntimeIdentityFingerprintPersist(input identityfingerprint.LearnIn
 	finishLearning := beginCodexIdentityFingerprintLearning(provider, accountKey)
 	runtimeIdentityFingerprintAsync.Unlock()
 
-	go func() {
-		defer func() {
-			finishLearning()
+	go func(curInput identityfingerprint.LearnInput, curSig string) {
+		defer finishLearning()
+		for {
+			record, _, err := callRuntimeObserveIdentityFingerprint(curInput)
+			if err != nil {
+				log.WithError(err).Warn("identity fingerprint: observe learned record")
+			} else if record != nil {
+				setCachedRuntimeIdentityFingerprint(provider, accountKey, record.ProfileKey, curSig, record, identityFingerprintWriteCacheTTL)
+				setCachedRuntimeIdentityFingerprint(provider, accountKey, "", "", record, identityFingerprintReadCacheTTL)
+			}
 			runtimeIdentityFingerprintAsync.Lock()
+			next, hasNext := runtimeIdentityFingerprintAsync.pendingPersists[key]
+			if hasNext {
+				delete(runtimeIdentityFingerprintAsync.pendingPersists, key)
+				runtimeIdentityFingerprintAsync.Unlock()
+				curInput = next.input
+				curSig = next.signature
+				continue
+			}
 			delete(runtimeIdentityFingerprintAsync.persists, key)
 			runtimeIdentityFingerprintAsync.Unlock()
-		}()
-		record, _, err := callRuntimeObserveIdentityFingerprint(input)
-		if err != nil {
-			log.WithError(err).Warn("identity fingerprint: observe learned record")
 			return
 		}
-		if record == nil {
-			return
-		}
-		setCachedRuntimeIdentityFingerprint(provider, accountKey, record.ProfileKey, signature, record, identityFingerprintWriteCacheTTL)
-		setCachedRuntimeIdentityFingerprint(provider, accountKey, "", "", record, identityFingerprintReadCacheTTL)
-	}()
+	}(input, signature)
 }
 
 func runtimeIdentityFingerprintCacheKey(provider identityfingerprint.Provider, accountKey, profileKey string) string {

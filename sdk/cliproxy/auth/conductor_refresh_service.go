@@ -370,9 +370,10 @@ func (s refreshService) applyRefreshFailure(ctx context.Context, id string, auth
 	}
 	s.manager.mu.Unlock()
 	if persistSnapshot != nil {
-		// Persist only the runtime health update (reauth_required) so peer
-		// nodes in a cluster stop refreshing the same dead credential too.
-		_ = s.manager.persist(withResultPersist(ctx), persistSnapshot)
+		// Flush the reauth_required runtime health immediately and broadcast to
+		// cluster peers before releasing the refresh lease so standby nodes stop
+		// scheduling and never replay the revoked refresh token.
+		_ = s.manager.persist(WithImmediateRuntimeSync(ctx), persistSnapshot)
 	}
 }
 
