@@ -36,6 +36,8 @@ type AccountRefreshResult struct {
 	AuthSubjectID string             `json:"auth_subject_id"`
 	State         RefreshState       `json:"state"`
 	ErrorCode     string             `json:"error_code,omitempty"`
+	ErrorSummary  string             `json:"error_summary,omitempty"`
+	ErrorDetail   string             `json:"error_detail,omitempty"`
 	ErrorMessage  string             `json:"error_message,omitempty"`
 	UpdatedAt     time.Time          `json:"updated_at,omitempty"`
 	Result        *AccountStatusView `json:"result,omitempty"`
@@ -69,6 +71,7 @@ type AccountStatusView struct {
 	ErrorSummary              string                        `json:"error_summary,omitempty"`
 	ErrorCode                 string                        `json:"error_code,omitempty"`
 	ErrorMessage              string                        `json:"error_message,omitempty"`
+	ErrorDetail               string                        `json:"error_detail,omitempty"`
 	Quotas                    []QuotaWindowView             `json:"quotas"`
 	ResetCreditCount          *int64                        `json:"reset_credit_count,omitempty"`
 	ResetCreditExpirations    []string                      `json:"reset_credit_expirations,omitempty"`

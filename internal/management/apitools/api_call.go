@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/api/bodyutil"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	managementauthfiles "github.com/router-for-me/CLIProxyAPI/v6/internal/management/authfiles"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
@@ -73,11 +74,21 @@ func (s *Service) APICall(ctx context.Context, body APICallRequest) (int, any) {
 
 	urlStr := strings.TrimSpace(body.URL)
 	if urlStr == "" {
-		return http.StatusBadRequest, NewAPIError("missing_url", "缺少目标请求地址（url），请提供完整的 http:// 或 https:// 地址")
+		return http.StatusBadRequest, NewAPIError("missing_url", "缺少目标请求地址（url），请提供完整的 http:// 或 https:// 地址", map[string]any{"field": "url"})
+	}
+	if urlErr := errclassify.ValidateHTTPURL(urlStr, "url", "目标请求地址（url）"); urlErr != nil {
+		errCode := "invalid_url"
+		switch urlErr.Reason {
+		case errclassify.URLReasonUnsupportedScheme:
+			errCode = "unsupported_url_scheme"
+		case errclassify.URLReasonMissingHost:
+			errCode = "missing_url_host"
+		}
+		return http.StatusBadRequest, NewAPIError(errCode, urlErr.Message, urlErr.Details())
 	}
 	parsedURL, errParseURL := url.Parse(urlStr)
 	if errParseURL != nil || parsedURL == nil || strings.TrimSpace(parsedURL.Scheme) == "" {
-		return http.StatusBadRequest, NewAPIError("invalid_url", "目标请求地址（url）格式无效，请提供包含 http:// 或 https:// 协议和有效域名的完整地址")
+		return http.StatusBadRequest, NewAPIError("invalid_url", "目标请求地址（url）格式无效，请提供包含 http:// 或 https:// 协议和有效域名的完整地址", map[string]any{"field": "url"})
 	}
 
 	// Resolve auth and egress proxy BEFORE validating the URL so that domain
@@ -200,14 +211,14 @@ func (s *Service) APICall(ctx context.Context, body APICallRequest) (int, any) {
 		if errors.As(errDo, &blockErr) {
 			return http.StatusBadRequest, NewAPIError(blockErr.Code, blockErr.Message, blockErr.Details)
 		}
-		code, message := DescribeUpstreamNetworkError(errDo)
+		classified := ClassifyUpstreamError(errDo, s.ResolveProxyContext(auth))
 		log.WithFields(log.Fields{
 			"method":             method,
 			"host":               parsedURL.Hostname(),
 			"has_explicit_proxy": hasExplicitProxy,
-			"error_code":         code,
+			"error_code":         classified.Code,
 		}).WithError(errDo).Warn("management APICall upstream request failed")
-		return http.StatusBadGateway, NewAPIError(code, message)
+		return http.StatusBadGateway, NewAPIError(classified.Code, classified.Summary, classified.Details)
 	}
 	defer func() {
 		if errClose := resp.Body.Close(); errClose != nil {

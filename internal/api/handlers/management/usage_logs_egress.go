@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	proxypoolsettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/proxypool"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
@@ -55,6 +56,8 @@ type usageLogEgressResponse struct {
 	MatchesServerIP *bool  `json:"matches_server_ip,omitempty"`
 	UsingProxy      bool   `json:"using_proxy"`
 	Error           string `json:"error,omitempty"`
+	ErrorCode       string `json:"error_code,omitempty"`
+	ErrorDetail     string `json:"error_detail,omitempty"`
 }
 
 // GetUsageLogEgress probes the effective egress IP for a stored request log.
@@ -114,9 +117,12 @@ func (h *Handler) GetUsageLogEgress(c *gin.Context) {
 	if resp.UsingProxy {
 		proxyURL := h.resolveUsageLogEgressProxyURL(tenantID, logRow.AuthIndex, meta)
 		if proxyURL == "" {
-			resp.Error = "proxy configuration is no longer available for recheck"
+			resp.ErrorCode = errclassify.CodeProxyInvalidURL
+			resp.Error = "该请求原先使用的出站代理配置已不可用或已停用，无法复测出口 IP"
 			if serverErr != nil {
-				resp.Error += "; server egress probe failed: " + serverErr.Error()
+				serverClassified := errclassify.Classify(serverErr, errclassify.Context{})
+				resp.ErrorDetail = serverClassified.Detail
+				resp.Error += "；且直连探测服务器出口失败：" + serverClassified.Summary
 			}
 			c.JSON(http.StatusOK, resp)
 			return
@@ -133,9 +139,20 @@ func (h *Handler) GetUsageLogEgress(c *gin.Context) {
 	}
 
 	if effectiveErr != nil {
-		resp.Error = effectiveErr.Error()
+		classified := errclassify.Classify(effectiveErr, errclassify.Context{
+			ProxyID:       meta.ProxyID,
+			ProxyName:     meta.ProxyName,
+			ProxyEndpoint: meta.ProxyURLHost,
+			UsingProxy:    resp.UsingProxy,
+		})
+		resp.ErrorCode = classified.Code
+		resp.Error = classified.Summary
+		resp.ErrorDetail = classified.Detail
 	} else if serverErr != nil {
-		resp.Error = "server egress probe failed: " + serverErr.Error()
+		classified := errclassify.Classify(serverErr, errclassify.Context{})
+		resp.ErrorCode = classified.Code
+		resp.Error = "直连探测服务器出口 IP 失败：" + classified.Summary
+		resp.ErrorDetail = classified.Detail
 	}
 
 	c.JSON(http.StatusOK, resp)
@@ -281,9 +298,13 @@ func probeUsageLogEgressIP(ctx context.Context, proxyURL string, sdkCfg *config.
 	preferIPv4 := sdkCfg != nil && sdkCfg.PreferIPv4
 	transport := util.NewDefaultTransport(preferIPv4)
 	if strings.TrimSpace(proxyURL) != "" {
-		transport = util.BuildProxyTransport(proxyURL, preferIPv4)
-		if transport == nil {
-			return "", fmt.Errorf("failed to build proxy transport")
+		var errBuild error
+		transport, errBuild = util.BuildProxyTransportWithError(proxyURL, preferIPv4)
+		if errBuild != nil || transport == nil {
+			if errBuild != nil {
+				return "", errBuild
+			}
+			return "", errclassify.ValidateProxyURL(proxyURL)
 		}
 	}
 	util.ApplyTLSConfig(transport, sdkCfg)

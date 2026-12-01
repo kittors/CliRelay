@@ -83,15 +83,15 @@ func sharingCapabilityFor(c *gin.Context) sharingCapability {
 // the caller may change what the platform shares.
 func requireSharingManager(c *gin.Context) bool {
 	if !usage.ResourceGrantsAvailable() {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "resource sharing requires the database"})
+		writeError(c, http.StatusServiceUnavailable, "resource_sharing_unavailable", "平台资源共享功能依赖运行时数据库，当前环境未启用数据库，暂不可用")
 		return false
 	}
 	if effectiveTenantID(c) != identity.SystemTenantID {
-		c.JSON(http.StatusForbidden, gin.H{"error": "only resources of the system tenant can be shared; switch to it first"})
+		writeError(c, http.StatusForbidden, "system_tenant_required", "只有系统租户的资源可以对外共享，请先切换回系统租户工作区后再操作")
 		return false
 	}
 	if !callerIsPlatformAdmin(c) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "only platform administrators can change what is shared"})
+		writeError(c, http.StatusForbidden, "platform_admin_required", "仅平台管理员可修改资源共享范围")
 		return false
 	}
 	return true

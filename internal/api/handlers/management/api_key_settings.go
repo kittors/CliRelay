@@ -304,7 +304,7 @@ func (h *Handler) ResetAPIKeyPeriodSpending(c *gin.Context) {
 		Periods []quota.Period `json:"periods"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		writeError(c, http.StatusBadRequest, "invalid_body", "请求体 JSON 格式无效，请检查传入的密钥标识和 periods 数组")
+		writeInvalidBodyError(c, err)
 		return
 	}
 	periods, err := quota.NormalizePeriods(body.Periods)

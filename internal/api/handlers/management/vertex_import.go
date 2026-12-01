@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/api/bodyutil"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/auth/vertex"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -63,13 +64,27 @@ func (h *Handler) ImportVertexCredential(c *gin.Context) {
 
 	var serviceAccount map[string]any
 	if err := json.Unmarshal(data, &serviceAccount); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json", "message": err.Error()})
+		detail := errclassify.SanitizeText(err.Error())
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "invalid json",
+			"code":    "invalid_json_syntax",
+			"field":   "file",
+			"message": fmt.Sprintf("上传的 Vertex 凭据文件不是合法的 JSON（%s）", detail),
+			"detail":  detail,
+		})
 		return
 	}
 
 	normalizedSA, err := vertex.NormalizeServiceAccountMap(serviceAccount)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid service account", "message": err.Error()})
+		detail := errclassify.SanitizeText(err.Error())
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "invalid service account",
+			"code":    "invalid_service_account",
+			"field":   "file",
+			"message": fmt.Sprintf("Vertex Service Account 凭据内容无效（%s），请确认包含完整的 type、project_id、private_key 和 client_email", detail),
+			"detail":  detail,
+		})
 		return
 	}
 	serviceAccount = normalizedSA
@@ -118,7 +133,13 @@ func (h *Handler) ImportVertexCredential(c *gin.Context) {
 	ctx := requestAuthContext(c)
 	savedPath, err := h.saveTokenRecord(ctx, record)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed", "message": err.Error()})
+		detail := errclassify.SanitizeText(err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":   "save_failed",
+			"code":    "save_failed",
+			"message": "保存 Vertex 凭据失败：" + detail,
+			"detail":  detail,
+		})
 		return
 	}
 

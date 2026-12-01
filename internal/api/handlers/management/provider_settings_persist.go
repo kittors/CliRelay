@@ -7,12 +7,17 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	providersettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/providers"
 	settingsstore "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
 )
 
 func writeProviderReplaceError(c *gin.Context, label string, err error) {
-	writeError(c, http.StatusBadRequest, "invalid_provider_config", fmt.Sprintf("%s配置校验失败：%s", label, err.Error()))
+	if urlErr, ok := errclassify.AsURLValidationError(err); ok {
+		writeURLValidationError(c, urlErr)
+		return
+	}
+	writeError(c, http.StatusBadRequest, "invalid_provider_config", fmt.Sprintf("%s配置校验失败：%s", label, errclassify.SanitizeText(err.Error())))
 }
 
 func writeProviderPatchError(c *gin.Context, label string, err error) {
@@ -20,7 +25,11 @@ func writeProviderPatchError(c *gin.Context, label string, err error) {
 		writeNotFoundError(c, label+"条目", "")
 		return
 	}
-	writeError(c, http.StatusBadRequest, "invalid_provider_config", fmt.Sprintf("更新%s配置失败：%s", label, err.Error()))
+	if urlErr, ok := errclassify.AsURLValidationError(err); ok {
+		writeURLValidationError(c, urlErr)
+		return
+	}
+	writeError(c, http.StatusBadRequest, "invalid_provider_config", fmt.Sprintf("更新%s配置失败：%s", label, errclassify.SanitizeText(err.Error())))
 }
 
 // persistProviderSettingsToYAML is the path without a database, where

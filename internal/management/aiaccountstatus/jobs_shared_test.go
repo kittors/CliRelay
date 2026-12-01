@@ -80,7 +80,7 @@ func TestSharedRefreshJobVisibleOnAnotherNode(t *testing.T) {
 
 	close(release)
 	final := waitJobOn(t, nodeB, accepted.JobID, func(s JobSnapshot) bool { return s.State == "completed" })
-	if final.Total != 1 || final.Failed != 1 || final.Results[0].ErrorCode != "probe_failed" {
+	if final.Total != 1 || final.Failed != 1 || final.Results[0].ErrorCode != "upstream_timeout" {
 		t.Fatalf("outcome on node B = %+v", final)
 	}
 }

@@ -68,8 +68,12 @@ type putObservabilityMetricsBody struct {
 // first time also generates the scrape token, returned in this response only.
 func (h *Handler) PutObservabilityMetrics(c *gin.Context) {
 	var body putObservabilityMetricsBody
-	if err := c.ShouldBindJSON(&body); err != nil || body.Enabled == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_request", "message": "body must be {\"enabled\": true|false}"}})
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_request", "message": describeInvalidJSONBody(err)}})
+		return
+	}
+	if body.Enabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_request", "message": `缺少必填布尔参数 "enabled"，请传入 {"enabled": true} 或 {"enabled": false}`, "details": gin.H{"field": "enabled"}}})
 		return
 	}
 	exporter := h.metricsExporter()

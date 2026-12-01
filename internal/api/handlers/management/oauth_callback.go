@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 )
 
 type oauthCallbackRequest struct {
@@ -25,7 +26,11 @@ func (h *Handler) PostOAuthCallback(c *gin.Context) {
 
 	var req oauthCallbackRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "code": "invalid_request_body", "error": "OAuth 回调请求体 JSON 格式无效，请检查提交参数后重试"})
+		c.JSON(http.StatusBadRequest, gin.H{
+			"status": "error",
+			"code":   "invalid_request_body",
+			"error":  "OAuth 回调" + describeInvalidJSONBody(err),
+		})
 		return
 	}
 
@@ -40,9 +45,19 @@ func (h *Handler) PostOAuthCallback(c *gin.Context) {
 	errMsg := strings.TrimSpace(req.Error)
 
 	if rawRedirect := strings.TrimSpace(req.RedirectURL); rawRedirect != "" {
+		if urlErr := errclassify.ValidateHTTPURL(rawRedirect, "redirect_url", "回调地址（redirect_url）"); urlErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"status":  "error",
+				"code":    "invalid_redirect_url",
+				"field":   "redirect_url",
+				"error":   urlErr.Message,
+				"details": urlErr.Details(),
+			})
+			return
+		}
 		u, errParse := url.Parse(rawRedirect)
 		if errParse != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "code": "invalid_redirect_url", "error": "提供的回调地址（redirect_url）格式无效，请粘贴完整的浏览器回调 URL"})
+			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "code": "invalid_redirect_url", "field": "redirect_url", "error": "提供的回调地址（redirect_url）格式无效，请粘贴完整的浏览器回调 URL"})
 			return
 		}
 		q := u.Query()

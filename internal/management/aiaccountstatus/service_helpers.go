@@ -3,6 +3,7 @@ package aiaccountstatus
 import (
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
@@ -57,15 +58,7 @@ func reconcileTenantBindings(auths []*coreauth.Auth) error {
 }
 
 func sanitizeMsg(msg string) string {
-	msg = strings.TrimSpace(msg)
-	lower := strings.ToLower(msg)
-	if strings.Contains(lower, "bearer ") || strings.Contains(lower, "authorization:") {
-		return "upstream request failed"
-	}
-	if len(msg) > 200 {
-		return msg[:200]
-	}
-	return msg
+	return errclassify.SanitizeTextWithLimit(msg, 240)
 }
 
 func firstNonEmpty(values ...string) string {

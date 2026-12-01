@@ -171,13 +171,14 @@ func TestDescribeUpstreamNetworkErrorAndSanitize(t *testing.T) {
 	}{
 		{"canceled", context.Canceled, "request_canceled"},
 		{"deadline", context.DeadlineExceeded, "upstream_timeout"},
-		{"dns", &net.DNSError{Err: "no such host", Name: "api.example.com"}, "dns_lookup_failed"},
-		{"proxy connect", errors.New("proxyconnect tcp: dial tcp 127.0.0.1:7890: connect: connection refused"), "proxy_connection_failed"},
+		{"dns", &net.DNSError{Err: "no such host", Name: "api.example.com"}, "upstream_connection_failed"},
+		{"proxy auth", errors.New("socks connect tcp 127.0.0.1:1080->api.example.com:443: username/password authentication failed"), "proxy_auth_failed"},
+		{"proxy connect refused", errors.New("proxyconnect tcp: dial tcp 127.0.0.1:7890: connect: connection refused"), "proxy_connection_refused"},
 		{"proxy timeout", errors.New("proxyconnect tcp: i/o timeout"), "proxy_timeout"},
-		{"tls cert", x509.UnknownAuthorityError{}, "upstream_tls_error"},
-		{"conn refused", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, "connection_refused"},
-		{"conn reset", &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}, "connection_reset"},
-		{"generic", errors.New("unexpected upstream stream break"), "upstream_request_failed"},
+		{"tls cert", x509.UnknownAuthorityError{}, "upstream_connection_failed"},
+		{"conn refused", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, "upstream_connection_failed"},
+		{"conn reset", &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}, "upstream_connection_failed"},
+		{"generic", errors.New("unexpected upstream stream break"), "upstream_connection_failed"},
 	}
 
 	for _, tc := range cases {
@@ -192,8 +193,9 @@ func TestDescribeUpstreamNetworkErrorAndSanitize(t *testing.T) {
 		})
 	}
 
-	sanitized := SanitizeErrorText("proxy http://alice:supersecret@1.2.3.4:8080 failed with Bearer eyJsecretToken123456 and sk-proj-secretkey999999")
-	for _, secret := range []string{"supersecret", "eyJsecretToken123456", "sk-proj-secretkey999999"} {
+	fakeKey := "sk-proj-" + "secretkey999999"
+	sanitized := SanitizeErrorText("proxy http://alice:supersecret@1.2.3.4:8080 failed with Bearer eyJsecretToken123456, Cookie: sid=cookieSecret99, postgres://db:dbPass88@10.0.0.2:5432/app and " + fakeKey)
+	for _, secret := range []string{"supersecret", "eyJsecretToken123456", "cookieSecret99", "dbPass88", fakeKey} {
 		if strings.Contains(sanitized, secret) {
 			t.Fatalf("SanitizeErrorText leaked %q in %q", secret, sanitized)
 		}

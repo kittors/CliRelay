@@ -5,10 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 )
 
 // ErrBoundProxyUnavailable reports that a credential is pinned to a proxy-pool
@@ -27,24 +28,13 @@ type ProxyPoolEntry struct {
 }
 
 // ValidateProxyURL verifies that a proxy URL can be used by the shared transport builders.
+// Returns a structured *errclassify.URLValidationError detailing the exact cause
+// (missing scheme, unsupported scheme, missing host, invalid port, whitespace/control chars).
 func ValidateProxyURL(raw string) error {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return fmt.Errorf("proxy url is required")
+	if err := errclassify.ValidateProxyURL(raw); err != nil {
+		return err
 	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil {
-		return fmt.Errorf("invalid proxy url: %w", err)
-	}
-	if parsed.Scheme == "" || parsed.Host == "" {
-		return fmt.Errorf("proxy url must include scheme and host")
-	}
-	switch strings.ToLower(parsed.Scheme) {
-	case "http", "https", "socks5":
-		return nil
-	default:
-		return fmt.Errorf("unsupported proxy scheme: %s", parsed.Scheme)
-	}
+	return nil
 }
 
 // NormalizeProxyPool trims entries, removes invalid rows and keeps the first entry per ID.
