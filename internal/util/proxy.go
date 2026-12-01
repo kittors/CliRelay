@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/egressbreaker"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/config"
 	log "github.com/sirupsen/logrus"
@@ -94,21 +95,26 @@ func NewDefaultTransport(preferIPv4 bool) *http.Transport {
 	}
 }
 
-func BuildProxyTransport(proxyURL string, preferIPv4 bool) *http.Transport {
+// BuildProxyTransportWithError constructs an outbound proxy *http.Transport and
+// returns a structured, sanitized error explaining why construction failed
+// (instead of a bare nil transport / "failed to build proxy transport").
+func BuildProxyTransportWithError(proxyURL string, preferIPv4 bool) (*http.Transport, error) {
 	proxyURL = strings.TrimSpace(proxyURL)
 	if proxyURL == "" {
-		return nil
+		return nil, errclassify.ValidateProxyURL(proxyURL)
+	}
+	if validationErr := errclassify.ValidateProxyURL(proxyURL); validationErr != nil {
+		return nil, validationErr
 	}
 
 	parsedURL, errParse := url.Parse(proxyURL)
 	if errParse != nil {
-		log.Errorf("parse proxy URL failed: %v", errParse)
-		return nil
+		return nil, fmt.Errorf("parse proxy URL failed: %s", errclassify.SanitizeText(errParse.Error()))
 	}
 
 	transport := NewDefaultTransport(preferIPv4)
-	switch parsedURL.Scheme {
-	case "socks5":
+	switch strings.ToLower(parsedURL.Scheme) {
+	case "socks5", "socks5h":
 		var proxyAuth *proxy.Auth
 		if parsedURL.User != nil {
 			username := parsedURL.User.Username()
@@ -125,8 +131,7 @@ func BuildProxyTransport(proxyURL string, preferIPv4 bool) *http.Transport {
 		forwardDialer := &net.Dialer{Timeout: DefaultHTTPDialTimeout, KeepAlive: 30 * time.Second}
 		dialer, errSOCKS5 := proxy.SOCKS5(proxyNetwork, parsedURL.Host, proxyAuth, egressbreaker.HopDialer{Base: forwardDialer.DialContext})
 		if errSOCKS5 != nil {
-			log.Errorf("create SOCKS5 dialer failed: %v", errSOCKS5)
-			return nil
+			return nil, fmt.Errorf("create SOCKS5 dialer failed: %s", errclassify.SanitizeText(errSOCKS5.Error()))
 		}
 		transport.Proxy = nil
 		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -144,10 +149,21 @@ func BuildProxyTransport(proxyURL string, preferIPv4 bool) *http.Transport {
 		transport.DialContext = egressbreaker.MarkDial(transport.DialContext)
 		transport.OnProxyConnectResponse = markProxyConnectRejection
 	default:
-		log.Errorf("unsupported proxy scheme: %s", parsedURL.Scheme)
-		return nil
+		return nil, errclassify.ValidateProxyURL(proxyURL)
 	}
 
+	return transport, nil
+}
+
+func BuildProxyTransport(proxyURL string, preferIPv4 bool) *http.Transport {
+	if strings.TrimSpace(proxyURL) == "" {
+		return nil
+	}
+	transport, err := BuildProxyTransportWithError(proxyURL, preferIPv4)
+	if err != nil {
+		log.Errorf("build proxy transport failed: %s", errclassify.SanitizeText(err.Error()))
+		return nil
+	}
 	return transport
 }
 
@@ -192,11 +208,15 @@ func SetProxy(cfg *config.SDKConfig, httpClient *http.Client) *http.Client {
 		httpClient.Transport = NewDefaultTransport(cfg.PreferIPv4)
 	}
 	if proxyURL := strings.TrimSpace(cfg.ProxyURL); proxyURL != "" {
-		if transport := BuildProxyTransport(proxyURL, cfg.PreferIPv4); transport != nil {
+		transport, err := BuildProxyTransportWithError(proxyURL, cfg.PreferIPv4)
+		if err == nil && transport != nil {
 			httpClient.Transport = transport
 		} else {
+			if err == nil {
+				err = fmt.Errorf("invalid proxy configuration: refusing to fall back to direct egress")
+			}
 			httpClient.Transport = failClosedProxyTransport{
-				err: fmt.Errorf("invalid proxy configuration: refusing to fall back to direct egress"),
+				err: fmt.Errorf("invalid proxy configuration (%w): refusing to fall back to direct egress", err),
 			}
 			return httpClient
 		}

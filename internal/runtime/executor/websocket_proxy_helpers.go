@@ -6,10 +6,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/egressbreaker"
 	log "github.com/sirupsen/logrus"
@@ -46,14 +48,19 @@ func newProxyAwareWebsocketDialer(ctx context.Context, cfg *config.Config, auth 
 		return dialer
 	}
 
-	parsedURL, errParse := url.Parse(proxyURL)
-	if errParse != nil {
-		log.Errorf("codex websockets executor: parse proxy URL failed: %v", errParse)
-		return failClosedWebsocketDialer(dialer, fmt.Errorf("invalid proxy URL for websocket egress: %w", errParse))
+	if validationErr := errclassify.ValidateProxyURL(proxyURL); validationErr != nil {
+		log.Errorf("codex websockets executor: invalid proxy URL: %s", validationErr.Message)
+		return failClosedWebsocketDialer(dialer, validationErr)
 	}
 
-	switch parsedURL.Scheme {
-	case "socks5":
+	parsedURL, errParse := url.Parse(proxyURL)
+	if errParse != nil {
+		log.Errorf("codex websockets executor: parse proxy URL failed: %s", errclassify.SanitizeText(errParse.Error()))
+		return failClosedWebsocketDialer(dialer, fmt.Errorf("invalid proxy URL for websocket egress: %s", errclassify.SanitizeText(errParse.Error())))
+	}
+
+	switch strings.ToLower(parsedURL.Scheme) {
+	case "socks5", "socks5h":
 		var proxyAuth *proxy.Auth
 		if parsedURL.User != nil {
 			username := parsedURL.User.Username()

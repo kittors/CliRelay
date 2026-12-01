@@ -34,6 +34,14 @@ func (s *Service) ReplaceOpenAICompatibility(entries []config.OpenAICompatibilit
 	for i := range entries {
 		NormalizeOpenAICompatibilityEntry(&entries[i])
 		if strings.TrimSpace(entries[i].BaseURL) != "" {
+			if err := validateOptionalBaseURL(entries[i].BaseURL); err != nil {
+				return err
+			}
+			for j := range entries[i].APIKeyEntries {
+				if err := validateOptionalProxyURL(entries[i].APIKeyEntries[j].ProxyURL); err != nil {
+					return err
+				}
+			}
 			filtered = append(filtered, entries[i])
 		}
 	}
@@ -87,9 +95,17 @@ func (s *Service) PatchOpenAICompatibility(index *int, name *string, patch OpenA
 			s.cfg.SanitizeOpenAICompatibility()
 			return nil
 		}
+		if err := validateOptionalBaseURL(trimmed); err != nil {
+			return err
+		}
 		entry.BaseURL = trimmed
 	}
 	if patch.APIKeyEntries != nil {
+		for _, item := range *patch.APIKeyEntries {
+			if err := validateOptionalProxyURL(item.ProxyURL); err != nil {
+				return err
+			}
+		}
 		next := &config.Config{OpenAICompatibility: []config.OpenAICompatibility{{APIKeyEntries: append([]config.OpenAICompatibilityAPIKey(nil), (*patch.APIKeyEntries)...)}}}
 		previous := &config.Config{OpenAICompatibility: []config.OpenAICompatibility{{APIKeyEntries: entry.APIKeyEntries}}}
 		prepareProviderStableIDs(previous, next)

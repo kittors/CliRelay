@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	settingsstore "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
@@ -27,7 +28,12 @@ func (h *Handler) rejectDatabaseOwnedSectionChanges(c *gin.Context, cfg *config.
 	changed, err := settingsstore.DatabaseOwnedSectionsChangedByYAML(c.Request.Context(), cfg, body, h.systemRoutingCanonicalizer())
 	if err != nil {
 		log.WithError(err).Warn("management: config.yaml save rejected: reading the stored sections it spells out failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "config.yaml was not saved: failed to read the stored sections it spells out: " + err.Error()})
+		detail := errclassify.SanitizeText(err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":  "config.yaml was not saved: failed to read the stored sections it spells out: " + detail,
+			"code":   "config_yaml_stored_sections_read_failed",
+			"detail": detail,
+		})
 		return true
 	}
 	if len(changed) == 0 {

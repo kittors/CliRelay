@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 )
 
 // quotaWindowRetention bounds how long a window that the upstream stopped
@@ -305,6 +307,15 @@ func UpdateAIAccountSubjectProbeFailure(subjectID, provider, errorCode, errorSum
 	if checked.IsZero() {
 		checked = time.Now().UTC()
 	}
+	classified := errclassify.ClassifyText(errorCode, errorSummary, errclassify.Context{})
+	finalCode := strings.TrimSpace(classified.Code)
+	finalSummary := strings.TrimSpace(classified.Summary)
+	if finalCode == "" {
+		finalCode = strings.TrimSpace(errorCode)
+	}
+	if finalSummary == "" {
+		finalSummary = sanitizeSharedStatusError(errorSummary)
+	}
 	_, err := db.Exec(`
 		INSERT INTO ai_account_subject_status (
 			auth_subject_id, provider, last_probe_state, error_code, error_summary,
@@ -318,7 +329,7 @@ func UpdateAIAccountSubjectProbeFailure(subjectID, provider, errorCode, errorSum
 			upstream_checked_at = excluded.upstream_checked_at,
 			version = ai_account_subject_status.version + 1,
 			updated_at = excluded.updated_at
-	`, subjectID, provider, strings.TrimSpace(errorCode), sanitizeSharedStatusError(errorSummary),
+	`, subjectID, provider, finalCode, finalSummary,
 		checked.UTC().Format(time.RFC3339Nano), checked.UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return fmt.Errorf("usage: update shared ai account failure: %w", err)
@@ -326,18 +337,18 @@ func UpdateAIAccountSubjectProbeFailure(subjectID, provider, errorCode, errorSum
 	return nil
 }
 
+// sanitizeSharedStatusError 保留脱敏后的精准失败原因，不再将未知或代理错误一律拍扁为
+// 笼统的 "upstream status probe failed"。
 func sanitizeSharedStatusError(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	switch {
-	case strings.Contains(value, "timeout"), strings.Contains(value, "deadline"):
-		return "upstream status probe timed out"
-	case strings.Contains(value, "unauthorized"), strings.Contains(value, "http 401"):
-		return "upstream authorization failed"
-	case strings.Contains(value, "forbidden"), strings.Contains(value, "http 403"):
-		return "upstream access was denied"
-	default:
-		return "upstream status probe failed"
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "账号状态探测失败，请检查网络或代理配置"
 	}
+	classified := errclassify.ClassifyText("", trimmed, errclassify.Context{})
+	if classified.Summary != "" {
+		return classified.Summary
+	}
+	return errclassify.SanitizeText(trimmed)
 }
 
 func ListAIAccountSubjectStatus(subjectIDs []string) ([]AIAccountSubjectStatusRecord, error) {

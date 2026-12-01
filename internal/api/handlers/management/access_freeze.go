@@ -199,7 +199,7 @@ func (h *Handler) PostAccessFreezeRelease(c *gin.Context) {
 	}
 	if c.Request.ContentLength != 0 {
 		if errBind := c.ShouldBindJSON(&body); errBind != nil {
-			accessFreezeBadRequest(c, "invalid_body", "body must be a JSON object with an optional note")
+			accessFreezeBadRequest(c, "invalid_body", describeInvalidJSONBody(errBind))
 			return
 		}
 	}

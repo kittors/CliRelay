@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/api/bodyutil"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	managementapitools "github.com/router-for-me/CLIProxyAPI/v6/internal/management/apitools"
 	log "github.com/sirupsen/logrus"
 )
@@ -214,12 +215,27 @@ func writeInternalErrorWithCode(c *gin.Context, code, actionLabel string, err er
 	)
 }
 
+// writeURLValidationError returns a structured 400 error explaining exactly why
+// a proxy/HTTP URL failed validation (missing scheme, unsupported scheme,
+// missing host, invalid port, whitespace/control chars).
+func writeURLValidationError(c *gin.Context, urlErr *errclassify.URLValidationError) {
+	if urlErr == nil {
+		writeInvalidFieldError(c, "url", "地址格式无效，请提供完整合法的 URL")
+		return
+	}
+	code := strings.TrimSpace(urlErr.Code)
+	if code == "" {
+		code = "invalid_url"
+	}
+	writeError(c, http.StatusBadRequest, code, urlErr.Message, urlErr.Details())
+}
+
 // writeUpstreamError classifies an upstream network failure, logs details
 // server-side, and returns an actionable error to the client.
 func writeUpstreamError(c *gin.Context, status int, actionLabel string, err error) {
-	code, reason := describeUpstreamNetworkError(err)
+	classified := managementapitools.ClassifyUpstreamError(err, errclassify.Context{})
 	actionLabel = strings.TrimSpace(actionLabel)
-	fields := log.Fields{"action": actionLabel, "code": code}
+	fields := log.Fields{"action": actionLabel, "code": classified.Code}
 	if c != nil && c.Request != nil {
 		fields["method"] = c.Request.Method
 		fields["path"] = c.Request.URL.Path
@@ -227,14 +243,14 @@ func writeUpstreamError(c *gin.Context, status int, actionLabel string, err erro
 	if err != nil {
 		log.WithFields(fields).WithError(err).Warn("management upstream request failed")
 	}
-	msg := reason
+	msg := classified.Summary
 	if actionLabel != "" {
-		msg = fmt.Sprintf("%s失败：%s", actionLabel, reason)
+		msg = fmt.Sprintf("%s失败：%s", actionLabel, classified.Summary)
 	}
 	if status <= 0 {
 		status = http.StatusBadGateway
 	}
-	writeError(c, status, code, msg)
+	writeError(c, status, classified.Code, msg, classified.Details)
 }
 
 func describeUpstreamNetworkError(err error) (string, string) {

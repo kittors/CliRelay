@@ -15,6 +15,7 @@ import (
 	serviceapp "github.com/router-for-me/CLIProxyAPI/v6/internal/app/service"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/configsync"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	proxypoolsettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/proxypool"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
@@ -100,7 +101,13 @@ func (h *Handler) PutProxyPool(c *gin.Context) {
 	}
 	normalized := config.NormalizeProxyPool(body.Items)
 	if len(body.Items) > 0 && len(normalized) == 0 {
-		writeError(c, http.StatusBadRequest, "invalid_proxy_entries", "提交的代理池条目均无效，请确认每条代理都包含合法的代理协议与地址（http/https/socks5）")
+		if urlErr := errclassify.ValidateProxyURL(body.Items[0].URL); urlErr != nil {
+			details := urlErr.Details()
+			details["field"] = "items[0].url"
+			writeError(c, http.StatusBadRequest, errclassify.CodeProxyInvalidURL, "提交的代理池条目无效："+urlErr.Message, details)
+			return
+		}
+		writeError(c, http.StatusBadRequest, errclassify.CodeProxyInvalidURL, "提交的代理池条目均无效，请确认每条代理都包含合法的代理协议与地址（http://、https://、socks5://、socks5h://）")
 		return
 	}
 	if proxypoolsettings.StoreAvailableForTenant(tenantID) {
@@ -163,6 +170,11 @@ func (h *Handler) PatchProxyPoolEntry(c *gin.Context) {
 		return
 	}
 
+	if urlErr := errclassify.ValidateProxyURL(*body.URL); urlErr != nil {
+		writeURLValidationError(c, urlErr)
+		return
+	}
+
 	normalized := config.NormalizeProxyPool([]config.ProxyPoolEntry{{
 		ID:          originalID,
 		Name:        *body.Name,
@@ -171,7 +183,7 @@ func (h *Handler) PatchProxyPoolEntry(c *gin.Context) {
 		Description: stringValue(body.Description),
 	}})
 	if len(normalized) != 1 {
-		writeInvalidFieldError(c, "url", "代理地址格式无效，请提供合法的 http://、https:// 或 socks5:// 代理地址")
+		writeError(c, http.StatusBadRequest, errclassify.CodeProxyInvalidURL, "代理地址格式无效，请提供合法的 http://、https://、socks5:// 或 socks5h:// 代理地址", map[string]any{"field": "url"})
 		return
 	}
 	updated := normalized[0]
@@ -257,9 +269,12 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 	}
 
 	proxyURL := strings.TrimSpace(body.URL)
+	proxyID := config.NormalizeProxyID(body.ID)
+	proxyName := ""
 	if proxyURL == "" && proxypoolsettings.StoreAvailableForTenant(tenantID) {
 		if entry := proxypoolsettings.GetForTenant(tenantID, body.ID); entry != nil {
 			proxyURL = strings.TrimSpace(entry.URL)
+			proxyName = strings.TrimSpace(entry.Name)
 		}
 	}
 	if proxyURL == "" && tenantID != identity.SystemTenantID && strings.TrimSpace(body.ID) != "" {
@@ -269,6 +284,7 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 		for _, entry := range proxypoolsettings.SharedForTenant(tenantID) {
 			if config.NormalizeProxyID(entry.ID) == id {
 				proxyURL = strings.TrimSpace(entry.URL)
+				proxyName = strings.TrimSpace(entry.Name)
 				break
 			}
 		}
@@ -276,12 +292,17 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 	if proxyURL == "" && tenantID == identity.SystemTenantID && h != nil && h.cfg != nil {
 		if entry := h.cfg.FindProxyPoolEntry(body.ID); entry != nil {
 			proxyURL = strings.TrimSpace(entry.URL)
+			proxyName = strings.TrimSpace(entry.Name)
 		} else {
 			proxyURL = h.cfg.ResolveProxyURL(body.ID, "")
 		}
 	}
-	if err := config.ValidateProxyURL(proxyURL); err != nil {
-		writeInvalidFieldError(c, "url", "代理地址无效："+err.Error())
+	if proxyURL == "" && proxyID != "" {
+		writeNotFoundError(c, "出站代理", proxyID)
+		return
+	}
+	if urlErr := errclassify.ValidateProxyURL(proxyURL); urlErr != nil {
+		writeURLValidationError(c, urlErr)
 		return
 	}
 
@@ -289,8 +310,8 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 	if testURL == "" {
 		testURL = defaultProxyCheckURL(c.Request)
 	}
-	if _, err := url.ParseRequestURI(testURL); err != nil {
-		writeInvalidFieldError(c, "test_url", "探测目标地址（test_url）格式无效，请提供完整的 http:// 或 https:// 地址")
+	if testURLErr := errclassify.ValidateHTTPURL(testURL, "test_url", "探测目标地址（test_url）"); testURLErr != nil {
+		writeURLValidationError(c, testURLErr)
 		return
 	}
 
@@ -298,16 +319,27 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 	if h != nil && h.cfg != nil {
 		sdkCfg = &h.cfg.SDKConfig
 	}
+	proxyCtx := errclassify.Context{
+		ProxyID:       proxyID,
+		ProxyName:     proxyName,
+		ProxyEndpoint: errclassify.MaskURL(proxyURL),
+		UsingProxy:    true,
+	}
 	started := time.Now()
 	statusCode, err := checkProxyConnectivity(c.Request.Context(), proxyURL, testURL, sdkCfg)
 	latencyMs := time.Since(started).Milliseconds()
 	if err != nil {
-		code, msg := describeUpstreamNetworkError(err)
+		classified := errclassify.Classify(err, proxyCtx)
 		c.JSON(http.StatusOK, gin.H{
-			"ok":        false,
-			"code":      code,
-			"latencyMs": latencyMs,
-			"message":   msg,
+			"ok":            false,
+			"code":          classified.Code,
+			"error_code":    classified.Code,
+			"error_summary": classified.Summary,
+			"error_detail":  classified.Detail,
+			"suggestion":    classified.Suggestion,
+			"latencyMs":     latencyMs,
+			"message":       classified.Summary,
+			"details":       classified.Details,
 		})
 		return
 	}
@@ -318,13 +350,28 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 		"statusCode": statusCode,
 		"latencyMs":  latencyMs,
 	}
+	if !ok {
+		proxyCtx.HTTPStatus = statusCode
+		classified := errclassify.Classify(nil, proxyCtx)
+		payload["code"] = classified.Code
+		payload["error_code"] = classified.Code
+		payload["error_summary"] = classified.Summary
+		payload["suggestion"] = classified.Suggestion
+		payload["message"] = classified.Summary
+		if classified.Details != nil {
+			payload["details"] = classified.Details
+		}
+	}
 	c.JSON(http.StatusOK, payload)
 }
 
 func checkProxyConnectivity(ctx context.Context, proxyURL string, testURL string, sdkCfg *config.SDKConfig) (int, error) {
-	transport := util.BuildProxyTransport(proxyURL, false)
-	if transport == nil {
-		return 0, fmt.Errorf("failed to build proxy transport")
+	transport, err := util.BuildProxyTransportWithError(proxyURL, false)
+	if err != nil || transport == nil {
+		if err != nil {
+			return 0, err
+		}
+		return 0, errclassify.ValidateProxyURL(proxyURL)
 	}
 	util.ApplyTLSConfig(transport, sdkCfg)
 	client := &http.Client{Timeout: defaultProxyCheckTimeout, Transport: transport}

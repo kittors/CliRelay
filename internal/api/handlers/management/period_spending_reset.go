@@ -20,7 +20,7 @@ type periodSpendingResetRequest struct {
 func bindPeriodSpendingResetRequest(c *gin.Context) ([]quota.Period, bool) {
 	var body periodSpendingResetRequest
 	if err := c.ShouldBindJSON(&body); err != nil {
-		writeError(c, http.StatusBadRequest, "invalid_body", "请求体 JSON 格式无效，请传入包含 periods 数组的合法 JSON")
+		writeInvalidBodyError(c, err)
 		return nil, false
 	}
 	periods, err := quota.NormalizePeriods(body.Periods)

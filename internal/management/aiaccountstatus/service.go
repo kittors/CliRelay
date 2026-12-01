@@ -462,22 +462,18 @@ func (s *Service) refreshOne(jobID, tenantID string, auth *coreauth.Auth, subjec
 		mergeProviderAssertedFacts(&probe, auth, checked)
 	}
 	if probeErr != nil {
-		// Probe outcomes were previously invisible in logs, so "the panel shows a
-		// week-old number" could not be traced to the upstream failure behind it.
+		classified := classifyProbeError(apiTools, s.cfg, auth, probeErr)
 		log.WithFields(log.Fields{
-			"auth_subject_id": subjectID,
-			"provider":        auth.Provider,
-			"auth_index":      auth.Index,
+			"auth_subject_id": subjectID, "provider": auth.Provider, "auth_index": auth.Index, "error_code": classified.Code,
 		}).WithError(probeErr).Warn("ai account status probe failed; stored quota is kept but not refreshed")
-		_ = usage.UpdateAIAccountSubjectProbeFailure(subjectID, auth.Provider, "probe_failed", probeErr.Error(), checked)
-		_ = usage.UpdateAIAccountRefreshFailure(
-			tenantID, subjectID, auth.Index, auth.Provider, string(auth.Status),
-			"probe_failed", probeErr.Error(), checked,
-		)
+		_ = usage.UpdateAIAccountSubjectProbeFailure(subjectID, auth.Provider, classified.Code, classified.Summary, checked)
+		_ = usage.UpdateAIAccountRefreshFailure(tenantID, subjectID, auth.Index, auth.Provider, string(auth.Status), classified.Code, classified.Summary, checked)
 		s.setResult(jobID, subjectID, func(r *AccountRefreshResult) {
 			r.State = RefreshError
-			r.ErrorCode = "probe_failed"
-			r.ErrorMessage = sanitizeMsg(probeErr.Error())
+			r.ErrorCode = classified.Code
+			r.ErrorSummary = classified.Summary
+			r.ErrorDetail = classified.Detail
+			r.ErrorMessage = classified.Summary
 			r.UpdatedAt = checked
 		})
 		return

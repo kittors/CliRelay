@@ -14,7 +14,7 @@ func statusViewFromSharedRecord(row usage.AIAccountSubjectStatusRecord, auth *co
 		SubjectScope: subject.SubjectScope, ShareEligible: subject.ShareEligible, SubjectSeedKind: subject.SeedKind,
 		CurrentTenantBindingCount: bindingCount, RefreshState: row.LastProbeState, HealthStatus: row.HealthStatus,
 		PlanType: row.PlanType, RestrictionSummary: row.RestrictionSummary, ErrorSummary: row.ErrorSummary,
-		ErrorCode: row.ErrorCode, Quotas: quotaWindowViews(row.Quotas), ResetCreditCount: row.ResetCreditCount,
+		ErrorCode: row.ErrorCode, ErrorMessage: row.ErrorSummary, Quotas: quotaWindowViews(row.Quotas), ResetCreditCount: row.ResetCreditCount,
 		ResetCreditExpirations: row.ResetCreditExpirations, Usage: summary,
 		AIAccountSubscription: subscription, UpstreamCheckedAt: row.UpstreamCheckedAt,
 		QuotaObservedAt: row.QuotaObservedAt,

@@ -7,11 +7,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	managementauthfiles "github.com/router-for-me/CLIProxyAPI/v6/internal/management/authfiles"
 	antigravityprovider "github.com/router-for-me/CLIProxyAPI/v6/internal/management/oauth/providers/antigravity"
@@ -152,23 +152,37 @@ func (h *Handler) resolveOAuthProxyURL(c *gin.Context) string {
 	return h.resolveTenantProxyURL(effectiveTenantID(c), proxyID)
 }
 
-// urlCredentials matches the user:password part of a URL, such as a proxy's.
-var urlCredentials = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@"']+@`)
-
-// oauthStartFailure is the body of a login that could not start: the code, and
-// the cause as message, which the panel shows as "code: cause". The code alone
-// hid a global proxy that refused its credentials on 2026-11-09: every Grok
-// login answered "failed to generate authorization url" and nothing more, while
-// the log said "socks connect tcp …: username/password authentication failed".
-// The cause keeps what the operator acts on (the URL, the proxy's host:port,
-// the upstream's words); credentials in any URL are left out.
-func oauthStartFailure(code string, err error) gin.H {
-	body := gin.H{"error": code}
+// oauthStartFailure is the body of a login that could not start: keeps the
+// legacy "error" field for backwards compatibility while attaching a precise
+// classified "code", sanitized "error_summary", "detail", and "suggestion".
+// Credentials in any URL, header, cookie, or token are always redacted.
+func oauthStartFailure(legacyCode string, err error) gin.H {
+	body := gin.H{"error": legacyCode}
 	if err == nil {
 		return body
 	}
-	if reason := strings.TrimSpace(urlCredentials.ReplaceAllString(err.Error(), "${1}***@")); reason != "" {
-		body["message"] = reason
+	sanitized := errclassify.SanitizeText(err.Error())
+	classified := errclassify.Classify(err, errclassify.Context{})
+	if classified.Code != "" {
+		body["code"] = classified.Code
+	}
+	if classified.Summary != "" {
+		body["error_summary"] = classified.Summary
+	}
+	if classified.Suggestion != "" {
+		body["suggestion"] = classified.Suggestion
+	}
+	if sanitized != "" {
+		body["detail"] = sanitized
+		if classified.Summary != "" && !strings.Contains(classified.Summary, sanitized) {
+			body["message"] = classified.Summary + "（" + sanitized + "）"
+		} else if classified.Summary != "" {
+			body["message"] = classified.Summary
+		} else {
+			body["message"] = sanitized
+		}
+	} else if classified.Summary != "" {
+		body["message"] = classified.Summary
 	}
 	return body
 }
@@ -566,7 +580,11 @@ func (h *Handler) RequestIFlowCookieToken(c *gin.Context) {
 			log.WithError(err).Error("iflow cookie login failed to save tokens")
 			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "code": "save_tokens_failed", "error": "保存 iFlow 认证凭据失败，请检查服务器存储权限或磁盘空间"})
 		default:
-			c.JSON(http.StatusBadRequest, gin.H{"status": "error", "code": "iflow_cookie_auth_failed", "error": fmt.Sprintf("iFlow Cookie 登录校验失败：%s", err.Error())})
+			c.JSON(http.StatusBadRequest, gin.H{
+				"status": "error",
+				"code":   "iflow_cookie_auth_failed",
+				"error":  fmt.Sprintf("iFlow Cookie 登录校验失败：%s", errclassify.SanitizeText(err.Error())),
+			})
 		}
 		return
 	}
@@ -616,7 +634,13 @@ func (h *Handler) GetAuthStatus(c *gin.Context) {
 		return
 	}
 	if status != "" {
-		c.JSON(http.StatusOK, gin.H{"status": "error", "error": status})
+		classified := errclassify.ClassifyText("", status, errclassify.Context{})
+		c.JSON(http.StatusOK, gin.H{
+			"status":        "error",
+			"code":          classified.Code,
+			"error":         errclassify.SanitizeText(status),
+			"error_summary": classified.Summary,
+		})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "wait"})

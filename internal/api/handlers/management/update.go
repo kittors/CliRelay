@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/buildinfo"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	managementupdate "github.com/router-for-me/CLIProxyAPI/v6/internal/management/updateflow"
 )
 
@@ -77,7 +78,15 @@ func (h *Handler) PutAutoUpdateChannel(c *gin.Context) {
 func (h *Handler) CheckUpdate(c *gin.Context) {
 	resp, err := h.buildUpdateCheck(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "update_check_failed", "message": err.Error()})
+		classified := errclassify.Classify(err, errclassify.Context{})
+		detail := errclassify.SanitizeText(err.Error())
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error":         "update_check_failed",
+			"code":          classified.Code,
+			"message":       classified.Summary,
+			"error_summary": classified.Summary,
+			"detail":        detail,
+		})
 		return
 	}
 	c.JSON(http.StatusOK, resp)
@@ -105,11 +114,12 @@ func (h *Handler) GetUpdateProgress(c *gin.Context) {
 // watching while the updater restarts itself. Any non-2xx keeps the panel on its
 // existing retry backoff.
 func respondUpdaterProgressError(c *gin.Context, failure string, err error) {
+	sanitized := errclassify.SanitizeText(err.Error())
 	if errors.Is(err, managementupdate.ErrUpdaterUnavailable) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "updater_unavailable", "message": err.Error()})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "updater_unavailable", "code": "updater_unavailable", "message": sanitized})
 		return
 	}
-	c.JSON(http.StatusBadGateway, gin.H{"error": failure, "message": err.Error()})
+	c.JSON(http.StatusBadGateway, gin.H{"error": failure, "code": failure, "message": sanitized})
 }
 
 func (h *Handler) StreamUpdateProgress(c *gin.Context) {
@@ -163,7 +173,13 @@ func (h *Handler) ApplyUpdate(c *gin.Context) {
 
 	check, err := h.buildUpdateCheck(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "update_check_failed", "message": "检查新版本信息失败：" + err.Error()})
+		classified := errclassify.Classify(err, errclassify.Context{})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error":   "update_check_failed",
+			"code":    classified.Code,
+			"message": "检查新版本信息失败：" + classified.Summary,
+			"detail":  errclassify.SanitizeText(err.Error()),
+		})
 		return
 	}
 	if check.UpdateAvailable && !check.UpdaterAvailable {
