@@ -92,7 +92,20 @@ func (s *Store) recordRowLocked(r row, force bool) bool {
 			return false
 		}
 		if entry.version == r.Version && entry.deleted == r.Deleted {
-			// Same version: nothing new, but the mirror may still be missing.
+			// Same version: credential content did not change, but a peer may
+			// have patched runtime metadata (such as reauth_required). Merge
+			// any updated runtime entries so the local mirror reflects them.
+			if !r.Deleted {
+				runtime, err := decodeEntries(r.Runtime)
+				if err == nil {
+					if patch := s.patches[r.ID]; patch != nil {
+						patch.overlay(runtime)
+					}
+					if !runtimeMapsEqual(entry.runtime, runtime) {
+						entry.runtime = runtime
+					}
+				}
+			}
 			return true
 		}
 	}
@@ -152,6 +165,19 @@ func (s *Store) forget(id string) {
 	s.mu.Unlock()
 	s.dropPending(id)
 	s.syncMirror(id)
+}
+
+func runtimeMapsEqual(a, b map[string][]byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || !bytes.Equal(va, vb) {
+			return false
+		}
+	}
+	return true
 }
 
 func pushHistory(history map[int64][32]byte, entry *knownEntry) map[int64][32]byte {

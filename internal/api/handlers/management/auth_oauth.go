@@ -145,11 +145,11 @@ func oauthProxyIDFromRequest(c *gin.Context) string {
 }
 
 func (h *Handler) resolveOAuthProxyURL(c *gin.Context) string {
-	proxyID := oauthProxyIDFromRequest(c)
-	if proxyID == "" {
+	resolved, err := h.resolveOAuthProxyStrict(c)
+	if err != nil {
 		return ""
 	}
-	return h.resolveTenantProxyURL(effectiveTenantID(c), proxyID)
+	return resolved
 }
 
 // oauthStartFailure is the body of a login that could not start: keeps the
@@ -239,12 +239,17 @@ func (h *Handler) tenantOAuthBindings(c *gin.Context) (
 
 func (h *Handler) RequestAnthropicToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)
+	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
 	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
 
 	result, err := claudeprovider.StartOAuthLogin(ctx, claudeprovider.OAuthLoginOptions{
 		AuthDir:  authDir,
 		Config:   h.cfg,
-		ProxyURL: h.resolveOAuthProxyURL(c),
+		ProxyURL: proxyURL,
 		WebUI:    isWebUIRequest(c),
 		// callback_mode=code: Anthropic's page shows the code to paste back, so a
 		// remote panel never sends the browser to a localhost it cannot open.
@@ -327,12 +332,21 @@ func (h *Handler) RequestGeminiCLIToken(c *gin.Context) {
 
 func (h *Handler) RequestCodexToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)
+	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
 	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
+	codexCfg := h.tenantRuntimeConfig(effectiveTenantID(c))
+	if codexCfg == nil {
+		codexCfg = h.cfg
+	}
 
 	result, err := codexprovider.StartOAuthLogin(ctx, codexprovider.OAuthLoginOptions{
 		AuthDir:             authDir,
-		Config:              h.cfg,
-		ProxyURL:            h.resolveOAuthProxyURL(c),
+		Config:              codexCfg,
+		ProxyURL:            proxyURL,
 		WebUI:               isWebUIRequest(c),
 		CallbackPort:        codexCallbackPort,
 		CallbackTarget:      h.managementCallbackURL,
@@ -369,12 +383,17 @@ func (h *Handler) RequestCodexToken(c *gin.Context) {
 
 func (h *Handler) RequestAntigravityToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)
+	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
 	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
 
 	result, err := antigravityprovider.StartOAuthLogin(ctx, antigravityprovider.OAuthLoginOptions{
 		AuthDir:             authDir,
 		Config:              h.cfg,
-		ProxyURL:            h.resolveOAuthProxyURL(c),
+		ProxyURL:            proxyURL,
 		WebUI:               isWebUIRequest(c),
 		CallbackTarget:      h.managementCallbackURL,
 		WaitCallback:        WaitOAuthCallbackFile,
@@ -457,12 +476,17 @@ func (h *Handler) RequestKimiToken(c *gin.Context) {
 
 func (h *Handler) RequestXAIToken(c *gin.Context) {
 	ctx := detachedAuthContext(c)
+	proxyURL, errProxy := h.resolveOAuthProxyStrict(c)
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
 	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
 
 	result, err := xaiprovider.StartOAuthLogin(ctx, xaiprovider.OAuthLoginOptions{
 		AuthDir:             authDir,
 		Config:              h.cfg,
-		ProxyURL:            h.resolveOAuthProxyURL(c),
+		ProxyURL:            proxyURL,
 		WebUI:               isWebUIRequest(c),
 		UsingAPI:            queryBool(c, "using_api"),
 		CallbackTarget:      h.managementCallbackURL,

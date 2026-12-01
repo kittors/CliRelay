@@ -447,3 +447,47 @@ func TestPreserveRuntimeMetadataCopiesOnlyRuntimeKeys(t *testing.T) {
 		t.Fatal("a runtime key the source no longer has must be dropped")
 	}
 }
+
+func TestBackgroundRefreshSkipsPeerPersistedCodexReauthRequiredOnSameVersion(t *testing.T) {
+	store := newVersionedTestStore()
+	expired := time.Now().Add(-time.Minute).Format(time.RFC3339)
+	store.put("codex.json", 3, map[string]any{
+		"type":                     "codex",
+		"access_token":             "at-1",
+		"refresh_token":            "rt-dead",
+		"expired":                  expired,
+		"refresh_interval_seconds": 60,
+	})
+	localCopy, _ := store.Get(context.Background(), "codex.json")
+	localCopy.Provider = "codex"
+
+	peerLatest := localCopy.Clone()
+	peerLatest.Metadata[CodexOAuthHealthMetadataKey] = map[string]any{
+		"status":        codexOAuthHealthStatusReauthRequired,
+		"reauth_reason": "invalid_refresh_token",
+	}
+
+	coordinator := &testRefreshCoordinator{acquired: true, latest: peerLatest}
+	var refreshed atomic.Int32
+	mgr := NewManager(store, nil, nil)
+	mgr.SetRefreshCoordinator(coordinator)
+	mgr.RegisterExecutor(&stubExecutor{id: "codex", onRefresh: func() { refreshed.Add(1) }})
+	if _, err := mgr.Register(WithSkipPersist(context.Background()), localCopy); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr.refreshAuth(context.Background(), "codex.json")
+	if refreshed.Load() != 0 {
+		t.Fatalf("refreshed = %d, want 0: standby node must not replay a refresh token a peer already marked reauth_required", refreshed.Load())
+	}
+	if coordinator.releases != 1 {
+		t.Fatalf("releases = %d, want 1", coordinator.releases)
+	}
+	current, ok := mgr.GetByID("codex.json")
+	if !ok || !IsCodexOAuthReauthRequired(current) {
+		t.Fatalf("local credential must adopt peer reauth_required state, got: %#v", current)
+	}
+	if current.Status != StatusError || !current.Unavailable {
+		t.Fatalf("local credential status=%v unavailable=%v, want StatusError + unavailable", current.Status, current.Unavailable)
+	}
+}

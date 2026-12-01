@@ -194,6 +194,27 @@ func IsResultPersist(ctx context.Context) bool {
 	return marked
 }
 
+type immediateRuntimeSyncContextKey struct{}
+
+// WithImmediateRuntimeSync marks a runtime-only save (such as a terminal
+// reauth_required transition) that must flush to the shared store right away
+// and announce to peer nodes without bumping the credential version.
+func WithImmediateRuntimeSync(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, immediateRuntimeSyncContextKey{}, true)
+}
+
+// IsImmediateRuntimeSync reports whether ctx was marked by WithImmediateRuntimeSync.
+func IsImmediateRuntimeSync(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	marked, _ := ctx.Value(immediateRuntimeSyncContextKey{}).(bool)
+	return marked
+}
+
 // PreserveRuntimeMetadata makes dst carry exactly the runtime metadata entries
 // of src. Reloading an unchanged credential from its mirror file uses it so
 // the node's own, newer observations are not rolled back to the file's copy.

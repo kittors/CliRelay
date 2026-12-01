@@ -205,7 +205,11 @@ func (h *Handler) importCredential(c *gin.Context, provider string) {
 	// from a callback goroutine), so the tenant/proxy binding is read straight
 	// from the request here.
 	tenantID := effectiveTenantID(c)
-	proxyURL := h.resolveTenantProxyURL(tenantID, payload.ProxyID)
+	proxyURL, errProxy := h.resolveTenantBoundProxyURLStrict(tenantID, payload.ProxyID, "")
+	if errProxy != nil {
+		respondOAuthProxyUnavailable(c, errProxy)
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(requestAuthContext(c), credentialImportTimeout)
 	defer cancel()

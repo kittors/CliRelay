@@ -169,8 +169,9 @@ func scopedPromptCacheKey(auth *cliproxyauth.Auth, model, raw string) string {
 	}
 	model = strings.TrimSpace(model)
 	scope := sessionIsolationScope(auth)
-	sum := sha256.Sum256([]byte(scope + "\x00" + model + "\x00" + raw))
-	return "clirelay-" + hex.EncodeToString(sum[:16])
+	// Emit a standard UUID-shaped key rather than a proxy-branded prefix so
+	// outbound prompt_cache_key values do not advertise the relay implementation.
+	return deriveStableUUIDv4("prompt-cache:v1:" + scope + "\x00" + model + "\x00" + raw)
 }
 
 func codexPromptCacheMapKey(auth *cliproxyauth.Auth, model, userID string) string {

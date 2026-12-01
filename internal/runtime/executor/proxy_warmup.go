@@ -227,7 +227,9 @@ func (m *ProxyWarmManager) doWarm(host string, state *warmHostState, timeout tim
 		m.markFailure(state)
 		return
 	}
-	req.Header.Set("User-Agent", "CliRelay-Warmup/1.0")
+	// Use a standard client UA instead of a relay-branded warmup string so
+	// connection warming over account egress proxies does not label the IP.
+	req.Header.Set("User-Agent", config.DefaultCodexFingerprintUserAgent)
 
 	started := time.Now()
 	resp, err := client.Do(req)

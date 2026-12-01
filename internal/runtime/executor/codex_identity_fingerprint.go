@@ -319,8 +319,15 @@ func applyCodexIdentityFingerprintHeaders(headers http.Header, fp config.CodexId
 		headers.Set("Session_id", codexFingerprintSessionID(fp))
 	}
 	if websocket {
-		if strings.TrimSpace(fp.WebsocketBeta) != "" {
-			headers.Set("OpenAI-Beta", fp.WebsocketBeta)
+		websocketBeta := strings.TrimSpace(fp.WebsocketBeta)
+		if websocketBeta == "" {
+			// A profile learned only from HTTP traffic carries no websocket-beta
+			// entry. Leaving OpenAI-Beta unset on a WebSocket upgrade drops the
+			// required protocol negotiation header, so fall back to the builtin.
+			websocketBeta = config.DefaultCodexFingerprintWebsocketBeta
+		}
+		if websocketBeta != "" {
+			headers.Set("OpenAI-Beta", websocketBeta)
 		}
 	}
 	if strings.TrimSpace(fp.BetaFeatures) != "" {
