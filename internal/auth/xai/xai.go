@@ -14,6 +14,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/auth/refreshguard"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -233,7 +234,17 @@ func (a *XAIAuth) postTokenForm(ctx context.Context, tokenEndpoint string, form 
 		return nil, fmt.Errorf("xai token response: read body: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("xai token request failed with status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		trimmedBody := strings.TrimSpace(string(body))
+		baseErr := fmt.Errorf("xai token request failed with status %d: %s", resp.StatusCode, trimmedBody)
+		if form.Get("grant_type") == "refresh_token" {
+			if reason, permanent := permanentXAIRefreshErrorReason(resp.StatusCode, trimmedBody); permanent {
+				return nil, &cliproxyauth.PermanentAuthError{
+					Reason: reason,
+					Cause:  baseErr,
+				}
+			}
+		}
+		return nil, baseErr
 	}
 	var payload struct {
 		AccessToken  string `json:"access_token"`
@@ -314,4 +325,57 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// permanentXAIRefreshErrorReason classifies an xAI OAuth refresh error response
+// as permanently unrecoverable when the token endpoint explicitly rejects the
+// refresh token (e.g. invalid_grant / revoked). Transient 5xx, 429, or proxy
+// 403 errors stay retryable.
+func permanentXAIRefreshErrorReason(statusCode int, body string) (string, bool) {
+	if statusCode != http.StatusBadRequest && statusCode != http.StatusUnauthorized {
+		return "", false
+	}
+	lower := strings.ToLower(strings.TrimSpace(body))
+	var parsed struct {
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+		Code             string `json:"code"`
+	}
+	_ = json.Unmarshal([]byte(body), &parsed)
+	for _, candidate := range []string{parsed.Error, parsed.Code} {
+		code := strings.ToLower(strings.TrimSpace(candidate))
+		switch code {
+		case "invalid_grant",
+			"invalid_refresh_token",
+			"refresh_token_reused",
+			"refresh_token_expired",
+			"refresh_token_invalidated",
+			"token_revoked",
+			"account_deactivated",
+			"invalid_client",
+			"unauthorized_client",
+			"access_denied",
+			"invalid_scope":
+			return code, true
+		}
+	}
+	for _, code := range []string{
+		"invalid_grant",
+		"invalid_refresh_token",
+		"refresh_token_reused",
+		"refresh_token_expired",
+		"refresh_token_invalidated",
+		"token_revoked",
+		"account_deactivated",
+		"invalid_client",
+		"unauthorized_client",
+	} {
+		if strings.Contains(lower, code) {
+			return code, true
+		}
+	}
+	if statusCode == http.StatusUnauthorized {
+		return "invalid_grant", true
+	}
+	return "", false
 }

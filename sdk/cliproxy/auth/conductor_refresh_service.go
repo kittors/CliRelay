@@ -162,7 +162,7 @@ func (s refreshService) shouldRefresh(auth *Auth, now time.Time) bool {
 	if auth.Disabled || auth.Status == StatusDisabled {
 		return false
 	}
-	if codexOAuthReauthRequired(auth) || isPermanentRefreshFailedToken(auth) {
+	if codexOAuthReauthRequired(auth) || xaiOAuthReauthRequired(auth) || isPermanentRefreshFailedToken(auth) {
 		return false
 	}
 	if !auth.NextRefreshAfter.IsZero() && now.Before(auth.NextRefreshAfter) {
@@ -175,6 +175,9 @@ func (s refreshService) shouldRefresh(auth *Auth, now time.Time) bool {
 		return true
 	}
 	if codexOAuthRefreshPending(auth) {
+		return true
+	}
+	if xaiOAuthRefreshPending(auth) {
 		return true
 	}
 
@@ -362,6 +365,18 @@ func (s refreshService) applyRefreshFailure(ctx context.Context, id string, auth
 					current.Unavailable = true
 					holdCredentialModelsLocked(current, nil, failure, now.Add(codexOAuthReauthCooldown), now)
 					persistSnapshot = current.Clone()
+				} else if markXAIOAuthHealthRefreshPermanentFailureLocked(current, now, err) {
+					reason := codexRefreshPermanentReason(err)
+					failure := &Error{
+						HTTPStatus: http.StatusUnauthorized,
+						Code:       reason,
+						Message:    err.Error(),
+					}
+					current.StatusMessage = "re-login required: " + reason
+					current.LastError = failure
+					current.Unavailable = true
+					holdCredentialModelsLocked(current, nil, failure, now.Add(xaiOAuthReauthCooldown), now)
+					persistSnapshot = current.Clone()
 				}
 			}
 		}
@@ -391,7 +406,8 @@ func (s refreshService) applyRefreshSuccess(ctx context.Context, auth *Auth, clo
 	updated.UpdatedAt = now
 	markClaudeOAuthHealthRefreshSuccessLocked(updated, now)
 	markCodexOAuthHealthRefreshSuccessLocked(updated, now)
-	s.manager.persistRefreshResult(ctx, updated, before)
+	markXAIOAuthHealthRefreshSuccessLocked(updated, now)
+	s.manager.persistRefreshResult(WithCredentialRefresh(ctx), updated, before)
 }
 
 func (s refreshService) recoverRotatedRefreshToken(ctx context.Context, id string, used *Auth, now time.Time, refreshErr error) bool {

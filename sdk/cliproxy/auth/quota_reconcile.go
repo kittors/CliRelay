@@ -396,6 +396,9 @@ func clearManualRuntimeStatusForAuth(auth *Auth, now time.Time) (bool, []string)
 	if clearCodexOAuthRuntimeRestrictionLocked(auth, now) {
 		changed = true
 	}
+	if clearXAIOAuthRuntimeRestrictionLocked(auth, now) {
+		changed = true
+	}
 	return changed, recoveredModels
 }
 

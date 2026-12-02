@@ -321,6 +321,13 @@ func authBlockForModel(auth *Auth, model string, now time.Time) authBlock {
 			lastErr: codexOAuthReauthBlockError(auth),
 		}
 	}
+	if xaiOAuthReauthRequired(auth) {
+		return authBlock{
+			blocked: true,
+			reason:  blockReasonOther,
+			lastErr: xaiOAuthReauthBlockError(auth),
+		}
+	}
 
 	// Protective safety cooldown holds the entire account across every model
 	// (including models not yet in ModelStates and peer nodes after
