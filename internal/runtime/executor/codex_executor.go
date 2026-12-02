@@ -691,17 +691,22 @@ func (e *CodexExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*
 	return auth, nil
 }
 
-// maybeStripCodexHistoryDataURLImagesOnRequest shrinks multi-MB Desktop history
-// data:image payloads before translation. Only openai-response payloads carry
-// that history shape; other source formats are left untouched.
+// maybeStripCodexHistoryDataURLImagesOnRequest shrinks multi-MB Desktop/Orca
+// history data:image payloads before translation for both Responses ("input")
+// and Chat Completions ("messages") payloads.
 func maybeStripCodexHistoryDataURLImagesOnRequest(req cliproxyexecutor.Request, opts cliproxyexecutor.Options, edits ...*codexBodyEdits) (cliproxyexecutor.Request, cliproxyexecutor.Options) {
-	if opts.SourceFormat != sdktranslator.FormatOpenAIResponse {
-		return req, opts
-	}
 	if len(req.Payload) == 0 {
 		return req, opts
 	}
-	stripped := stripCodexHistoryDataURLImages(req.Payload, edits...)
+	var stripped []byte
+	switch opts.SourceFormat {
+	case sdktranslator.FormatOpenAIResponse:
+		stripped = stripCodexHistoryDataURLImages(req.Payload, edits...)
+	case sdktranslator.FormatOpenAI:
+		stripped = stripCodexChatHistoryDataURLImages(req.Payload, edits...)
+	default:
+		return req, opts
+	}
 	if samePayloadStorage(stripped, req.Payload) {
 		return req, opts
 	}

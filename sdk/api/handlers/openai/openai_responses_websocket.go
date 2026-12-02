@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -63,14 +62,17 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		return
 	}
 	// Gorilla's read limit caps the wire payload, before permessage-deflate is
-	// decoded. Keep that guard too; readResponsesWebsocketMessage bounds the
+	// decoded. Keep that guard too; responsesWebsocketConn bounds the
 	// decompressed input before it can enter the log, transcript, or executor.
 	conn.SetReadLimit(settings.maxMessage)
 	passthroughSessionID := uuid.NewString()
+	parentCtx := context.Background()
 	clientRemoteAddr := ""
 	if c != nil && c.Request != nil {
+		parentCtx = c.Request.Context()
 		clientRemoteAddr = strings.TrimSpace(c.Request.RemoteAddr)
 	}
+	wsConn := newResponsesWebsocketConn(parentCtx, conn, settings.maxMessage, settings.pingInterval)
 	log.Infof("responses websocket: client connected id=%s remote=%s", passthroughSessionID, clientRemoteAddr)
 	var wsTerminateErr error
 	var wsBodyLog strings.Builder
@@ -85,7 +87,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			log.Infof("responses websocket: upstream execution session closed id=%s", passthroughSessionID)
 		}
 		setWebsocketRequestBody(c, wsBodyLog.String())
-		if errClose := conn.Close(); errClose != nil {
+		if errClose := wsConn.Close(); errClose != nil {
 			log.Warnf("responses websocket: close connection error: %v", errClose)
 		}
 	}()
@@ -99,7 +101,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			return false
 		}
 		log.Infof("responses websocket: transcript of %d bytes is over the %d byte limit, closing id=%s", transcript.sizeBytes(), settings.maxTranscript, passthroughSessionID)
-		closeResponsesWebsocket(conn, "transcript limit reached")
+		closeResponsesWebsocket(wsConn, "transcript limit reached")
 		return true
 	}
 	pinnedAuthID := ""
@@ -112,29 +114,25 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 
 	for {
 		trace.Idle()
-		if settings.idleTimeout > 0 {
-			_ = conn.SetReadDeadline(time.Now().Add(settings.idleTimeout))
-		}
-		msgType, payload, errReadMessage := readResponsesWebsocketMessage(conn, settings.maxMessage)
+		msgType, payload, errReadMessage := wsConn.NextMessage(settings.idleTimeout)
 		if errReadMessage != nil {
 			wsTerminateErr = errReadMessage
 			appendWebsocketEvent(&wsBodyLog, "disconnect", []byte(errReadMessage.Error()))
 			switch {
-			case isWebsocketReadTimeout(errReadMessage):
+			case errors.Is(errReadMessage, errResponsesWebsocketIdleTimeout) || isWebsocketReadTimeout(errReadMessage):
 				// Idle between turns: free the transcript. The client reconnects on
 				// its next request.
 				log.Infof("responses websocket: closing idle connection id=%s idle=%s", passthroughSessionID, settings.idleTimeout)
-				closeResponsesWebsocket(conn, "idle timeout")
+				closeResponsesWebsocket(wsConn, "idle timeout")
 			case errors.Is(errReadMessage, websocket.ErrReadLimit):
 				log.Warnf("responses websocket: message over %d bytes, closing id=%s", settings.maxMessage, passthroughSessionID)
 			case websocket.IsCloseError(errReadMessage, websocket.CloseNormalClosure, websocket.CloseGoingAway, websocket.CloseNoStatusReceived):
 				log.Infof("responses websocket: client disconnected id=%s error=%v", passthroughSessionID, errReadMessage)
 			default:
-				log.Debugf("responses websocket: read message failed id=%s error=%v", passthroughSessionID, errReadMessage)
+				log.Infof("responses websocket: read message failed id=%s error=%v", passthroughSessionID, errReadMessage)
 			}
 			return
 		}
-		_ = conn.SetReadDeadline(time.Time{})
 		if msgType != websocket.TextMessage && msgType != websocket.BinaryMessage {
 			continue
 		}
@@ -155,7 +153,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		if errInvalid := jsonstrict.Check(payload); errInvalid != nil {
 			status, body := handlers.RequestBodyErrorJSON(errInvalid)
 			refusal := &interfaces.ErrorMessage{StatusCode: status, Error: errors.New(string(body))}
-			if !h.refuseResponsesWebsocketTurn(c, conn, refusal, &wsBodyLog, "invalid request JSON", passthroughSessionID) {
+			if !h.refuseResponsesWebsocketTurn(c, wsConn, refusal, &wsBodyLog, "invalid request JSON", passthroughSessionID) {
 				return
 			}
 			continue
@@ -182,7 +180,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			// The increment names a response other than the one this connection
 			// answered last, so it cannot be expanded. Codex sends it again in full.
 			markAPIResponseTimestamp(c)
-			notFound, errWrite := writeResponsesWebsocketPreviousResponseNotFound(conn, payload)
+			notFound, errWrite := writeResponsesWebsocketPreviousResponseNotFound(wsConn, payload)
 			appendWebsocketEvent(&wsBodyLog, "response", notFound)
 			log.Infof("responses websocket: increment names an unknown response id=%s", passthroughSessionID)
 			if errWrite != nil {
@@ -201,7 +199,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		if errMsg != nil {
 			h.LoggingAPIResponseError(context.WithValue(c.Request.Context(), util.ContextKeyGin, c), errMsg)
 			markAPIResponseTimestamp(c)
-			errorPayload, errWrite := writeResponsesWebsocketError(conn, errMsg)
+			errorPayload, errWrite := writeResponsesWebsocketError(wsConn, errMsg)
 			appendWebsocketEvent(&wsBodyLog, "response", errorPayload)
 			log.Infof(
 				"responses websocket: downstream_out id=%s type=%d event=%s payload=%s",
@@ -233,7 +231,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			for _, prewarmPayload := range prewarmPayloads {
 				markAPIResponseTimestamp(c)
 				appendWebsocketEvent(&wsBodyLog, "response", prewarmPayload)
-				if errWrite := conn.WriteMessage(websocket.TextMessage, prewarmPayload); errWrite != nil {
+				if errWrite := wsConn.WriteText(prewarmPayload); errWrite != nil {
 					log.Warnf(
 						"responses websocket: prewarm write failed id=%s event=%s error=%v",
 						passthroughSessionID,
@@ -262,7 +260,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			release, rejection := quotaGate()
 			if rejection != nil {
 				refusal := &interfaces.ErrorMessage{StatusCode: rejection.StatusCode, Error: rejection, Addon: rejection.Headers}
-				if !h.refuseResponsesWebsocketTurn(c, conn, refusal, &wsBodyLog, "turn refused by quota", passthroughSessionID) {
+				if !h.refuseResponsesWebsocketTurn(c, wsConn, refusal, &wsBodyLog, "turn refused by quota", passthroughSessionID) {
 					return
 				}
 				continue
@@ -278,7 +276,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			if rejection != nil {
 				releaseQuota()
 				refusal := &interfaces.ErrorMessage{StatusCode: rejection.StatusCode, Error: rejection, Addon: rejection.Headers}
-				if !h.refuseResponsesWebsocketTurn(c, conn, refusal, &wsBodyLog, "turn refused by model quota", passthroughSessionID) {
+				if !h.refuseResponsesWebsocketTurn(c, wsConn, refusal, &wsBodyLog, "turn refused by model quota", passthroughSessionID) {
 					return
 				}
 				continue
@@ -296,7 +294,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		if gate := handlers.ModelGateFromGin(c); gate != nil {
 			if verdict := gate(modelName); verdict != nil {
 				releaseQuota()
-				if !h.refuseResponsesWebsocketTurn(c, conn, verdict, &wsBodyLog, fmt.Sprintf("model %q refused", modelName), passthroughSessionID) {
+				if !h.refuseResponsesWebsocketTurn(c, wsConn, verdict, &wsBodyLog, fmt.Sprintf("model %q refused", modelName), passthroughSessionID) {
 					return
 				}
 				continue
@@ -306,7 +304,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 			// Deferred so the slot comes back however the turn ends: completed,
 			// failed upstream, client gone, or a panic.
 			defer releaseQuota()
-			return h.runResponsesWebsocketTurn(c, conn, &pinnedAuthID, passthroughSessionID, modelName, requestJSON, &wsBodyLog)
+			return h.runResponsesWebsocketTurn(c, wsConn, &pinnedAuthID, passthroughSessionID, modelName, requestJSON, &wsBodyLog)
 		}()
 		if errForward != nil {
 			wsTerminateErr = errForward
@@ -326,7 +324,7 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 // executor with an error event. The connection stays open for the next turn,
 // just as only that one request fails on POST. It returns false when the event
 // could not be written and the connection has to close.
-func (h *OpenAIResponsesAPIHandler) refuseResponsesWebsocketTurn(c *gin.Context, conn *websocket.Conn, refusal *interfaces.ErrorMessage, wsBodyLog *strings.Builder, reason, sessionID string) bool {
+func (h *OpenAIResponsesAPIHandler) refuseResponsesWebsocketTurn(c *gin.Context, conn *responsesWebsocketConn, refusal *interfaces.ErrorMessage, wsBodyLog *strings.Builder, reason, sessionID string) bool {
 	h.LoggingAPIResponseError(context.WithValue(c.Request.Context(), util.ContextKeyGin, c), refusal)
 	markAPIResponseTimestamp(c)
 	errorPayload, errWrite := writeResponsesWebsocketError(conn, refusal)
@@ -486,7 +484,7 @@ func normalizeResponseSubsequentRequest(rawJSON []byte, lastRequest []byte, last
 
 func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 	c *gin.Context,
-	conn *websocket.Conn,
+	conn *responsesWebsocketConn,
 	cancel handlers.APIHandlerCancelFunc,
 	data <-chan []byte,
 	errs <-chan *interfaces.ErrorMessage,
@@ -538,7 +536,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			markAPIResponseTimestamp(c)
 			appendWebsocketEvent(wsBodyLog, "response", payloads[i])
 			wrote = true
-			if errWrite := conn.WriteMessage(websocket.TextMessage, payloads[i]); errWrite != nil {
+			if errWrite := conn.WriteText(payloads[i]); errWrite != nil {
 				log.Warnf(
 					"responses websocket: downstream_out write failed id=%s event=%s error=%v",
 					sessionID,
@@ -554,9 +552,13 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 
 	for {
 		select {
-		case <-c.Request.Context().Done():
-			cancel(c.Request.Context().Err())
-			return completedOutput, responseID, c.Request.Context().Err()
+		case <-conn.Context().Done():
+			cause := conn.ReadErr()
+			if cause == nil {
+				cause = conn.Context().Err()
+			}
+			cancel(cause)
+			return completedOutput, responseID, cause
 		case errMsg, ok := <-errs:
 			if !ok {
 				errs = nil
@@ -680,7 +682,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 	}
 }
 
-func writeResponsesWebsocketError(conn *websocket.Conn, errMsg *interfaces.ErrorMessage) ([]byte, error) {
+func writeResponsesWebsocketError(conn *responsesWebsocketConn, errMsg *interfaces.ErrorMessage) ([]byte, error) {
 	status := http.StatusInternalServerError
 	errText := http.StatusText(status)
 	if errMsg != nil {
@@ -734,5 +736,5 @@ func writeResponsesWebsocketError(conn *websocket.Conn, errMsg *interfaces.Error
 	if err != nil {
 		return nil, err
 	}
-	return data, conn.WriteMessage(websocket.TextMessage, data)
+	return data, conn.WriteText(data)
 }

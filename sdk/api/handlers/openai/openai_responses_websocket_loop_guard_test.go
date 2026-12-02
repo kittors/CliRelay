@@ -258,7 +258,8 @@ func TestResponsesWebsocketSurfacesTheErrorOfAStreamThatEndedWithOne(t *testing.
 			t.Errorf("upgrade: %v", err)
 			return
 		}
-		defer func() { _ = conn.Close() }()
+		wsConn := newResponsesWebsocketConn(c.Request.Context(), conn, 1<<20, 0)
+		defer func() { _ = wsConn.Close() }()
 		data := make(chan []byte)
 		close(data)
 		errs := make(chan *interfaces.ErrorMessage, 1)
@@ -267,7 +268,7 @@ func TestResponsesWebsocketSurfacesTheErrorOfAStreamThatEndedWithOne(t *testing.
 			Error:      &loopdetect.ReplyLoopError{Trip: loopdetect.ReplyTrip{Window: 256, Distinct: 4, Units: []string{"Okay."}}},
 		}
 		close(errs)
-		_, _, _ = h.forwardResponsesWebsocket(c, conn, func(...interface{}) {}, data, errs, &strings.Builder{}, "test", nil)
+		_, _, _ = h.forwardResponsesWebsocket(c, wsConn, func(...interface{}) {}, data, errs, &strings.Builder{}, "test", nil)
 	})
 	server := httptest.NewServer(router)
 	defer server.Close()
@@ -298,7 +299,8 @@ func TestResponsesWebsocketDoesNotDuplicateForwardedUpstreamError(t *testing.T) 
 			t.Errorf("upgrade: %v", err)
 			return
 		}
-		defer func() { _ = conn.Close() }()
+		wsConn := newResponsesWebsocketConn(c.Request.Context(), conn, 1<<20, 0)
+		defer func() { _ = wsConn.Close() }()
 		data := make(chan []byte, 2)
 		data <- []byte("event: response.created\ndata: {\"type\":\"response.created\"}\n\n")
 		data <- []byte("event: error\ndata: " + rawErrJSON + "\n\n")
@@ -309,7 +311,7 @@ func TestResponsesWebsocketDoesNotDuplicateForwardedUpstreamError(t *testing.T) 
 			Error:      errors.New(rawErrJSON),
 		}
 		close(errs)
-		_, _, _ = h.forwardResponsesWebsocket(c, conn, func(...interface{}) {}, data, errs, &strings.Builder{}, "test", nil)
+		_, _, _ = h.forwardResponsesWebsocket(c, wsConn, func(...interface{}) {}, data, errs, &strings.Builder{}, "test", nil)
 	})
 	server := httptest.NewServer(router)
 	defer server.Close()

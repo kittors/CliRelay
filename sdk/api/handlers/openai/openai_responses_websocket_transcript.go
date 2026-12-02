@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers"
 	sdkconfig "github.com/router-for-me/CLIProxyAPI/v6/sdk/config"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -38,6 +39,7 @@ type responsesWebsocketSettings struct {
 	maxMessage    int64
 	maxTranscript int64
 	idleTimeout   time.Duration
+	pingInterval  time.Duration
 }
 
 func (h *OpenAIResponsesAPIHandler) websocketSettings() responsesWebsocketSettings {
@@ -45,12 +47,17 @@ func (h *OpenAIResponsesAPIHandler) websocketSettings() responsesWebsocketSettin
 	if h != nil && h.BaseAPIHandler != nil {
 		cfg = h.Cfg
 	}
+	pingInterval := handlers.StreamingKeepAliveInterval(cfg)
+	if responsesWebsocketPingIntervalOverride > 0 {
+		pingInterval = responsesWebsocketPingIntervalOverride
+	}
 	return responsesWebsocketSettings{
 		enabled:       cfg.ResponsesWebsocketEnabled(),
 		compression:   cfg.ResponsesWebsocketCompressionEnabled(),
 		maxMessage:    cfg.ResponsesWebsocketMaxMessageBytes(),
 		maxTranscript: cfg.ResponsesWebsocketMaxTranscriptBytes(),
 		idleTimeout:   cfg.ResponsesWebsocketIdleTimeout(),
+		pingInterval:  pingInterval,
 	}
 }
 
@@ -301,7 +308,7 @@ func responsesWebsocketPrewarmPayloads(requestJSON []byte) ([][]byte, bool) {
 
 // writeResponsesWebsocketPreviousResponseNotFound tells the client that the
 // response its increment names is not the one this connection can continue.
-func writeResponsesWebsocketPreviousResponseNotFound(conn *websocket.Conn, request []byte) ([]byte, error) {
+func writeResponsesWebsocketPreviousResponseNotFound(conn *responsesWebsocketConn, request []byte) ([]byte, error) {
 	previousID := strings.TrimSpace(gjson.GetBytes(request, "previous_response_id").String())
 	data, err := json.Marshal(map[string]any{
 		"type":   wsEventTypeError,
@@ -316,15 +323,14 @@ func writeResponsesWebsocketPreviousResponseNotFound(conn *websocket.Conn, reque
 	if err != nil {
 		return nil, err
 	}
-	return data, conn.WriteMessage(websocket.TextMessage, data)
+	return data, conn.WriteText(data)
 }
 
 // closeResponsesWebsocket ends the connection between turns. Codex opens a new
 // connection for its next request and sends the full input there, so nothing is
 // lost; only that one request is as large as it would be over HTTP.
-func closeResponsesWebsocket(conn *websocket.Conn, reason string) {
-	message := websocket.FormatCloseMessage(websocket.CloseNormalClosure, reason)
-	_ = conn.WriteControl(websocket.CloseMessage, message, time.Now().Add(time.Second))
+func closeResponsesWebsocket(conn *responsesWebsocketConn, reason string) {
+	_ = conn.WriteClose(websocket.CloseNormalClosure, reason)
 }
 
 func isWebsocketReadTimeout(err error) bool {
