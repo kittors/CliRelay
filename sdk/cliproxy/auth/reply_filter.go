@@ -135,7 +135,19 @@ func filterReplyStream(ctx context.Context, stream StreamReplyFilter, result *cl
 			}
 		}
 	}()
-	return &cliproxyexecutor.StreamResult{Headers: result.Headers, Chunks: out}
+	// Preserve AuthID and FailedAuthIDs so streamFailover still excludes the
+	// account that served this stream when a tenant reply filter (secret
+	// masking or word guard) wraps the channel.
+	var failedAuthIDs []string
+	if len(result.FailedAuthIDs) > 0 {
+		failedAuthIDs = append([]string(nil), result.FailedAuthIDs...)
+	}
+	return &cliproxyexecutor.StreamResult{
+		Headers:       result.Headers,
+		Chunks:        out,
+		AuthID:        result.AuthID,
+		FailedAuthIDs: failedAuthIDs,
+	}
 }
 
 // abandonNotifier is implemented by a reply filter that wants to be told the
