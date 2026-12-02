@@ -209,6 +209,7 @@ func (s cooldownService) applySuccessLocked(auth *Auth, result Result, now time.
 	releaseAccountSafetyHoldOnSuccessLocked(auth, now)
 	markClaudeOAuthHealthSuccessLocked(auth, result, now)
 	markCodexOAuthHealthSuccessLocked(auth, now)
+	markXAIOAuthHealthSuccessLocked(auth, now)
 	if result.Model != "" {
 		state := ensureModelState(auth, result.Model)
 		if activeModelQuotaCooldown(state, now) && !quotaNeedsConfirmedRecovery(state.Quota, now) {
@@ -258,6 +259,9 @@ func (s cooldownService) applyFailureLocked(auth *Auth, result Result, now time.
 		return
 	}
 	if applyCodexOAuthFailureLocked(auth, result, now, effects) {
+		return
+	}
+	if applyXAIOAuthFailureLocked(auth, result, now, effects) {
 		return
 	}
 	if result.Model != "" {

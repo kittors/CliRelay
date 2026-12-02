@@ -54,7 +54,7 @@ func (s *Service) persistRefreshedAuth(ctx context.Context, auth *coreauth.Auth)
 	before, _ := ctx.Value(refreshBaselineKey{}).(coreauth.MetadataSnapshot)
 	store, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistRefreshedAuthTimeout)
 	defer cancel()
-	_, _ = s.authManager.UpdateRefreshed(store, auth, before)
+	_, _ = s.authManager.UpdateRefreshed(coreauth.WithCredentialRefresh(store), auth, before)
 }
 
 // persistRefreshedAuthTimeout bounds persistRefreshedAuth's write.

@@ -505,23 +505,31 @@ func (s executionService) wrapStreamResult(
 			}
 			if chunk.Err != nil && !failed {
 				failed = true
-				rerr := errorFromExecution(chunk.Err)
-				chunkHeaders := headersFromError(chunk.Err)
-				if len(chunkHeaders) == 0 {
-					chunkHeaders = headers.Clone()
+				if isClientCanceledStream(streamCtx, chunk.Err) {
+					// A client disconnecting mid-stream is not an account
+					// failure and must not overwrite or clear an existing
+					// cooldown (for example, a 401/429 recorded while this
+					// long-lived stream was still running).
+					attempt.Finish(canceledOutcome(context.Canceled))
+				} else {
+					rerr := errorFromExecution(chunk.Err)
+					chunkHeaders := headersFromError(chunk.Err)
+					if len(chunkHeaders) == 0 {
+						chunkHeaders = headers.Clone()
+					}
+					s.manager.MarkResult(streamCtx, Result{
+						AuthID:     streamAuth.ID,
+						Provider:   streamProvider,
+						Model:      routeModel,
+						Success:    false,
+						Error:      rerr,
+						RetryAfter: retryAfterFromError(chunk.Err),
+						Headers:    chunkHeaders,
+						SessionKey: sessionKey,
+						StickyKey:  stickyKey,
+					})
+					s.manager.finishTracedAttempt(attempt, streamAuth.ID, routeModel, chunk.Err, !delivered)
 				}
-				s.manager.MarkResult(streamCtx, Result{
-					AuthID:     streamAuth.ID,
-					Provider:   streamProvider,
-					Model:      routeModel,
-					Success:    false,
-					Error:      rerr,
-					RetryAfter: retryAfterFromError(chunk.Err),
-					Headers:    chunkHeaders,
-					SessionKey: sessionKey,
-					StickyKey:  stickyKey,
-				})
-				s.manager.finishTracedAttempt(attempt, streamAuth.ID, routeModel, chunk.Err, !delivered)
 			}
 			if !forward {
 				continue
@@ -535,6 +543,10 @@ func (s executionService) wrapStreamResult(
 				forward = false
 			case out <- chunk:
 			}
+		}
+		if !failed && isClientCanceledStream(streamCtx, nil) {
+			failed = true
+			attempt.Finish(canceledOutcome(context.Canceled))
 		}
 		if !failed && completionTracker != nil {
 			if err := completionTracker.ErrIfIncomplete(); err != nil {
@@ -590,6 +602,16 @@ func (s executionService) wrapStreamResult(
 		Headers: streamHeaders.Clone(),
 		Chunks:  out,
 	}
+}
+
+// isClientCanceledStream reports whether a stream ended because the client
+// canceled its request context rather than an upstream error or timeout
+// (first-token watchdogs cancel with context.DeadlineExceeded, not Canceled).
+func isClientCanceledStream(streamCtx context.Context, err error) bool {
+	if streamCtx != nil && errors.Is(streamCtx.Err(), context.Canceled) {
+		return err == nil || errors.Is(err, context.Canceled)
+	}
+	return errors.Is(err, context.Canceled)
 }
 
 func resolveMixedPickError(lastErr error, errPick error) error {

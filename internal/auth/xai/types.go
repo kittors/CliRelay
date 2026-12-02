@@ -17,7 +17,10 @@ const (
 	RedirectPath        = "/callback"
 )
 
-var refreshLead = 5 * time.Minute
+// refreshLead starts renewing the 6-hour xAI OAuth access token 15 minutes
+// before expiry so a single deploy handoff or transient DB lease timeout still
+// leaves ample retry room before live requests hit 401.
+var refreshLead = 15 * time.Minute
 
 func RefreshLead() time.Duration { return refreshLead }
 

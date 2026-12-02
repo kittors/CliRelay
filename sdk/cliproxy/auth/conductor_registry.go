@@ -147,6 +147,7 @@ func (m *Manager) Update(ctx context.Context, auth *Auth) (*Auth, error) {
 	snapshot := auth.Clone()
 	var releasedModels []string
 	credentialCreate := IsCredentialCreate(ctx)
+	credentialRefresh := IsCredentialRefresh(ctx)
 	if credentialCreate {
 		clearStaleOAuthHealthOnCredentialCreate(snapshot)
 		snapshot.NextRefreshAfter = time.Time{}
@@ -155,16 +156,22 @@ func (m *Manager) Update(ctx context.Context, auth *Auth) (*Auth, error) {
 	if previous != nil {
 		now := time.Now()
 		refreshChanged := CredentialRefreshTokenChanged(snapshot, previous)
-		dropAuthFailures := credentialCreate || authCredentialMaterialChanged(snapshot, previous)
+		dropAuthFailures := credentialCreate || credentialRefresh || authCredentialMaterialChanged(snapshot, previous)
 		preserveRuntimeFieldsForUpdate(snapshot, previous, credentialCreate)
-		if refreshChanged {
+		if refreshChanged || credentialRefresh {
 			snapshot.NextRefreshAfter = time.Time{}
 			snapshot.permanentRefreshFailedDigest = ""
+		}
+		if dropAuthFailures && !credentialCreate {
+			clearStaleOAuthHealthOnRefreshLocked(snapshot, now)
 		}
 		releasedAuthFailures := preserveAvailabilityRuntimeForUpdateWithOptions(snapshot, previous, now, dropAuthFailures)
 		releasedModels = append(releasedAuthFailures, releaseCoolingOnDisable(snapshot, previous, now)...)
 		if !credentialCreate && !refreshChanged && codexOAuthReauthRequired(snapshot) && !codexOAuthReauthRequired(previous) {
 			applyPeerCodexReauthRequiredLocked(snapshot, snapshot, now)
+		}
+		if !credentialCreate && !refreshChanged && xaiOAuthReauthRequired(snapshot) && !xaiOAuthReauthRequired(previous) {
+			applyPeerXAIReauthRequiredLocked(snapshot, snapshot, now)
 		}
 	}
 	m.auths[auth.ID] = snapshot

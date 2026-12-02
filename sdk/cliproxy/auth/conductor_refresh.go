@@ -93,6 +93,43 @@ func preserveAvailabilityRuntimeForUpdateWithOptions(dst *Auth, src *Auth, now t
 	}
 
 	var releasedAuthFailureModels []string
+	releasedSet := make(map[string]struct{})
+	recordReleased := func(model string) {
+		if _, exists := releasedSet[model]; exists {
+			return
+		}
+		releasedSet[model] = struct{}{}
+		releasedAuthFailureModels = append(releasedAuthFailureModels, model)
+	}
+
+	// Token refresh paths (background auto-refresh, management status-refresh,
+	// and AdoptPersistedCredential) clone the in-memory Auth before replacing
+	// its tokens, so dst itself already carries the old 401 ModelStates and
+	// auth-level cooldown. Drop stale 401 states on dst before merging src so
+	// fresh tokens immediately lift 401 cooldowns while keeping 429/402 quotas.
+	droppedDstModelAuthFailure := false
+	if dropAuthFailures {
+		for model, dstState := range dst.ModelStates {
+			if isAuthFailureModelState(dstState) {
+				delete(dst.ModelStates, model)
+				recordReleased(model)
+				droppedDstModelAuthFailure = true
+			}
+		}
+		if len(dst.ModelStates) == 0 {
+			dst.ModelStates = nil
+		}
+		if isAuthFailureAuthState(dst) {
+			dst.Unavailable = false
+			dst.NextRetryAfter = time.Time{}
+			dst.LastError = nil
+			dst.StatusMessage = ""
+			if dst.Status == StatusError {
+				dst.Status = StatusActive
+			}
+		}
+	}
+
 	preservedModelState := false
 	if len(src.ModelStates) > 0 {
 		if dst.ModelStates == nil {
@@ -108,7 +145,7 @@ func preserveAvailabilityRuntimeForUpdateWithOptions(dst *Auth, src *Auth, now t
 			// A fresh login, import, or rotated token supersedes 401 auth
 			// cooldowns from the old token while keeping real 429 quota limits.
 			if dropAuthFailures && isAuthFailureModelState(srcState) {
-				releasedAuthFailureModels = append(releasedAuthFailureModels, model)
+				recordReleased(model)
 				continue
 			}
 			dst.ModelStates[model] = srcState.Clone()
@@ -119,9 +156,9 @@ func preserveAvailabilityRuntimeForUpdateWithOptions(dst *Auth, src *Auth, now t
 		}
 	}
 
-	if preservedModelState {
+	if preservedModelState || (droppedDstModelAuthFailure && len(dst.ModelStates) > 0) {
 		updateAggregatedAvailability(dst, now)
-		if !dropAuthFailures || !isAuthFailureError(src.LastError, src.StatusMessage) {
+		if preservedModelState && (!dropAuthFailures || !isAuthFailureError(src.LastError, src.StatusMessage)) {
 			if dst.Status == "" || dst.Status == StatusUnknown || dst.Status == StatusActive {
 				dst.Status = src.Status
 			}
@@ -181,6 +218,7 @@ func isAuthFailureError(err *Error, statusMessage string) bool {
 	}
 	return msg == codexOAuthRefreshPendingMessage ||
 		msg == claudeOAuthRefreshPendingMessage ||
+		msg == xaiOAuthRefreshPendingMessage ||
 		strings.HasPrefix(msg, "re-login required:")
 }
 
@@ -190,6 +228,21 @@ func clearStaleOAuthHealthOnCredentialCreate(auth *Auth) {
 	}
 	delete(auth.Metadata, CodexOAuthHealthMetadataKey)
 	delete(auth.Metadata, ClaudeOAuthHealthMetadataKey)
+	delete(auth.Metadata, XAIOAuthHealthMetadataKey)
+}
+
+// clearStaleOAuthHealthOnRefreshLocked resets existing OAuth health metadata
+// back to active when a refresh or peer token sync replaces credential tokens,
+// without fabricating health entries on accounts that never failed.
+func clearStaleOAuthHealthOnRefreshLocked(auth *Auth, now time.Time) {
+	if auth == nil || auth.Metadata == nil {
+		return
+	}
+	if _, ok := auth.Metadata[ClaudeOAuthHealthMetadataKey]; ok {
+		markClaudeOAuthHealthRefreshSuccessLocked(auth, now)
+	}
+	markCodexOAuthHealthRefreshSuccessLocked(auth, now)
+	markXAIOAuthHealthRefreshSuccessLocked(auth, now)
 }
 
 func shouldDropOllamaCloudNotFoundRuntimeState(auth *Auth, state *ModelState) bool {

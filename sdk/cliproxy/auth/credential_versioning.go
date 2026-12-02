@@ -77,6 +77,7 @@ type RefreshCoordinator interface {
 var runtimeMetadataKeys = []string{
 	ClaudeOAuthHealthMetadataKey,
 	CodexOAuthHealthMetadataKey,
+	XAIOAuthHealthMetadataKey,
 	persistedQuotaRuntimeMetadataKey,
 	"antigravity_project_id_unavailable",
 	"antigravity_project_id_probed_at",
@@ -171,6 +172,27 @@ func IsCredentialCreate(ctx context.Context) bool {
 		return false
 	}
 	marked, _ := ctx.Value(credentialCreateContextKey{}).(bool)
+	return marked
+}
+
+type credentialRefreshContextKey struct{}
+
+// WithCredentialRefresh marks ctx as persisting the outcome of an explicit
+// OAuth token refresh so Manager.Update drops stale 401 auth-failure cooldowns
+// while preserving genuine 429/402 quota cooldowns.
+func WithCredentialRefresh(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, credentialRefreshContextKey{}, true)
+}
+
+// IsCredentialRefresh reports whether ctx was marked by WithCredentialRefresh.
+func IsCredentialRefresh(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	marked, _ := ctx.Value(credentialRefreshContextKey{}).(bool)
 	return marked
 }
 
