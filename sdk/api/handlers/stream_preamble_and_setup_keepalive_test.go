@@ -36,7 +36,9 @@ func TestResponsesBootstrapRetryAfterPreambleAndServerOverloaded(t *testing.T) {
 					[]byte("event: codex.rate_limits\ndata: {\"type\":\"codex.rate_limits\"}\n\n"),
 					[]byte("event: codex.response.metadata\ndata: {\"type\":\"codex.response.metadata\"}\n\n"),
 					[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_a\"}}\n\n"),
-					[]byte("event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_is_overloaded\",\"message\":\"overloaded\"}}}\n\n"),
+					[]byte("event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"response\":{\"id\":\"resp_a\"}}\n\n"),
+					[]byte("event: response.metadata\ndata: {\"type\":\"response.metadata\",\"response_id\":\"resp_a\",\"metadata\":{}}\n\n"),
+					[]byte("event: error\ndata: {\"type\":\"error\",\"error\":{\"code\":\"server_is_overloaded\",\"type\":\"service_unavailable_error\",\"message\":\"overloaded\"}}\n\n"),
 				},
 				err: &coreauth.Error{Code: "server_is_overloaded", Message: "overloaded", HTTPStatus: http.StatusBadGateway},
 			},
@@ -60,7 +62,7 @@ func TestResponsesBootstrapRetryAfterPreambleAndServerOverloaded(t *testing.T) {
 	if out.err != nil {
 		t.Fatalf("unexpected stream error: %+v", out)
 	}
-	if strings.Contains(out.payload, "resp_a") || strings.Contains(out.payload, "response.failed") {
+	if strings.Contains(out.payload, "resp_a") || strings.Contains(out.payload, "server_is_overloaded") {
 		t.Fatalf("failed attempt leaked into output: %q", out.payload)
 	}
 	if !strings.Contains(out.payload, "resp_b") || !strings.Contains(out.payload, "recovered") {
@@ -68,6 +70,133 @@ func TestResponsesBootstrapRetryAfterPreambleAndServerOverloaded(t *testing.T) {
 	}
 	if calls := executor.AuthIDs(); len(calls) != 2 || calls[0] == calls[1] {
 		t.Fatalf("calls = %v, want two distinct accounts", calls)
+	}
+}
+
+func TestOpenAIChatBootstrapRetryAfterRoleOnlyPreambleAndServerOverloaded(t *testing.T) {
+	executor := &scriptedStreamExecutor{
+		provider: "codex",
+		steps: []streamStep{
+			{
+				payloads: [][]byte{
+					[]byte(`{"id":"chatcmpl-fail","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`),
+				},
+				err: &coreauth.Error{Code: "server_is_overloaded", Message: "overloaded", HTTPStatus: http.StatusBadGateway},
+			},
+			{
+				payloads: [][]byte{
+					[]byte(`{"id":"chatcmpl-ok","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant"},"finish_reason":null}]}`),
+					[]byte(`{"id":"chatcmpl-ok","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":null}]}`),
+					[]byte(`{"id":"chatcmpl-ok","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`),
+				},
+			},
+		},
+	}
+	manager := newFailoverTestManager(t, executor, "codex", "chat-a", "chat-b")
+	handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
+
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	ginCtx, _ := gin.CreateTestContext(recorder)
+	ginCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	ctx := context.WithValue(context.Background(), util.ContextKeyGin, ginCtx)
+
+	dataChan, _, errChan, startErr := handler.StartStreamWithAuthManager(ctx, "openai", "test-model", []byte(`{}`), "")
+	if startErr != nil {
+		t.Fatalf("startErr = %+v", startErr)
+	}
+	out := drainStream(t, dataChan, errChan)
+	if out.err != nil {
+		t.Fatalf("unexpected stream error: %+v", out)
+	}
+	if strings.Contains(out.payload, "chatcmpl-fail") {
+		t.Fatalf("failed role-only preamble leaked into output: %q", out.payload)
+	}
+	if !strings.Contains(out.payload, "chatcmpl-ok") || !strings.Contains(out.payload, `"content":"hello"`) {
+		t.Fatalf("missing healthy retry chat output: %q", out.payload)
+	}
+	if calls := executor.AuthIDs(); len(calls) != 2 || calls[0] == calls[1] {
+		t.Fatalf("calls = %v, want two distinct accounts", calls)
+	}
+}
+
+type passthroughReplyGuard struct{}
+
+func (passthroughReplyGuard) Moderate(context.Context, *coreauth.Auth, coreexecutor.Options) coreauth.RequestModerationResult {
+	return coreauth.RequestModerationResult{}
+}
+
+func (passthroughReplyGuard) GuardRequest(context.Context, coreexecutor.Request, coreexecutor.Options) coreauth.RequestGuardResult {
+	return coreauth.RequestGuardResult{Reply: passthroughReplyFilter{}}
+}
+
+type passthroughReplyFilter struct{}
+
+func (passthroughReplyFilter) FilterResponse(resp coreexecutor.Response) coreexecutor.Response {
+	return resp
+}
+
+func (passthroughReplyFilter) NewStream() coreauth.StreamReplyFilter {
+	return passthroughStreamReplyFilter{}
+}
+
+type passthroughStreamReplyFilter struct{}
+
+func (passthroughStreamReplyFilter) Push(chunk []byte) [][]byte   { return [][]byte{chunk} }
+func (passthroughStreamReplyFilter) Flush() [][]byte              { return nil }
+func (passthroughStreamReplyFilter) HeldSince() (time.Time, bool) { return time.Time{}, false }
+
+func TestResponsesBootstrapRetryWithReplyFilterExcludesFailedAccount(t *testing.T) {
+	executor := &scriptedStreamExecutor{
+		provider: "codex",
+		steps: []streamStep{
+			{
+				payloads: [][]byte{
+					[]byte("event: codex.rate_limits\ndata: {\"type\":\"codex.rate_limits\"}\n\n"),
+					[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_filtered_a\"}}\n\n"),
+					[]byte("event: response.metadata\ndata: {\"type\":\"response.metadata\",\"response_id\":\"resp_filtered_a\",\"metadata\":{}}\n\n"),
+				},
+				// Status 0 (network/WS close 1001) does not cool down the account, so
+				// failover relies on StreamResult.AuthID surviving filterReplyStream.
+				err: &coreauth.Error{Code: "network_error", Message: "websocket: close 1001 (going away)"},
+			},
+			{
+				payloads: [][]byte{
+					[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_filtered_b\"}}\n\n"),
+					[]byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"clean\"}\n\n"),
+					[]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_filtered_b\",\"output\":[]}}\n\n"),
+				},
+			},
+		},
+	}
+	manager := newFailoverTestManager(t, executor, "codex", "rf-a", "rf-b")
+	manager.SetRequestModerator(passthroughReplyGuard{})
+	handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{RequestLog: true}, manager)
+
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	ginCtx, _ := gin.CreateTestContext(recorder)
+	ginCtx.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	ctx := context.WithValue(context.Background(), util.ContextKeyGin, ginCtx)
+
+	dataChan, _, errChan, startErr := handler.StartStreamWithAuthManager(ctx, "openai-response", "test-model", []byte(`{}`), "")
+	if startErr != nil {
+		t.Fatalf("startErr = %+v", startErr)
+	}
+	out := drainStream(t, dataChan, errChan)
+	if out.err != nil {
+		t.Fatalf("unexpected stream error: %+v", out)
+	}
+	if strings.Contains(out.payload, "resp_filtered_a") || !strings.Contains(out.payload, "resp_filtered_b") {
+		t.Fatalf("unexpected payload: %q", out.payload)
+	}
+	calls := executor.AuthIDs()
+	if len(calls) != 2 || calls[0] == calls[1] {
+		t.Fatalf("calls = %v, want two distinct accounts", calls)
+	}
+	raw, _ := ginCtx.Get("API_RESPONSE")
+	if logged, _ := raw.([]byte); !strings.Contains(string(logged), "[stream failover] account "+calls[0]) {
+		t.Fatalf("request log = %q, want failed account %s recorded instead of unknown", string(logged), calls[0])
 	}
 }
 

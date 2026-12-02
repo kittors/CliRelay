@@ -286,7 +286,7 @@ outer:
 				return
 			}
 			if !sentPayload && preamble.enabled {
-				switch classifyResponsesBootstrapChunk(chunk.Payload) {
+				switch preamble.classify(chunk.Payload) {
 				case responsesChunkPreamble:
 					if len(preamble.preambles) < maxResponsesBootstrapPreambleChunks {
 						preamble.preambles = append(preamble.preambles, cloneBytes(chunk.Payload))
