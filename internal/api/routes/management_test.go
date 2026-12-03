@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 441; got != want {
+	if got, want := len(routes), 442; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -203,6 +203,7 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodPatch, "/v0/management/billing/plans/plan-1", "tenant_settings.write"},
 		{http.MethodDelete, "/v0/management/billing/plans/plan-1", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/billing/bindings", "tenant_settings.read"},
+		{http.MethodGet, "/v0/management/billing/targets", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/billing/bindings", "tenant_settings.write"},
 		{http.MethodPost, "/v0/management/billing/bindings/b-1/rotate-code", "tenant_settings.write"},
 		{http.MethodDelete, "/v0/management/billing/bindings/b-1", "tenant_settings.write"},
@@ -449,6 +450,7 @@ func expectedManagementRoutes() []string {
 		"PATCH /v0/management/billing/plans/:id",
 		"DELETE /v0/management/billing/plans/:id",
 		"GET /v0/management/billing/bindings",
+		"GET /v0/management/billing/targets",
 		"PUT /v0/management/billing/bindings",
 		"POST /v0/management/billing/bindings/:id/rotate-code",
 		"DELETE /v0/management/billing/bindings/:id",
