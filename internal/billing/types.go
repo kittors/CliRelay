@@ -196,6 +196,38 @@ type PlanInput struct {
 	Enabled             *bool    `json:"enabled"`
 }
 
+// TargetFilter filters selectable billing targets (end-user accounts or API keys)
+// with deterministic pagination and safe search.
+type TargetFilter struct {
+	Kind     TargetKind
+	Search   string
+	TargetID string
+	Page     int
+	Size     int
+}
+
+// TargetOption is one selectable end-user or API key returned for admin dropdowns.
+// It never exposes plaintext API key secrets.
+type TargetOption struct {
+	TargetKind TargetKind `json:"target_kind"`
+	TargetID   string     `json:"target_id"`
+	EndUserID  string     `json:"end_user_id,omitempty"`
+	Label      string     `json:"label"`
+	Subtitle   string     `json:"subtitle,omitempty"`
+	Username   string     `json:"username,omitempty"`
+	KeyMasked  string     `json:"key_masked,omitempty"`
+	Active     bool       `json:"active"`
+}
+
+// TargetListResult is a paginated slice of selectable billing targets.
+type TargetListResult struct {
+	Items   []TargetOption `json:"items"`
+	Total   int64          `json:"total"`
+	Page    int            `json:"page"`
+	Size    int            `json:"size"`
+	HasMore bool           `json:"has_more"`
+}
+
 // Binding attaches plans and an optional shareable direct-pay QR code to an
 // end-user account or a specific API key.
 type Binding struct {

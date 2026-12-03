@@ -129,6 +129,7 @@ func TestBillingHandlersAdminPublicAndWebhook(t *testing.T) {
 	admin.GET("/billing/plans", h.GetBillingPlans)
 	admin.PUT("/billing/bindings", h.PutBillingBinding)
 	admin.GET("/billing/bindings", h.GetBillingBindings)
+	admin.GET("/billing/targets", h.GetBillingTargets)
 	admin.PATCH("/billing/entitlements", h.PatchBillingEntitlement)
 	admin.GET("/billing/orders", h.GetBillingOrders)
 	admin.POST("/billing/orders/manual", h.PostBillingManualOrder)
@@ -294,5 +295,26 @@ func TestBillingHandlersAdminPublicAndWebhook(t *testing.T) {
 	}
 	if !strings.Contains(failRec.Body.String(), `"provider_failed"`) {
 		t.Fatalf("expected provider_failed JSON body, got %s", failRec.Body.String())
+	}
+
+	// 10. Paginated billing targets search supports api_key, end_user and rejects invalid kind.
+	rec = doJSON(http.MethodGet, "/v0/management/billing/targets?kind=api_key&search=Bob&page=1&size=10", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET billing targets api_key status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var targetList billing.TargetListResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &targetList); err != nil {
+		t.Fatalf("decode target list: %v", err)
+	}
+	if targetList.Total != 1 || len(targetList.Items) != 1 || targetList.Items[0].TargetID != keyID || targetList.Items[0].KeyMasked == "" {
+		t.Fatalf("unexpected api_key target list: %+v", targetList)
+	}
+	rec = doJSON(http.MethodGet, "/v0/management/billing/targets?kind=end_user&search=bob", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET billing targets end_user status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doJSON(http.MethodGet, "/v0/management/billing/targets?kind=invalid", nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid kind expected 400, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }

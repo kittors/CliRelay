@@ -14,6 +14,7 @@ func registerManagementBillingRoutes(group *gin.RouterGroup, h *managementhandle
 	group.PATCH("/billing/plans/:id", h.PatchBillingPlan)
 	group.DELETE("/billing/plans/:id", h.DeleteBillingPlan)
 	group.GET("/billing/bindings", h.GetBillingBindings)
+	group.GET("/billing/targets", h.GetBillingTargets)
 	group.PUT("/billing/bindings", h.PutBillingBinding)
 	group.POST("/billing/bindings/:id/rotate-code", h.PostBillingBindingRotateCode)
 	group.DELETE("/billing/bindings/:id", h.DeleteBillingBinding)

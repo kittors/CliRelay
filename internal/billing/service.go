@@ -219,6 +219,10 @@ func (s *Service) DeletePlan(ctx context.Context, tenantID, planID string) error
 	return s.store.DeletePlan(ctx, tenantID, planID)
 }
 
+func (s *Service) SearchTargets(ctx context.Context, tenantID string, filter TargetFilter) (TargetListResult, error) {
+	return s.store.SearchTargets(ctx, tenantID, filter)
+}
+
 func (s *Service) ListBindingViews(ctx context.Context, tenantID, fallbackBaseURL string) ([]BindingView, error) {
 	bindings, err := s.store.ListBindings(ctx, tenantID)
 	if err != nil {

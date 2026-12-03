@@ -275,6 +275,23 @@ func (h *Handler) GetBillingBindings(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
+func (h *Handler) GetBillingTargets(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	size, _ := strconv.Atoi(c.DefaultQuery("size", "50"))
+	result, err := h.billingService().SearchTargets(c.Request.Context(), effectiveTenantID(c), billing.TargetFilter{
+		Kind:     billing.TargetKind(strings.TrimSpace(c.Query("kind"))),
+		Search:   c.Query("search"),
+		TargetID: c.Query("target_id"),
+		Page:     page,
+		Size:     size,
+	})
+	if err != nil {
+		respondBillingError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *Handler) PutBillingBinding(c *gin.Context) {
 	var input billing.BindingInput
 	if err := c.ShouldBindJSON(&input); err != nil {
