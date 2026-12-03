@@ -490,16 +490,16 @@ func (h *BaseAPIHandler) GetContextWithCancel(handler interfaces.APIHandler, c *
 		}
 	}
 	newCtx, cancel := context.WithCancel(parentCtx)
+	newCtx = context.WithValue(newCtx, util.ContextKeyGin, c)
 	if requestCtx != nil && requestCtx != parentCtx {
-		go func() {
+		go func(done <-chan struct{}) {
 			select {
 			case <-requestCtx.Done():
 				cancel()
-			case <-newCtx.Done():
+			case <-done:
 			}
-		}()
+		}(newCtx.Done())
 	}
-	newCtx = context.WithValue(newCtx, util.ContextKeyGin, c)
 	return newCtx, func(params ...interface{}) {
 		if h.Cfg.RequestLog && len(params) == 1 {
 			if existing, exists := c.Get("API_RESPONSE"); exists {

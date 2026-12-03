@@ -1,11 +1,13 @@
 package codex
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/tlsfingerprint"
 )
 
 func newTestConfig() *config.Config {
@@ -73,5 +75,46 @@ func TestNewCodexAuthWithoutProxyKeepsDefault(t *testing.T) {
 func TestNewCodexAuthHandlesNilConfig(t *testing.T) {
 	if svc := NewCodexAuthWithProxy(nil, "http://pinned.example:1080"); svc == nil || svc.httpClient == nil {
 		t.Fatal("nil config must still yield a usable client")
+	}
+}
+
+func TestNewCodexAuthWithProxyUsesTLSFingerprintWhenEnabled(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+
+	cfg := &config.Config{}
+	cfg.InsecureSkipVerify = true
+	cfg.IdentityFingerprint.Codex.TLSFingerprint = config.TLSFingerprintConfig{
+		Enabled: true,
+		Profile: tlsfingerprint.ProfileChrome,
+	}
+
+	svcA := NewCodexAuthWithProxy(cfg, "")
+	svcB := NewCodexAuthWithProxy(cfg, "")
+
+	splitA, ok := svcA.httpClient.Transport.(*codexAuthSchemeSplitTransport)
+	if !ok {
+		t.Fatalf("transport = %T, want *codexAuthSchemeSplitTransport", svcA.httpClient.Transport)
+	}
+	splitB, ok := svcB.httpClient.Transport.(*codexAuthSchemeSplitTransport)
+	if !ok {
+		t.Fatalf("transport = %T, want *codexAuthSchemeSplitTransport", svcB.httpClient.Transport)
+	}
+	if splitA.httpsRT != splitB.httpsRT {
+		t.Fatal("expected cached tlsfingerprint.RoundTripper to be shared across CodexAuth instances")
+	}
+
+	resp, err := svcA.httpClient.Get(server.URL)
+	if err != nil {
+		t.Fatalf("HTTPS request via fingerprinted CodexAuth: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("proto = %s, want HTTP/2 via tlsfingerprint", resp.Proto)
 	}
 }

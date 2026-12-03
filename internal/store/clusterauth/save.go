@@ -72,6 +72,9 @@ func (s *Store) Save(ctx context.Context, auth *coreauth.Auth) (string, error) {
 	}
 	switch s.classify(w) {
 	case decisionRuntime:
+		if coreauth.IsImmediateRuntimeSync(ctx) {
+			return mirror, s.flushRuntimeNow(ctx, w.id)
+		}
 		return mirror, nil
 	case decisionGone:
 		return "", fmt.Errorf("%w: %s", coreauth.ErrCredentialGone, id)

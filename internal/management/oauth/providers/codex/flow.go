@@ -51,6 +51,8 @@ type OAuthLoginOptions struct {
 	Auth                OAuthAuth
 	AuthDir             string
 	ProxyURL            string
+	UserAgent           string
+	Originator          string
 	WebUI               bool
 	CallbackPort        int
 	CallbackWaitTimeout time.Duration
@@ -92,7 +94,8 @@ func StartOAuthLogin(ctx context.Context, opts OAuthLoginOptions) (OAuthLoginRes
 
 	auth := opts.Auth
 	if auth == nil {
-		auth = internalcodex.NewCodexAuthWithProxy(opts.Config, opts.ProxyURL)
+		auth = internalcodex.NewCodexAuthWithProxy(opts.Config, opts.ProxyURL).
+			WithClientIdentity(opts.UserAgent, opts.Originator)
 	}
 	authURL, errAuthURL := auth.GenerateAuthURL(state, pkceCodes)
 	if errAuthURL != nil {

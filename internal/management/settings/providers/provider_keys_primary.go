@@ -29,6 +29,14 @@ func (s *Service) ReplaceGeminiKeys(entries []config.GeminiKey) error {
 	if s == nil || s.cfg == nil {
 		return nil
 	}
+	for i := range entries {
+		if err := validateOptionalBaseURL(entries[i].BaseURL); err != nil {
+			return err
+		}
+		if err := validateOptionalProxyURL(entries[i].ProxyURL); err != nil {
+			return err
+		}
+	}
 	prev := append([]config.GeminiKey(nil), s.cfg.GeminiKey...)
 	next := &config.Config{GeminiKey: append([]config.GeminiKey(nil), entries...)}
 	prepareProviderStableIDs(&config.Config{GeminiKey: prev}, next)
@@ -77,10 +85,18 @@ func (s *Service) PatchGeminiKey(index *int, match *string, patch GeminiKeyPatch
 		entry.Prefix = strings.TrimSpace(*patch.Prefix)
 	}
 	if patch.BaseURL != nil {
-		entry.BaseURL = strings.TrimSpace(*patch.BaseURL)
+		trimmed := strings.TrimSpace(*patch.BaseURL)
+		if err := validateOptionalBaseURL(trimmed); err != nil {
+			return err
+		}
+		entry.BaseURL = trimmed
 	}
 	if patch.ProxyURL != nil {
-		entry.ProxyURL = strings.TrimSpace(*patch.ProxyURL)
+		trimmed := strings.TrimSpace(*patch.ProxyURL)
+		if err := validateOptionalProxyURL(trimmed); err != nil {
+			return err
+		}
+		entry.ProxyURL = trimmed
 	}
 	if patch.ProxyID != nil {
 		entry.ProxyID = strings.TrimSpace(*patch.ProxyID)
@@ -160,6 +176,12 @@ func (s *Service) ReplaceClaudeKeys(entries []config.ClaudeKey) error {
 	normalized := append([]config.ClaudeKey(nil), entries...)
 	for i := range normalized {
 		NormalizeClaudeKey(&normalized[i])
+		if err := validateOptionalBaseURL(normalized[i].BaseURL); err != nil {
+			return err
+		}
+		if err := validateOptionalProxyURL(normalized[i].ProxyURL); err != nil {
+			return err
+		}
 	}
 	prev := append([]config.ClaudeKey(nil), s.cfg.ClaudeKey...)
 	next := &config.Config{ClaudeKey: normalized}
@@ -205,10 +227,18 @@ func (s *Service) PatchClaudeKey(index *int, match *string, patch ClaudeKeyPatch
 		entry.Prefix = strings.TrimSpace(*patch.Prefix)
 	}
 	if patch.BaseURL != nil {
-		entry.BaseURL = strings.TrimSpace(*patch.BaseURL)
+		trimmed := strings.TrimSpace(*patch.BaseURL)
+		if err := validateOptionalBaseURL(trimmed); err != nil {
+			return err
+		}
+		entry.BaseURL = trimmed
 	}
 	if patch.ProxyURL != nil {
-		entry.ProxyURL = strings.TrimSpace(*patch.ProxyURL)
+		trimmed := strings.TrimSpace(*patch.ProxyURL)
+		if err := validateOptionalProxyURL(trimmed); err != nil {
+			return err
+		}
+		entry.ProxyURL = trimmed
 	}
 	if patch.ProxyID != nil {
 		entry.ProxyID = strings.TrimSpace(*patch.ProxyID)
@@ -289,6 +319,12 @@ func (s *Service) ReplaceCodexKeys(entries []config.CodexKey) error {
 	for i := range entries {
 		entry := entries[i]
 		NormalizeCodexKey(&entry)
+		if err := validateOptionalBaseURL(entry.BaseURL); err != nil {
+			return err
+		}
+		if err := validateOptionalProxyURL(entry.ProxyURL); err != nil {
+			return err
+		}
 		filtered = append(filtered, entry)
 	}
 	prev := append([]config.CodexKey(nil), s.cfg.CodexKey...)
@@ -338,10 +374,18 @@ func (s *Service) PatchCodexKey(index *int, match *string, patch CodexKeyPatch) 
 		// Clearing base-url means "fall back to the default Codex endpoint",
 		// the same as every other channel. It used to delete the row, which is
 		// not something a PATCH of one field should ever do; DELETE exists.
-		entry.BaseURL = strings.TrimSpace(*patch.BaseURL)
+		trimmed := strings.TrimSpace(*patch.BaseURL)
+		if err := validateOptionalBaseURL(trimmed); err != nil {
+			return err
+		}
+		entry.BaseURL = trimmed
 	}
 	if patch.ProxyURL != nil {
-		entry.ProxyURL = strings.TrimSpace(*patch.ProxyURL)
+		trimmed := strings.TrimSpace(*patch.ProxyURL)
+		if err := validateOptionalProxyURL(trimmed); err != nil {
+			return err
+		}
+		entry.ProxyURL = trimmed
 	}
 	if patch.ProxyID != nil {
 		entry.ProxyID = strings.TrimSpace(*patch.ProxyID)

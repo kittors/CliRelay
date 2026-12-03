@@ -222,11 +222,11 @@ func TestImportCredentialUnknownProvider(t *testing.T) {
 }
 
 func TestImportCredentialDoesNotBorrowTheSystemTenantsProxy(t *testing.T) {
-	var gotInput credentialImportInput
+	exchanged := false
 	kind := credentialImportKind{
 		normalize: internalclaude.NormalizeSessionKey,
-		exchange: func(_ context.Context, _ *config.Config, in credentialImportInput) (*coreauth.Auth, credentialimport.Details, error) {
-			gotInput = in
+		exchange: func(_ context.Context, _ *config.Config, _ credentialImportInput) (*coreauth.Auth, credentialimport.Details, error) {
+			exchanged = true
 			return &coreauth.Auth{ID: "claude-import.json", Provider: "claude", FileName: "claude-import.json", Metadata: map[string]any{"type": "claude"}}, credentialimport.Details{}, nil
 		},
 	}
@@ -235,13 +235,16 @@ func TestImportCredentialDoesNotBorrowTheSystemTenantsProxy(t *testing.T) {
 	}
 	t.Cleanup(usage.CloseDB)
 	// pp-1 exists only in the system pool and is not shared with the tenant.
+	// Importing with an unavailable proxy_id must fail closed before exchanging
+	// the credential rather than borrowing the system proxy or falling back to
+	// direct egress.
 	h, _ := newImportTestHandler(t, kind, []config.ProxyPoolEntry{{ID: "pp-1", URL: "http://system-only.internal:9090", Enabled: true}})
 
 	rec := postImport(t, h, "tenant-acme", `{"credential":"sessionKey=sk-ant-sid01-test","proxy_id":"pp-1"}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (fail-closed); body=%s", rec.Code, rec.Body.String())
 	}
-	if gotInput.ProxyURL != "" {
-		t.Fatalf("tenant import exchanged through the system tenant's proxy %q", gotInput.ProxyURL)
+	if exchanged {
+		t.Fatal("tenant import must not exchange credential when requested proxy_id is unavailable to the tenant")
 	}
 }

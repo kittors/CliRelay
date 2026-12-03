@@ -135,8 +135,14 @@ func (s *Service) applyCoreAuthAddOrUpdate(ctx context.Context, auth *coreauth.A
 			return
 		}
 		auth.CreatedAt = existing.CreatedAt
-		auth.LastRefreshedAt = existing.LastRefreshedAt
-		auth.NextRefreshAfter = existing.NextRefreshAfter
+		if !auth.LastRefreshedAt.After(existing.LastRefreshedAt) {
+			auth.LastRefreshedAt = existing.LastRefreshedAt
+		}
+		// A reload carrying a new refresh token (re-login or cluster sync)
+		// replaces the old credential and must not inherit its failure backoff.
+		if !coreauth.CredentialRefreshTokenChanged(auth, existing) {
+			auth.NextRefreshAfter = existing.NextRefreshAfter
+		}
 		op = "update"
 		// Serialize the manager mutation with the final commit of an in-flight
 		// listing. The listing generation is advanced only after the update is
@@ -214,7 +220,22 @@ func acceptCredentialReload(incoming, existing *coreauth.Auth) bool {
 		return false
 	}
 	if version == current {
+		// Keep this node's transient runtime observations, but never overwrite a
+		// peer-synced terminal reauth_required state for the same refresh token.
+		incomingReauth := coreauth.IsCodexOAuthReauthRequired(incoming) &&
+			!coreauth.IsCodexOAuthReauthRequired(existing) &&
+			!coreauth.CredentialRefreshTokenChanged(incoming, existing)
+		var incomingCodexHealth any
+		if incomingReauth && incoming.Metadata != nil {
+			incomingCodexHealth = incoming.Metadata[coreauth.CodexOAuthHealthMetadataKey]
+		}
 		coreauth.PreserveRuntimeMetadata(incoming, existing)
+		if incomingReauth && incomingCodexHealth != nil {
+			if incoming.Metadata == nil {
+				incoming.Metadata = make(map[string]any)
+			}
+			incoming.Metadata[coreauth.CodexOAuthHealthMetadataKey] = incomingCodexHealth
+		}
 	}
 	return true
 }

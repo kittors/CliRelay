@@ -77,6 +77,7 @@ type RefreshCoordinator interface {
 var runtimeMetadataKeys = []string{
 	ClaudeOAuthHealthMetadataKey,
 	CodexOAuthHealthMetadataKey,
+	XAIOAuthHealthMetadataKey,
 	persistedQuotaRuntimeMetadataKey,
 	"antigravity_project_id_unavailable",
 	"antigravity_project_id_probed_at",
@@ -174,6 +175,27 @@ func IsCredentialCreate(ctx context.Context) bool {
 	return marked
 }
 
+type credentialRefreshContextKey struct{}
+
+// WithCredentialRefresh marks ctx as persisting the outcome of an explicit
+// OAuth token refresh so Manager.Update drops stale 401 auth-failure cooldowns
+// while preserving genuine 429/402 quota cooldowns.
+func WithCredentialRefresh(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, credentialRefreshContextKey{}, true)
+}
+
+// IsCredentialRefresh reports whether ctx was marked by WithCredentialRefresh.
+func IsCredentialRefresh(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	marked, _ := ctx.Value(credentialRefreshContextKey{}).(bool)
+	return marked
+}
+
 type resultPersistContextKey struct{}
 
 func withResultPersist(ctx context.Context) context.Context {
@@ -191,6 +213,27 @@ func IsResultPersist(ctx context.Context) bool {
 		return false
 	}
 	marked, _ := ctx.Value(resultPersistContextKey{}).(bool)
+	return marked
+}
+
+type immediateRuntimeSyncContextKey struct{}
+
+// WithImmediateRuntimeSync marks a runtime-only save (such as a terminal
+// reauth_required transition) that must flush to the shared store right away
+// and announce to peer nodes without bumping the credential version.
+func WithImmediateRuntimeSync(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, immediateRuntimeSyncContextKey{}, true)
+}
+
+// IsImmediateRuntimeSync reports whether ctx was marked by WithImmediateRuntimeSync.
+func IsImmediateRuntimeSync(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	marked, _ := ctx.Value(immediateRuntimeSyncContextKey{}).(bool)
 	return marked
 }
 

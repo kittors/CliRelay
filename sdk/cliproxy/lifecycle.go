@@ -16,6 +16,15 @@ import (
 // Run starts the service and blocks until the context is cancelled or the server stops.
 // It owns the startup sequence for the HTTP server, watcher, refresh worker, and
 // OpenRouter sync loop, then waits for cancellation or server termination.
+// coreAuthAutoRefreshInterval is how often the background loop scans in-memory
+// auth metadata for expiring tokens or refresh_pending 401 states. The scan is
+// purely in-memory (actual exchanges are gated by refreshPendingBackoff and
+// cluster refresh leases), and must stay well below the shortest provider
+// RefreshLead (5m) and OAuth 401 refresh cooldown (30s). A 15m interval left a
+// 10m blind spot whenever a restart or transient lease timeout missed a 5m lead
+// window, causing tokens to expire and fail live requests with 401.
+const coreAuthAutoRefreshInterval = 15 * time.Second
+
 func (s *Service) Run(ctx context.Context) error {
 	if s == nil {
 		return fmt.Errorf("cliproxy: service is nil")
@@ -72,7 +81,7 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 
 	if s.coreManager != nil {
-		interval := 15 * time.Minute
+		interval := coreAuthAutoRefreshInterval
 		s.coreManager.StartAutoRefresh(context.WithoutCancel(ctx), interval)
 		log.Infof("core auth auto-refresh started (interval=%s)", interval)
 	}

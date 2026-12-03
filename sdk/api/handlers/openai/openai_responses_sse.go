@@ -3,6 +3,8 @@ package openai
 import (
 	"bytes"
 	"io"
+
+	"github.com/tidwall/gjson"
 )
 
 // writeResponsesSSEChunk frames translated event/data pairs and data-only chunks
@@ -57,4 +59,58 @@ func writeResponsesSSEChunk(w io.Writer, chunk []byte) {
 		}
 		_, _ = w.Write([]byte("\n"))
 	}
+}
+
+// responsesSSEChunkHasTerminalError reports whether an SSE chunk already
+// carries an upstream OpenAI Responses terminal error event ("error" or
+// "response.failed"). When true, the stream handler must not synthesize a
+// second flattened error event after the executor also signals the failure on
+// the error channel.
+func responsesSSEChunkHasTerminalError(chunk []byte) bool {
+	if len(chunk) == 0 {
+		return false
+	}
+	var dataBuf bytes.Buffer
+	checkEvent := func() bool {
+		payload := bytes.TrimSpace(dataBuf.Bytes())
+		dataBuf.Reset()
+		if len(payload) == 0 || !gjson.ValidBytes(payload) {
+			return false
+		}
+		switch gjson.GetBytes(payload, "type").String() {
+		case "error", "response.failed":
+			return true
+		default:
+			return false
+		}
+	}
+
+	for start := 0; start < len(chunk); {
+		end := start
+		for end < len(chunk) && chunk[end] != '\n' && chunk[end] != '\r' {
+			end++
+		}
+		line := chunk[start:end]
+		if len(line) == 0 {
+			if checkEvent() {
+				return true
+			}
+		} else if field, value, ok := bytes.Cut(line, []byte(":")); ok && bytes.Equal(field, []byte("data")) {
+			if len(value) > 0 && value[0] == ' ' {
+				value = value[1:]
+			}
+			if dataBuf.Len() > 0 {
+				dataBuf.WriteByte('\n')
+			}
+			dataBuf.Write(value)
+		}
+		if end == len(chunk) {
+			break
+		}
+		start = end + 1
+		if chunk[end] == '\r' && start < len(chunk) && chunk[start] == '\n' {
+			start++
+		}
+	}
+	return checkEvent()
 }

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -161,6 +162,9 @@ func (s refreshService) shouldRefresh(auth *Auth, now time.Time) bool {
 	if auth.Disabled || auth.Status == StatusDisabled {
 		return false
 	}
+	if codexOAuthReauthRequired(auth) || xaiOAuthReauthRequired(auth) || isPermanentRefreshFailedToken(auth) {
+		return false
+	}
 	if !auth.NextRefreshAfter.IsZero() && now.Before(auth.NextRefreshAfter) {
 		return false
 	}
@@ -171,6 +175,9 @@ func (s refreshService) shouldRefresh(auth *Auth, now time.Time) bool {
 		return true
 	}
 	if codexOAuthRefreshPending(auth) {
+		return true
+	}
+	if xaiOAuthRefreshPending(auth) {
 		return true
 	}
 
@@ -322,23 +329,67 @@ func (s refreshService) applyRefreshFailure(ctx context.Context, id string, auth
 			return
 		}
 	}
+	var persistSnapshot *Auth
 	s.manager.mu.Lock()
 	if current := s.manager.auths[id]; current != nil {
 		current.NextRefreshAfter = now.Add(refreshFailureBackoff)
 		current.LastError = &Error{Message: err.Error()}
 		if permanent {
-			if supportsRefreshTokenRaceRecovery(current) && canKeepRefreshFailureActive(current, now) {
+			if digest := refreshTokenDigest(cloned); digest != "" && digest == refreshTokenDigest(current) {
+				current.permanentRefreshFailedDigest = digest
+			}
+			// A Codex session-revocation error (invalid_refresh_token,
+			// refresh_token_invalidated, token_revoked, account_deactivated, etc.)
+			// terminates the whole upstream session—OpenAI revokes the
+			// remaining access_token within seconds despite its local expiry
+			// timestamp. Do not keep it marked active or unpersisted; surface
+			// reauth_required immediately across the cluster and pull it out of
+			// scheduling. Rotation-race errors like refresh_token_reused keep
+			// the existing usable-access-token grace behavior.
+			sessionRevoked := isCodexOAuthAuth(current) && isCodexSessionRevokedRefreshError(err)
+			if !sessionRevoked && supportsRefreshTokenRaceRecovery(current) && canKeepRefreshFailureActive(current, now) {
 				current.Status = StatusActive
 				current.StatusMessage = ""
 			} else {
 				current.Status = StatusError
 				current.StatusMessage = err.Error()
+				if markCodexOAuthHealthRefreshPermanentFailureLocked(current, now, err) {
+					reason := codexRefreshPermanentReason(err)
+					failure := &Error{
+						HTTPStatus: http.StatusUnauthorized,
+						Code:       reason,
+						Message:    err.Error(),
+					}
+					current.StatusMessage = "re-login required: " + reason
+					current.LastError = failure
+					current.Unavailable = true
+					holdCredentialModelsLocked(current, nil, failure, now.Add(codexOAuthReauthCooldown), now)
+					persistSnapshot = current.Clone()
+				} else if markXAIOAuthHealthRefreshPermanentFailureLocked(current, now, err) {
+					reason := codexRefreshPermanentReason(err)
+					failure := &Error{
+						HTTPStatus: http.StatusUnauthorized,
+						Code:       reason,
+						Message:    err.Error(),
+					}
+					current.StatusMessage = "re-login required: " + reason
+					current.LastError = failure
+					current.Unavailable = true
+					holdCredentialModelsLocked(current, nil, failure, now.Add(xaiOAuthReauthCooldown), now)
+					persistSnapshot = current.Clone()
+				}
 			}
 		}
 		current.UpdatedAt = now
 		s.manager.auths[id] = current
 	}
 	s.manager.mu.Unlock()
+	if persistSnapshot != nil {
+		// Flush the reauth_required runtime health immediately and broadcast to
+		// cluster peers before releasing the refresh lease so standby nodes stop
+		// scheduling and never replay the revoked refresh token.
+		_ = s.manager.persist(WithImmediateRuntimeSync(ctx), persistSnapshot)
+	}
 }
 
 func (s refreshService) applyRefreshSuccess(ctx context.Context, auth *Auth, cloned *Auth, updated *Auth, now time.Time, before MetadataSnapshot) {
@@ -351,10 +402,12 @@ func (s refreshService) applyRefreshSuccess(ctx context.Context, auth *Auth, clo
 	updated.LastRefreshedAt = now
 	updated.NextRefreshAfter = time.Time{}
 	updated.LastError = nil
+	updated.permanentRefreshFailedDigest = ""
 	updated.UpdatedAt = now
 	markClaudeOAuthHealthRefreshSuccessLocked(updated, now)
 	markCodexOAuthHealthRefreshSuccessLocked(updated, now)
-	s.manager.persistRefreshResult(ctx, updated, before)
+	markXAIOAuthHealthRefreshSuccessLocked(updated, now)
+	s.manager.persistRefreshResult(WithCredentialRefresh(ctx), updated, before)
 }
 
 func (s refreshService) recoverRotatedRefreshToken(ctx context.Context, id string, used *Auth, now time.Time, refreshErr error) bool {
@@ -392,6 +445,7 @@ func (s refreshService) recoverRotatedRefreshToken(ctx context.Context, id strin
 		return false
 	}
 	applyRecoveredRefreshState(latest, now, refreshErr)
+	latest.permanentRefreshFailedDigest = ""
 	latest.UpdatedAt = now
 	latest.EnsureIndex()
 	s.manager.auths[id] = latest.Clone()

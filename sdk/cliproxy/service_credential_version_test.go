@@ -48,3 +48,35 @@ func TestAcceptCredentialReloadIsInertForSingleNodeFiles(t *testing.T) {
 		t.Fatal("unversioned (single-node) reloads must pass through untouched")
 	}
 }
+
+func TestAcceptCredentialReloadPreservesPeerCodexReauthRequiredOnSameVersion(t *testing.T) {
+	existing := &coreauth.Auth{
+		ID:       "t/codex.json",
+		Provider: "codex",
+		Metadata: map[string]any{
+			"type":                                "codex",
+			"refresh_token":                       "rt-dead",
+			coreauth.CredentialVersionMetadataKey: float64(5),
+			coreauth.CodexOAuthHealthMetadataKey:  map[string]any{"status": "active"},
+		},
+	}
+	incoming := &coreauth.Auth{
+		ID:       "t/codex.json",
+		Provider: "codex",
+		Metadata: map[string]any{
+			"type":                                "codex",
+			"refresh_token":                       "rt-dead",
+			coreauth.CredentialVersionMetadataKey: float64(5),
+			coreauth.CodexOAuthHealthMetadataKey: map[string]any{
+				"status":        "reauth_required",
+				"reauth_reason": "invalid_refresh_token",
+			},
+		},
+	}
+	if !acceptCredentialReload(incoming, existing) {
+		t.Fatal("same-version peer reauth_required reload must be accepted")
+	}
+	if !coreauth.IsCodexOAuthReauthRequired(incoming) {
+		t.Fatalf("peer-synced reauth_required must not be overwritten by local active view: %#v", incoming.Metadata[coreauth.CodexOAuthHealthMetadataKey])
+	}
+}

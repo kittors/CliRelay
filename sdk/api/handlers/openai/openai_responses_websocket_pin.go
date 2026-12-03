@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	sdkrequestctx "github.com/router-for-me/CLIProxyAPI/v6/sdk/requestctx"
@@ -87,7 +86,7 @@ func (h *OpenAIResponsesAPIHandler) releasePinnedAuth(c *gin.Context, pinnedAuth
 // makes Codex send the turn again in full, and that request is placed afresh.
 func (h *OpenAIResponsesAPIHandler) runResponsesWebsocketTurn(
 	c *gin.Context,
-	conn *websocket.Conn,
+	conn *responsesWebsocketConn,
 	pinnedAuthID *string,
 	sessionID string,
 	modelName string,
@@ -96,7 +95,7 @@ func (h *OpenAIResponsesAPIHandler) runResponsesWebsocketTurn(
 ) ([]byte, string, error) {
 	for placedAfresh := false; ; placedAfresh = true {
 		turnPin := *pinnedAuthID
-		cliCtx, cliCancel := h.GetContextWithCancel(h, c, c.Request.Context())
+		cliCtx, cliCancel := h.GetContextWithCancel(h, c, conn.Context())
 		cliCtx = cliproxyexecutor.WithDownstreamWebsocket(cliCtx)
 		cliCtx = handlers.WithExecutionSessionID(cliCtx, sessionID)
 		var releaseAfterFailure func() bool

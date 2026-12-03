@@ -220,8 +220,11 @@ func TestRefreshFailurePreservesLastSuccessfulSnapshot(t *testing.T) {
 		t.Fatalf("rows=%v err=%v", rows, err)
 	}
 	row := rows[0]
-	if row.RefreshState != "error" || row.ErrorCode != "probe_failed" {
+	if row.RefreshState != "error" || row.ErrorCode != "upstream_server_error" {
 		t.Fatalf("lifecycle=%+v", row)
+	}
+	if row.ErrorSummary == "" || row.ErrorSummary == "upstream probe failed" {
+		t.Fatalf("expected actionable error_summary instead of generic placeholder, got %q", row.ErrorSummary)
 	}
 	if row.PlanType != "plus" || len(row.Quotas) != 1 || row.Quotas[0].Percent == nil || *row.Quotas[0].Percent != pct {
 		t.Fatalf("last successful quota/plan was lost: %+v", row)

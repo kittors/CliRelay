@@ -64,8 +64,12 @@ func (h *Handler) GetSecretMasking(c *gin.Context) {
 // PutSecretMasking switches the tenant's secret masking on or off.
 func (h *Handler) PutSecretMasking(c *gin.Context) {
 	var body secretMaskingWrite
-	if err := c.ShouldBindJSON(&body); err != nil || body.Enabled == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_request", "message": `the body must be {"enabled": true} or {"enabled": false}`}})
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_request", "message": describeInvalidJSONBody(err)}})
+		return
+	}
+	if body.Enabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_request", "message": `缺少必填布尔参数 "enabled"，请传入 {"enabled": true} 或 {"enabled": false}`, "details": gin.H{"field": "enabled"}}})
 		return
 	}
 	saved, err := h.secretMaskingRegistry().SetEnabled(c.Request.Context(), effectiveTenantID(c), *body.Enabled)

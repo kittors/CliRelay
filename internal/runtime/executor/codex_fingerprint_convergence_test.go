@@ -44,6 +44,7 @@ func TestResolveCodexConvergedIDsIsStableAcrossRequests(t *testing.T) {
 
 	headers := http.Header{}
 	headers.Set("session-id", "client-session-a")
+	headers.Set("thread-id", "client-thread-a")
 
 	first := resolveCodexConvergedIDs(cfg, auth, headers)
 	second := resolveCodexConvergedIDs(cfg, auth, headers)
@@ -53,15 +54,11 @@ func TestResolveCodexConvergedIDsIsStableAcrossRequests(t *testing.T) {
 	if first.installationID != second.installationID {
 		t.Fatalf("installation id drifted between requests: %q vs %q", first.installationID, second.installationID)
 	}
-	if first.sessionID != second.sessionID {
+	if first.sessionID == "" || first.sessionID != second.sessionID {
 		t.Fatalf("session id drifted between requests: %q vs %q", first.sessionID, second.sessionID)
 	}
-	if first.threadID != second.threadID {
+	if first.threadID == "" || first.threadID != second.threadID {
 		t.Fatalf("thread id drifted for the same client session: %q vs %q", first.threadID, second.threadID)
-	}
-	// Turn id is per-request by design; a constant turn id would be the anomaly.
-	if first.turnID == second.turnID {
-		t.Fatal("turn id was reused across requests, want a fresh value each turn")
 	}
 }
 
@@ -83,44 +80,64 @@ func TestResolveCodexConvergedIDsSeparatesAccounts(t *testing.T) {
 	}
 }
 
-func TestResolveCodexConvergedIDsDerivesThreadPerClientSession(t *testing.T) {
+func TestResolveCodexConvergedIDsDerivesDistinctSessionAndThreadPerClient(t *testing.T) {
 	cfg := codexConvergenceTestConfig(config.CodexFingerprintConvergenceSession)
 	auth := codexConvergenceTestAuth("codex-threads")
 
 	first := http.Header{}
 	first.Set("session-id", "client-session-1")
+	first.Set("thread-id", "client-session-1")
 	second := http.Header{}
 	second.Set("session-id", "client-session-2")
+	second.Set("thread-id", "client-session-2")
 
 	a := resolveCodexConvergedIDs(cfg, auth, first)
 	b := resolveCodexConvergedIDs(cfg, auth, second)
 	if a == nil || b == nil {
 		t.Fatal("convergence returned nil for an auth with a resolvable scope")
 	}
-	if a.sessionID != b.sessionID {
-		t.Fatal("session mode must converge both clients onto one session id")
+	if a.installationID != b.installationID {
+		t.Fatal("convergence must keep a shared installation id per account")
+	}
+	if a.sessionID == b.sessionID {
+		t.Fatal("distinct client sessions must not collapse onto one session id")
 	}
 	if a.threadID == b.threadID {
 		t.Fatal("distinct client sessions must map to distinct thread ids")
 	}
 }
 
-func TestResolveCodexConvergedIDsFullCollapsesThread(t *testing.T) {
-	cfg := codexConvergenceTestConfig(config.CodexFingerprintConvergenceFull)
-	auth := codexConvergenceTestAuth("codex-full")
+func TestResolveCodexConvergedIDsLegacyModesIsolateClientSessions(t *testing.T) {
+	for _, mode := range []string{config.CodexFingerprintConvergenceSession, config.CodexFingerprintConvergenceFull} {
+		t.Run(mode, func(t *testing.T) {
+			cfg := codexConvergenceTestConfig(mode)
+			auth := codexConvergenceTestAuth("codex-isolated-" + mode)
 
-	first := http.Header{}
-	first.Set("session-id", "client-session-1")
-	second := http.Header{}
-	second.Set("session-id", "client-session-2")
+			h1 := http.Header{}
+			h1.Set("Session-Id", "01a02380-e7de-79a1-a6ae-bcb146d1c0c1")
+			h1.Set("Thread-Id", "01a02380-e7de-79a1-a6ae-bcb146d1c0c1")
+			h1.Set("X-Codex-Window-Id", "01a02380-e7de-79a1-a6ae-bcb146d1c0c1:0")
 
-	a := resolveCodexConvergedIDs(cfg, auth, first)
-	b := resolveCodexConvergedIDs(cfg, auth, second)
-	if a == nil || b == nil {
-		t.Fatal("convergence returned nil for an auth with a resolvable scope")
-	}
-	if a.threadID != b.threadID || a.threadID != a.sessionID {
-		t.Fatalf("full mode must collapse every client onto the session thread: %q vs %q", a.threadID, b.threadID)
+			h2 := http.Header{}
+			h2.Set("Session-Id", "01a02380-e7de-79a1-a6ae-bcb146d1c0c2")
+			h2.Set("Thread-Id", "01a02380-e7de-79a1-a6ae-bcb146d1c0c2")
+			h2.Set("X-Codex-Window-Id", "01a02380-e7de-79a1-a6ae-bcb146d1c0c2:0")
+
+			a := resolveCodexConvergedIDs(cfg, auth, h1)
+			b := resolveCodexConvergedIDs(cfg, auth, h2)
+			if a == nil || b == nil {
+				t.Fatal("convergence returned nil")
+			}
+			if a.installationID == "" || a.installationID != b.installationID {
+				t.Fatalf("installation_id must still converge per account: %q vs %q", a.installationID, b.installationID)
+			}
+			if a.sessionID == "" || b.sessionID == "" || a.sessionID == b.sessionID {
+				t.Fatalf("distinct client sessions must not collapse onto one session_id: %q vs %q", a.sessionID, b.sessionID)
+			}
+			if a.threadID == "" || b.threadID == "" || a.threadID == b.threadID {
+				t.Fatalf("distinct client sessions must not collapse onto one thread_id: %q vs %q", a.threadID, b.threadID)
+			}
+		})
 	}
 }
 
@@ -176,7 +193,7 @@ func TestApplyCodexHeadersConvergesTurnMetadata(t *testing.T) {
 	applyCodexHeaders(req, cfg, auth, "token", true)
 
 	metadata := req.Header.Get("X-Codex-Turn-Metadata")
-	for _, field := range []string{"installation_id", "session_id", "thread_id", "turn_id", "window_id"} {
+	for _, field := range []string{"installation_id", "session_id", "thread_id", "window_id"} {
 		got := gjson.Get(metadata, field).String()
 		if got == "" {
 			t.Fatalf("turn metadata %s was dropped", field)
@@ -184,6 +201,9 @@ func TestApplyCodexHeadersConvergesTurnMetadata(t *testing.T) {
 		if got == "client-"+shortFieldName(field) {
 			t.Fatalf("turn metadata %s still carries the client value %q", field, got)
 		}
+	}
+	if got := gjson.Get(metadata, "turn_id").String(); got != "client-turn" {
+		t.Fatalf("turn metadata turn_id = %q, want client turn_id preserved", got)
 	}
 	// Unrelated fields must survive: dropping them would itself change the fingerprint.
 	if got := gjson.Get(metadata, "sandbox").String(); got != "workspace-write" {
@@ -246,29 +266,37 @@ func TestApplyCodexHeadersDoesNotIntroduceUnsentIdentifiers(t *testing.T) {
 }
 
 func TestApplyCodexConvergenceClientMetadataRewritesOnlyPresentFields(t *testing.T) {
-	cfg := codexConvergenceTestConfig(config.CodexFingerprintConvergenceSession)
-	ids := resolveCodexConvergedIDs(cfg, codexConvergenceTestAuth("codex-body"), nil)
+	cfg := codexConvergenceTestConfig(config.CodexFingerprintConvergenceFull)
+	auth := codexConvergenceTestAuth("codex-body")
+	ids := resolveCodexConvergedIDs(cfg, auth, nil)
 	if ids == nil {
 		t.Fatal("convergence returned nil for an auth with a resolvable scope")
 	}
 
-	body := []byte(`{"model":"gpt-5","client_metadata":{"session_id":"client-session","x-codex-installation-id":"client-install","cli_version":"0.144.1"}}`)
-	got := applyCodexConvergenceClientMetadata(body, ids)
+	bodyA := []byte(`{"model":"gpt-5","client_metadata":{"session_id":"client-session-a","x-codex-installation-id":"client-install","cli_version":"0.144.1"}}`)
+	bodyB := []byte(`{"model":"gpt-5","client_metadata":{"session_id":"client-session-b","x-codex-installation-id":"client-install","cli_version":"0.144.1"}}`)
+	gotA := applyCodexConvergenceClientMetadata(bodyA, ids)
+	gotB := applyCodexConvergenceClientMetadata(bodyB, ids)
 
-	if v := gjson.GetBytes(got, "client_metadata.session_id").String(); v != ids.sessionID {
-		t.Fatalf("client_metadata.session_id = %q, want converged %q", v, ids.sessionID)
+	sessA := gjson.GetBytes(gotA, "client_metadata.session_id").String()
+	sessB := gjson.GetBytes(gotB, "client_metadata.session_id").String()
+	if sessA == "" || sessA == "client-session-a" {
+		t.Fatalf("client_metadata.session_id = %q, want scoped value", sessA)
 	}
-	if v := gjson.GetBytes(got, "client_metadata.x-codex-installation-id").String(); v != ids.installationID {
+	if sessB == "" || sessB == "client-session-b" || sessA == sessB {
+		t.Fatalf("distinct body sessions must stay isolated even in legacy full mode: %q vs %q", sessA, sessB)
+	}
+	if v := gjson.GetBytes(gotA, "client_metadata.x-codex-installation-id").String(); v != ids.installationID {
 		t.Fatalf("client_metadata installation id = %q, want converged %q", v, ids.installationID)
 	}
-	if v := gjson.GetBytes(got, "client_metadata.cli_version").String(); v != "0.144.1" {
+	if v := gjson.GetBytes(gotA, "client_metadata.cli_version").String(); v != "0.144.1" {
 		t.Fatalf("unrelated client_metadata field was altered: %q", v)
 	}
 	// thread_id was absent from the client payload and must stay absent.
-	if gjson.GetBytes(got, "client_metadata.thread_id").Exists() {
+	if gjson.GetBytes(gotA, "client_metadata.thread_id").Exists() {
 		t.Fatal("convergence added a client_metadata field the client never sent")
 	}
-	if v := gjson.GetBytes(got, "model").String(); v != "gpt-5" {
+	if v := gjson.GetBytes(gotA, "model").String(); v != "gpt-5" {
 		t.Fatalf("model = %q, want the request to be otherwise untouched", v)
 	}
 }
@@ -313,24 +341,32 @@ func TestApplyCodexConvergenceClientMetadataSkipsBodiesWithoutIt(t *testing.T) {
 	}
 }
 
-func TestApplyCodexConvergenceHeadersSharesTurnIDWithBody(t *testing.T) {
-	cfg := codexConvergenceTestConfig(config.CodexFingerprintConvergenceSession)
-	ids := resolveCodexConvergedIDs(cfg, codexConvergenceTestAuth("codex-shared"), nil)
+func TestApplyCodexConvergenceHeadersSharesScopedSessionWithBody(t *testing.T) {
+	cfg := codexConvergenceTestConfig(config.CodexFingerprintConvergenceFull)
+	clientHeaders := http.Header{}
+	clientHeaders.Set("Session-Id", "01a02380-e7de-79a1-a6ae-bcb146d1c0c9")
+	clientHeaders.Set("Thread-Id", "01a02380-e7de-79a1-a6ae-bcb146d1c0c9")
+	ids := resolveCodexConvergedIDs(cfg, codexConvergenceTestAuth("codex-shared"), clientHeaders)
 	if ids == nil {
 		t.Fatal("convergence returned nil for an auth with a resolvable scope")
 	}
 
 	headers := http.Header{}
-	headers.Set("X-Codex-Turn-Metadata", `{"turn_id":"client-turn"}`)
-	applyCodexConvergenceHeaders(headers, ids, http.Header{})
+	headers.Set("X-Codex-Turn-Metadata", `{"session_id":"01a02380-e7de-79a1-a6ae-bcb146d1c0c9","thread_id":"01a02380-e7de-79a1-a6ae-bcb146d1c0c9","turn_id":"client-turn"}`)
+	applyCodexConvergenceHeaders(headers, ids, clientHeaders)
 
-	body := []byte(`{"client_metadata":{"turn_id":"client-turn"}}`)
+	body := []byte(`{"client_metadata":{"session_id":"01a02380-e7de-79a1-a6ae-bcb146d1c0c9","thread_id":"01a02380-e7de-79a1-a6ae-bcb146d1c0c9","turn_id":"client-turn"}}`)
 	body = applyCodexConvergenceClientMetadata(body, ids)
 
+	headerSession := gjson.Get(headers.Get("X-Codex-Turn-Metadata"), "session_id").String()
+	bodySession := gjson.GetBytes(body, "client_metadata.session_id").String()
+	if headerSession == "" || headerSession != bodySession {
+		t.Fatalf("header session id %q and body session id %q must match", headerSession, bodySession)
+	}
 	headerTurn := gjson.Get(headers.Get("X-Codex-Turn-Metadata"), "turn_id").String()
 	bodyTurn := gjson.GetBytes(body, "client_metadata.turn_id").String()
-	if headerTurn == "" || headerTurn != bodyTurn {
-		t.Fatalf("header turn id %q and body turn id %q must match", headerTurn, bodyTurn)
+	if headerTurn != "client-turn" || bodyTurn != "client-turn" {
+		t.Fatalf("client turn_id must stay intact and matching: header=%q body=%q", headerTurn, bodyTurn)
 	}
 }
 

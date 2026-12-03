@@ -530,8 +530,14 @@ func TestParseAntigravityCodeAssistReadsProjectAndPlan(t *testing.T) {
 }
 
 func TestSanitizeMsgDoesNotExposeBearerToken(t *testing.T) {
-	if got := sanitizeMsg("Authorization: Bearer secret-token"); got != "upstream request failed" {
-		t.Fatalf("got %q", got)
+	got := sanitizeMsg("Authorization: Bearer secret-token; Cookie: sid=topsecret; socks5://alice:pw123@10.0.0.1:1080")
+	for _, secret := range []string{"secret-token", "topsecret", "alice", "pw123"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("sanitizeMsg leaked %q in %q", secret, got)
+		}
+	}
+	if !strings.Contains(got, "10.0.0.1:1080") {
+		t.Fatalf("sanitizeMsg dropped proxy host in %q", got)
 	}
 }
 

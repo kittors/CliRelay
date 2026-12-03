@@ -64,6 +64,7 @@ func initIdentityFingerprintsTable(db *sql.DB) {
 		}
 	}
 	purgeForeignAntigravityFingerprints(db)
+	purgeUntrustworthyCodexFingerprints(db)
 }
 
 type identityFingerprintKey struct {
@@ -122,6 +123,64 @@ func staleAntigravityFingerprints(db *sql.DB) ([]identityFingerprintKey, error) 
 			_ = json.Unmarshal([]byte(fieldsJSON), &fields)
 		}
 		if !identityfingerprint.IsAntigravityClientUserAgent(fields[identityfingerprint.FieldUserAgent]) {
+			stale = append(stale, key)
+		}
+	}
+	return stale, rows.Err()
+}
+
+// purgeUntrustworthyCodexFingerprints drops historical Codex fingerprint rows
+// whose User-Agent/version fails ValidateCodexClientIdentity (for example
+// spoofed "Windows 15.7.2" or sub-floor "0.80.0" CLI wrappers) so legacy
+// poisoned rows are removed on startup rather than lingering in the UI or DB.
+func purgeUntrustworthyCodexFingerprints(db *sql.DB) {
+	if db == nil {
+		return
+	}
+	stale, err := staleCodexFingerprints(db)
+	if err != nil {
+		log.Errorf("usage: scan learned codex identities: %v", err)
+		return
+	}
+	provider := string(identityfingerprint.ProviderCodex)
+	for _, key := range stale {
+		if _, err = db.Exec(`DELETE FROM identity_fingerprints WHERE tenant_id = ? AND provider = ? AND account_key = ? AND profile_key = ?`,
+			systemTenantID, provider, key.accountKey, key.profileKey); err != nil {
+			log.Errorf("usage: purge untrustworthy codex identity %s/%s: %v", key.accountKey, key.profileKey, err)
+			continue
+		}
+		notifyIdentityFingerprintInvalidated(identityfingerprint.ProviderCodex, key.accountKey)
+		log.Infof("usage: purged untrustworthy codex identity for account %s (profile %s)", key.accountKey, key.profileKey)
+	}
+}
+
+func staleCodexFingerprints(db *sql.DB) ([]identityFingerprintKey, error) {
+	rows, err := db.Query(`SELECT account_key, profile_key, version, fields_json FROM identity_fingerprints WHERE tenant_id = ? AND provider = ?`,
+		systemTenantID, string(identityfingerprint.ProviderCodex))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var stale []identityFingerprintKey
+	for rows.Next() {
+		var key identityFingerprintKey
+		var version, fieldsJSON string
+		if err = rows.Scan(&key.accountKey, &key.profileKey, &version, &fieldsJSON); err != nil {
+			return nil, err
+		}
+		fields := map[string]string{}
+		if strings.TrimSpace(fieldsJSON) != "" {
+			if errUnmarshal := json.Unmarshal([]byte(fieldsJSON), &fields); errUnmarshal != nil {
+				stale = append(stale, key)
+				continue
+			}
+		}
+		ua := strings.TrimSpace(fields[identityfingerprint.FieldUserAgent])
+		ver := strings.TrimSpace(fields[identityfingerprint.FieldCodexVersion])
+		if ver == "" {
+			ver = strings.TrimSpace(version)
+		}
+		if ok, _ := identityfingerprint.ValidateCodexClientIdentity(ua, ver); !ok {
 			stale = append(stale, key)
 		}
 	}

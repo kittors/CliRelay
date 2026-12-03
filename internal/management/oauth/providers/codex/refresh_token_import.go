@@ -42,7 +42,8 @@ func ImportRefreshToken(ctx context.Context, opts RefreshTokenImportOptions) (*c
 	}
 	refresher := opts.Refresher
 	if refresher == nil {
-		refresher = internalcodex.NewCodexAuthWithProxy(opts.Config, opts.ProxyURL)
+		refresher = internalcodex.NewCodexAuthWithProxy(opts.Config, opts.ProxyURL).
+			WithRefreshReason(internalcodex.RefreshReasonForced)
 	}
 	now := opts.Now
 	if now == nil {
@@ -90,6 +91,11 @@ func classifyRefreshError(err error) error {
 		return fmt.Errorf("%w: %v", credentialimport.ErrBlocked, err)
 	case strings.Contains(raw, "invalid_grant"),
 		strings.Contains(raw, "refresh_token_reused"),
+		strings.Contains(raw, "invalid_refresh_token"),
+		strings.Contains(raw, "refresh_token_invalidated"),
+		strings.Contains(raw, "refresh_token_expired"),
+		strings.Contains(raw, "token_revoked"),
+		strings.Contains(raw, "account_deactivated"),
 		strings.Contains(raw, "token has been revoked"),
 		strings.Contains(raw, "token has been expired"),
 		strings.Contains(raw, "invalid_request") && strings.Contains(raw, "refresh"),

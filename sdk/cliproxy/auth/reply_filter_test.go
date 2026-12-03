@@ -361,3 +361,25 @@ func TestAFilterThatCannotStartAStreamLeavesTheStreamAlone(t *testing.T) {
 		t.Fatalf("abandoned %v", reply.abandoned)
 	}
 }
+
+func TestFilterReplyStreamPreservesAuthAndFailedAuthIDs(t *testing.T) {
+	in := feed(text("hello"))
+	in.AuthID = "auth-primary"
+	in.FailedAuthIDs = []string{"auth-prev-1", "auth-prev-2"}
+
+	out := filterReplyStream(context.Background(), &delayFilter{}, in)
+	if out.AuthID != "auth-primary" {
+		t.Fatalf("AuthID = %q, want auth-primary", out.AuthID)
+	}
+	if len(out.FailedAuthIDs) != 2 || out.FailedAuthIDs[0] != "auth-prev-1" || out.FailedAuthIDs[1] != "auth-prev-2" {
+		t.Fatalf("FailedAuthIDs = %v, want [auth-prev-1 auth-prev-2]", out.FailedAuthIDs)
+	}
+	in.FailedAuthIDs[0] = "mutated"
+	if out.FailedAuthIDs[0] != "auth-prev-1" {
+		t.Fatalf("FailedAuthIDs aliased input slice: %v", out.FailedAuthIDs)
+	}
+	payloads, errs := drain(out)
+	if len(errs) != 0 || strings.Join(payloads, "") != "hello" {
+		t.Fatalf("payloads=%v errs=%v, want [hello] with no errors", payloads, errs)
+	}
+}

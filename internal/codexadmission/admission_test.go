@@ -23,6 +23,8 @@ func TestIsCodexOfficialClientRequest(t *testing.T) {
 		{name: "codex desktop token", ua: "Codex Desktop/1.2.3", want: true},
 		{name: "composite browser ua", ua: "Mozilla/5.0 codex_cli_rs/0.130.0", want: true},
 		{name: "not codex", ua: "curl/8.0.1", want: false},
+		{name: "spoofed windows 15.7.2", ua: "codex_cli_rs/0.171.0 (Windows 15.7.2; x86_64) Terminal", want: false},
+		{name: "ancient codex cli rs", ua: "codex_cli_rs/0.80.0 (Windows 10.0.26200; x86_64) Terminal", want: false},
 		{name: "empty", ua: "", want: false},
 	}
 
@@ -134,6 +136,7 @@ func TestEvaluateCodexAdmission(t *testing.T) {
 		{name: "account preset wins before global", cfg: Config{Enabled: true, AllowedClientPresets: []string{AllowedClientClaudeCode}, GlobalAllowedClientPresets: []string{AllowedClientClaudeCode}}, ua: testClaudeCodeUserAgent, originator: testClaudeCodeOriginator, want: Result{Enabled: true, Matched: true, Reason: ReasonMatchedAllowedClient, MatchedPreset: AllowedClientClaudeCode}},
 		{name: "claude code missing ua marker rejected", cfg: Config{Enabled: true, AllowedClientPresets: []string{AllowedClientClaudeCode}}, ua: "curl/8", originator: testClaudeCodeOriginator, want: Result{Enabled: true, Matched: false, Reason: ReasonNotMatched}},
 		{name: "unknown preset ignored", cfg: Config{Enabled: true, AllowedClientPresets: []string{"unknown_client"}}, ua: testClaudeCodeUserAgent, originator: testClaudeCodeOriginator, want: Result{Enabled: true, Matched: false, Reason: ReasonNotMatched}},
+		{name: "spoofed codex ua cannot bypass via originator", cfg: Config{Enabled: true}, ua: "codex_cli_rs/0.80.0 (Windows 15.7.2; x86_64) Terminal", originator: "codex_cli_rs", want: Result{Enabled: true, Matched: false, Reason: ReasonNotMatched}},
 	}
 
 	for _, tt := range tests {

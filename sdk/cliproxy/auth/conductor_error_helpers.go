@@ -137,7 +137,7 @@ func IsRequestFault(err error) bool {
 // invalid_request_error signal: failing it over would only send the same
 // content to more of the pool's accounts.
 func isRequestFault(err error) bool {
-	return isRequestInvalidError(err) || isContentPolicyViolation(err) || isUpstreamContentRefusal(err)
+	return isRequestInvalidError(err) || isContentPolicyViolation(err) || isUpstreamContentRefusal(err) || isSessionSafetyBlockedError(err)
 }
 
 // FailureCause classifies a failed execution as the route trace does an

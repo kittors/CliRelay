@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	codexauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/codexclientver"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/misc"
@@ -247,4 +248,34 @@ func (e *CodexExecutor) resolveCodexConfig(auth *cliproxyauth.Auth) *config.Code
 		}
 	}
 	return nil
+}
+
+// codexAuthClientIdentity resolves the User-Agent and Originator pair for
+// auth.openai.com requests from the same fingerprint resolver used by Codex
+// inference traffic, keeping one account's auth and inference identities aligned.
+func codexAuthClientIdentity(cfg *config.Config, auth *cliproxyauth.Auth, ctx context.Context) (userAgent, originator string) {
+	if fp, enabled := codexIdentityFingerprint(cfg, auth, ctx); enabled {
+		userAgent = strings.TrimSpace(fp.UserAgent)
+		originator = strings.TrimSpace(fp.Originator)
+	}
+	if userAgent == "" {
+		userAgent = codexUserAgent
+	}
+	if originator == "" {
+		originator = codexOriginator
+	}
+	return userAgent, originator
+}
+
+// codexAuthRefreshReason maps the credential's current health state onto the
+// official codex-rs RefreshReason enum sent on POST /oauth/token.
+func codexAuthRefreshReason(auth *cliproxyauth.Auth) string {
+	if auth != nil && auth.Metadata != nil {
+		if health, ok := auth.Metadata[cliproxyauth.CodexOAuthHealthMetadataKey].(map[string]any); ok {
+			if status, _ := health["status"].(string); strings.EqualFold(strings.TrimSpace(status), "refresh_pending") {
+				return codexauth.RefreshReasonUnauthorizedRecovery
+			}
+		}
+	}
+	return codexauth.RefreshReasonProactiveExpiry
 }

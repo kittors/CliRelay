@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -210,26 +211,38 @@ func UpdateAIAccountRefreshFailure(tenantID, authSubjectID, authIndex, provider,
 		checkedAt = time.Now().UTC()
 	}
 	checked := checkedAt.UTC().Format(time.RFC3339Nano)
+	classified := errclassify.ClassifyText(errorCode, errorMessage, errclassify.Context{})
+	finalCode := strings.TrimSpace(classified.Code)
+	if finalCode == "" {
+		finalCode = strings.TrimSpace(errorCode)
+	}
+	summary := strings.TrimSpace(classified.Summary)
 	message := sanitizeErrorMessage(errorMessage)
+	if summary == "" {
+		summary = message
+	}
+	if message == "" {
+		message = summary
+	}
 	_, err := db.Exec(`
 		INSERT INTO ai_account_status (
 			tenant_id, auth_subject_id, auth_index, provider, refresh_state, health_status,
 			error_summary, error_code, error_message, quota_json,
 			reset_credit_expirations, upstream_checked_at, version, updated_at
-		) VALUES (?, ?, ?, ?, 'error', ?, 'upstream probe failed', ?, ?, '[]', '[]', ?, 0, ?)
+		) VALUES (?, ?, ?, ?, 'error', ?, ?, ?, ?, '[]', '[]', ?, 0, ?)
 		ON CONFLICT(tenant_id, auth_subject_id) DO UPDATE SET
 			auth_index = CASE WHEN excluded.auth_index <> '' THEN excluded.auth_index ELSE ai_account_status.auth_index END,
 			provider = CASE WHEN excluded.provider <> '' THEN excluded.provider ELSE ai_account_status.provider END,
 			refresh_state = 'error',
 			health_status = CASE WHEN excluded.health_status <> '' THEN excluded.health_status ELSE ai_account_status.health_status END,
-			error_summary = 'upstream probe failed',
+			error_summary = excluded.error_summary,
 			error_code = excluded.error_code,
 			error_message = excluded.error_message,
 			upstream_checked_at = excluded.upstream_checked_at,
 			version = ai_account_status.version + 1,
 			updated_at = excluded.updated_at
 	`, tenantID, authSubjectID, strings.TrimSpace(authIndex), strings.TrimSpace(provider),
-		strings.TrimSpace(healthStatus), strings.TrimSpace(errorCode), message, checked, checked)
+		strings.TrimSpace(healthStatus), summary, finalCode, message, checked, checked)
 	if err != nil {
 		return fmt.Errorf("usage: update ai account refresh failure: %w", err)
 	}
@@ -482,16 +495,5 @@ func parseNullableTime(v sql.NullString) *time.Time {
 }
 
 func sanitizeErrorMessage(msg string) string {
-	msg = strings.TrimSpace(msg)
-	if msg == "" {
-		return ""
-	}
-	lower := strings.ToLower(msg)
-	if strings.Contains(lower, "bearer ") || strings.Contains(lower, "authorization:") {
-		return "upstream request failed"
-	}
-	if len(msg) > 240 {
-		return msg[:240]
-	}
-	return msg
+	return errclassify.SanitizeTextWithLimit(msg, 240)
 }

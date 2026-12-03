@@ -140,19 +140,114 @@ func (s refreshService) claimBackgroundRefresh(ctx context.Context, auth *Auth) 
 	}
 	if CredentialVersion(latest) > CredentialVersion(auth) {
 		claim.auth = s.manager.AdoptPersistedCredential(ctx, latest)
-	} else if refreshedAt, ok := authLastRefreshTimestamp(latest); ok && refreshedAt.After(auth.LastRefreshedAt) {
-		claim.auth = auth.Clone()
-		claim.auth.LastRefreshedAt = refreshedAt
-		s.manager.noteRefreshedAt(auth.ID, refreshedAt)
+	} else {
+		if refreshedAt, ok := authLastRefreshTimestamp(latest); ok && refreshedAt.After(auth.LastRefreshedAt) {
+			claim.auth = auth.Clone()
+			claim.auth.LastRefreshedAt = refreshedAt
+			s.manager.noteRefreshedAt(auth.ID, refreshedAt)
+		}
+		// Runtime health patches (such as reauth_required) do not bump the
+		// credential version. Adopt a peer's terminal reauth_required state
+		// before evaluating shouldRefresh so this node never replays a dead
+		// refresh token.
+		if codexOAuthReauthRequired(latest) && !CredentialRefreshTokenChanged(claim.auth, latest) {
+			claim.auth = s.manager.adoptPersistedCodexReauthRequired(claim.auth, latest)
+		}
+		if xaiOAuthReauthRequired(latest) && !CredentialRefreshTokenChanged(claim.auth, latest) {
+			claim.auth = s.manager.adoptPersistedXAIReauthRequired(claim.auth, latest)
+		}
 	}
 	probe := claim.auth.Clone()
 	probe.NextRefreshAfter = time.Time{}
 	if !s.shouldRefresh(probe, time.Now()) {
-		log.Debugf("auth refresh: %s was already refreshed by another node", auth.ID)
+		log.Debugf("auth refresh: %s was already refreshed or marked terminal by another node", auth.ID)
 		claim.done()
 		return refreshClaim{}
 	}
 	return claim
+}
+
+// adoptPersistedCodexReauthRequired applies a peer-persisted Codex
+// reauth_required health record onto this node's in-memory credential when both
+// still refer to the same refresh token.
+func (m *Manager) adoptPersistedCodexReauthRequired(fallback, latest *Auth) *Auth {
+	if m == nil || latest == nil || latest.ID == "" {
+		return fallback
+	}
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current := m.auths[latest.ID]
+	if current == nil {
+		return fallback
+	}
+	if CredentialRefreshTokenChanged(current, latest) {
+		return current.Clone()
+	}
+	applyPeerCodexReauthRequiredLocked(current, latest, now)
+	m.auths[latest.ID] = current
+	return current.Clone()
+}
+
+func applyPeerCodexReauthRequiredLocked(dst, src *Auth, now time.Time) {
+	if dst == nil || src == nil || !codexOAuthReauthRequired(src) {
+		return
+	}
+	if dst.Metadata == nil {
+		dst.Metadata = make(map[string]any)
+	}
+	dst.Metadata[CodexOAuthHealthMetadataKey] = cloneCodexOAuthHealth(src)
+	if digest := refreshTokenDigest(dst); digest != "" {
+		dst.permanentRefreshFailedDigest = digest
+	}
+	failure := codexOAuthReauthBlockError(src)
+	dst.Status = StatusError
+	dst.StatusMessage = failure.Message
+	dst.LastError = cloneError(failure)
+	dst.Unavailable = true
+	dst.NextRefreshAfter = now.Add(refreshFailureBackoff)
+	holdCredentialModelsLocked(dst, nil, failure, now.Add(codexOAuthReauthCooldown), now)
+	dst.UpdatedAt = now
+}
+
+func (m *Manager) adoptPersistedXAIReauthRequired(fallback, latest *Auth) *Auth {
+	if m == nil || latest == nil || latest.ID == "" {
+		return fallback
+	}
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current := m.auths[latest.ID]
+	if current == nil {
+		return fallback
+	}
+	if CredentialRefreshTokenChanged(current, latest) {
+		return current.Clone()
+	}
+	applyPeerXAIReauthRequiredLocked(current, latest, now)
+	m.auths[latest.ID] = current
+	return current.Clone()
+}
+
+func applyPeerXAIReauthRequiredLocked(dst, src *Auth, now time.Time) {
+	if dst == nil || src == nil || !xaiOAuthReauthRequired(src) {
+		return
+	}
+	if dst.Metadata == nil {
+		dst.Metadata = make(map[string]any)
+	}
+	dst.Metadata[XAIOAuthHealthMetadataKey] = cloneXAIOAuthHealth(src)
+	if digest := refreshTokenDigest(dst); digest != "" {
+		dst.permanentRefreshFailedDigest = digest
+	}
+	failure := xaiOAuthReauthBlockError(src)
+	dst.Status = StatusError
+	dst.StatusMessage = failure.Message
+	dst.LastError = cloneError(failure)
+	dst.Unavailable = true
+	dst.NextRefreshAfter = now.Add(refreshFailureBackoff)
+	holdCredentialModelsLocked(dst, nil, failure, now.Add(xaiOAuthReauthCooldown), now)
+	dst.UpdatedAt = now
 }
 
 // noteRefreshedAt records that id was refreshed at ts elsewhere, so the local

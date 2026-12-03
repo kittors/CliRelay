@@ -1,8 +1,11 @@
 package management
 
 import (
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	ampsettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/amp"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/runtimeconfig"
 )
@@ -26,7 +29,25 @@ func (h *Handler) GetAmpUpstreamURL(c *gin.Context) {
 
 // PutAmpUpstreamURL updates the ampcode upstream URL.
 func (h *Handler) PutAmpUpstreamURL(c *gin.Context) {
-	h.updateStringField(c, func(cfg *config.Config, v string) { ampsettings.NewService(cfg).SetUpstreamURL(v) })
+	var body struct {
+		Value *string `json:"value"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		writeInvalidBodyError(c, err)
+		return
+	}
+	if body.Value == nil {
+		writeMissingFieldError(c, "value", "请提供字符串类型的 Amp 上游地址（传空字符串表示清空）")
+		return
+	}
+	trimmed := strings.TrimSpace(*body.Value)
+	if trimmed != "" {
+		if urlErr := errclassify.ValidateHTTPURL(trimmed, "value", "Amp 上游地址（upstream-url）"); urlErr != nil {
+			writeURLValidationError(c, urlErr)
+			return
+		}
+	}
+	h.mutateSystemConfig(c, func(cfg *config.Config) error { ampsettings.NewService(cfg).SetUpstreamURL(trimmed); return nil })
 }
 
 // DeleteAmpUpstreamURL clears the ampcode upstream URL.
@@ -70,7 +91,7 @@ func (h *Handler) PutAmpModelMappings(c *gin.Context) {
 		Value []config.AmpModelMapping `json:"value"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "invalid body"})
+		writeInvalidBodyError(c, err)
 		return
 	}
 	h.mutateSystemConfig(c, func(cfg *config.Config) error { ampsettings.NewService(cfg).SetModelMappings(body.Value); return nil })
@@ -82,7 +103,7 @@ func (h *Handler) PatchAmpModelMappings(c *gin.Context) {
 		Value []config.AmpModelMapping `json:"value"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "invalid body"})
+		writeInvalidBodyError(c, err)
 		return
 	}
 
@@ -126,7 +147,7 @@ func (h *Handler) PutAmpUpstreamAPIKeys(c *gin.Context) {
 		Value []config.AmpUpstreamAPIKeyEntry `json:"value"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "invalid body"})
+		writeInvalidBodyError(c, err)
 		return
 	}
 	h.mutateSystemConfig(c, func(cfg *config.Config) error { ampsettings.NewService(cfg).SetUpstreamAPIKeys(body.Value); return nil })
@@ -139,7 +160,7 @@ func (h *Handler) PatchAmpUpstreamAPIKeys(c *gin.Context) {
 		Value []config.AmpUpstreamAPIKeyEntry `json:"value"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "invalid body"})
+		writeInvalidBodyError(c, err)
 		return
 	}
 
@@ -158,12 +179,12 @@ func (h *Handler) DeleteAmpUpstreamAPIKeys(c *gin.Context) {
 		Value []string `json:"value"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(400, gin.H{"error": "invalid body"})
+		writeInvalidBodyError(c, err)
 		return
 	}
 
 	if body.Value == nil {
-		c.JSON(400, gin.H{"error": "missing value"})
+		writeMissingFieldError(c, "value", "请提供数组类型的 value 字段（传空数组将清空全部条目）")
 		return
 	}
 

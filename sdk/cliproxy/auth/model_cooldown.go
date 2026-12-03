@@ -52,6 +52,9 @@ func (m *Manager) ClearModelCooldown(ctx context.Context, id, model string) (boo
 			}
 			updateAggregatedAvailability(current, now)
 			releaseAuthErrorAfterModelClear(current, previous, now)
+			if !accountSafetyCooldownActive(current, now) {
+				m.safetyGuard.resetAccountLocked(id)
+			}
 			current.UpdatedAt = now
 			syncPersistedQuotaRuntime(current)
 			updated = current.Clone()

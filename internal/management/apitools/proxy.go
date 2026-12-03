@@ -1,6 +1,7 @@
 package apitools
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/tlsfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
@@ -18,6 +20,7 @@ import (
 const maxManagementTransportEntries = 64
 
 type managementTransportKey struct {
+	profile            string
 	proxyURL           string
 	preferIPv4         bool
 	insecureSkipVerify bool
@@ -83,44 +86,143 @@ func (s *Service) APICallTransport(auth *coreauth.Auth) http.RoundTripper {
 	return s.APICallTransportForURL(auth, nil)
 }
 
-func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL) http.RoundTripper {
-	var proxyCandidates []string
+type failClosedManagementTransport struct {
+	err error
+}
+
+func (t failClosedManagementTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
+	return nil, t.err
+}
+
+func (s *Service) resolveProxyURLStrict(auth *coreauth.Auth) (string, error) {
+	proxyID := ""
+	fallbackURL := ""
+	if auth != nil {
+		proxyID = auth.ProxyID
+		fallbackURL = auth.ProxyURL
+	}
 	if s != nil && s.cfg != nil {
-		proxyID := ""
-		fallbackURL := ""
-		if auth != nil {
-			proxyID = auth.ProxyID
-			fallbackURL = auth.ProxyURL
+		resolved, err := s.cfg.ResolveBoundProxyURL(proxyID, fallbackURL)
+		if err != nil {
+			return "", err
 		}
-		if proxyStr := strings.TrimSpace(s.cfg.ResolveProxyURL(proxyID, fallbackURL)); proxyStr != "" {
-			proxyCandidates = append(proxyCandidates, proxyStr)
+		return strings.TrimSpace(resolved), nil
+	}
+	if strings.TrimSpace(proxyID) != "" && strings.TrimSpace(fallbackURL) == "" {
+		return "", fmt.Errorf("%w: proxy_id %q (config unavailable)", config.ErrBoundProxyUnavailable, config.NormalizeProxyID(proxyID))
+	}
+	return strings.TrimSpace(fallbackURL), nil
+}
+
+func (s *Service) resolveProxyURL(auth *coreauth.Auth) string {
+	resolved, err := s.resolveProxyURLStrict(auth)
+	if err != nil {
+		return ""
+	}
+	return resolved
+}
+
+// HasExplicitProxy reports whether outbound requests for auth are routed
+// through an explicitly configured HTTP/SOCKS egress proxy (so domain DNS
+// resolution is performed by the proxy rather than the host resolver).
+func (s *Service) HasExplicitProxy(auth *coreauth.Auth) bool {
+	proxyStr := s.resolveProxyURL(auth)
+	if proxyStr == "" {
+		return false
+	}
+	parsed, err := url.Parse(proxyStr)
+	if err != nil || strings.TrimSpace(parsed.Scheme) == "" || strings.TrimSpace(parsed.Host) == "" {
+		return false
+	}
+	return true
+}
+
+// ResolveProxyContext returns non-sensitive proxy metadata (ID, name, masked
+// scheme://host:port) for error classification without ever exposing credentials.
+func (s *Service) ResolveProxyContext(auth *coreauth.Auth) errclassify.Context {
+	var ctx errclassify.Context
+	if auth != nil {
+		ctx.Provider = strings.TrimSpace(auth.Provider)
+		if id := config.NormalizeProxyID(auth.ProxyID); id != "" {
+			ctx.ProxyID = id
+			ctx.UsingProxy = true
+			if s != nil && s.cfg != nil {
+				if entry := s.cfg.FindProxyPoolEntry(id); entry != nil {
+					ctx.ProxyName = strings.TrimSpace(entry.Name)
+					ctx.ProxyEndpoint = errclassify.MaskURL(entry.URL)
+				}
+			}
 		}
-	} else if auth != nil {
-		if proxyStr := strings.TrimSpace(auth.ProxyURL); proxyStr != "" {
-			proxyCandidates = append(proxyCandidates, proxyStr)
+	}
+	if resolved, err := s.resolveProxyURLStrict(auth); err == nil && resolved != "" {
+		ctx.UsingProxy = true
+		if ctx.ProxyEndpoint == "" {
+			ctx.ProxyEndpoint = errclassify.MaskURL(resolved)
 		}
+	}
+	return ctx
+}
+
+func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL) http.RoundTripper {
+	proxyStr, errProxy := s.resolveProxyURLStrict(auth)
+	if errProxy != nil {
+		return failClosedManagementTransport{err: errProxy}
 	}
 
 	var sdkCfg *config.SDKConfig
 	if s != nil && s.cfg != nil {
 		sdkCfg = &s.cfg.SDKConfig
 	}
-	for _, proxyStr := range proxyCandidates {
-		if targetURL != nil && strings.EqualFold(targetURL.Scheme, "https") && isCodexTargetURL(auth, targetURL) {
-			if fpTransport := cachedManagementTLSFingerprintTransport(proxyStr, sdkCfg); fpTransport != nil {
+	fpProfile, useTLSFingerprint := s.codexTLSFingerprintProfile(auth, targetURL)
+	if proxyStr != "" {
+		if useTLSFingerprint {
+			if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, proxyStr, sdkCfg); fpTransport != nil {
 				return fpTransport
 			}
 		}
-		if transport := cachedManagementProxyTransport(proxyStr, sdkCfg); transport != nil {
+		transport, errTransport := cachedManagementProxyTransportWithError(proxyStr, sdkCfg)
+		if errTransport == nil && transport != nil {
 			return transport
 		}
+		if errTransport == nil {
+			errTransport = fmt.Errorf("invalid proxy configuration: refusing to fall back to direct egress")
+		}
+		return failClosedManagementTransport{
+			err: errTransport,
+		}
 	}
-	if targetURL != nil && strings.EqualFold(targetURL.Scheme, "https") && isCodexTargetURL(auth, targetURL) {
-		if fpTransport := cachedManagementTLSFingerprintTransport("", sdkCfg); fpTransport != nil {
+	if useTLSFingerprint {
+		if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, "", sdkCfg); fpTransport != nil {
 			return fpTransport
 		}
 	}
+	if sdkCfg != nil && (sdkCfg.PreferIPv4 || sdkCfg.InsecureSkipVerify || strings.TrimSpace(sdkCfg.CACert) != "") {
+		if direct := cachedManagementDirectTransport(sdkCfg); direct != nil {
+			return direct
+		}
+	}
 	return nil
+}
+
+// codexTLSFingerprintProfile reports whether management requests to targetURL
+// should use a uTLS fingerprint transport, matching the tenant's Codex
+// TLSFingerprint setting rather than diverging from inference and OAuth refresh.
+func (s *Service) codexTLSFingerprintProfile(auth *coreauth.Auth, targetURL *url.URL) (string, bool) {
+	if s == nil || s.cfg == nil || targetURL == nil || !strings.EqualFold(targetURL.Scheme, "https") {
+		return "", false
+	}
+	if !isCodexTargetURL(auth, targetURL) {
+		return "", false
+	}
+	tlsCfg := s.cfg.IdentityFingerprint.Codex.TLSFingerprint
+	if !tlsCfg.Enabled {
+		return "", false
+	}
+	profile := tlsfingerprint.NormalizeProfileName(tlsCfg.Profile)
+	if profile == "" {
+		profile = tlsfingerprint.DefaultProfile
+	}
+	return profile, true
 }
 
 func isCodexTargetURL(auth *coreauth.Auth, u *url.URL) bool {
@@ -138,8 +240,12 @@ func isCodexTargetURL(auth *coreauth.Auth, u *url.URL) bool {
 	return false
 }
 
-func cachedManagementTLSFingerprintTransport(proxyStr string, sdkCfg *config.SDKConfig) http.RoundTripper {
+func cachedManagementTLSFingerprintTransport(profile, proxyStr string, sdkCfg *config.SDKConfig) http.RoundTripper {
 	key := newManagementTransportKey(proxyStr, sdkCfg)
+	key.profile = tlsfingerprint.NormalizeProfileName(profile)
+	if key.profile == "" {
+		key.profile = tlsfingerprint.DefaultProfile
+	}
 
 	managementTransportMu.Lock()
 	defer managementTransportMu.Unlock()
@@ -147,7 +253,7 @@ func cachedManagementTLSFingerprintTransport(proxyStr string, sdkCfg *config.SDK
 		return rt
 	}
 	rt, err := tlsfingerprint.New(tlsfingerprint.Options{
-		Profile:            tlsfingerprint.DefaultProfile,
+		Profile:            key.profile,
 		ProxyURL:           key.proxyURL,
 		PreferIPv4:         key.preferIPv4,
 		InsecureSkipVerify: key.insecureSkipVerify,
@@ -164,9 +270,14 @@ func cachedManagementTLSFingerprintTransport(proxyStr string, sdkCfg *config.SDK
 }
 
 func cachedManagementProxyTransport(proxyStr string, sdkCfg *config.SDKConfig) *http.Transport {
+	transport, _ := cachedManagementProxyTransportWithError(proxyStr, sdkCfg)
+	return transport
+}
+
+func cachedManagementProxyTransportWithError(proxyStr string, sdkCfg *config.SDKConfig) (*http.Transport, error) {
 	proxyStr = strings.TrimSpace(proxyStr)
 	if proxyStr == "" {
-		return nil
+		return nil, errclassify.ValidateProxyURL(proxyStr)
 	}
 	key := newManagementTransportKey(proxyStr, sdkCfg)
 
@@ -175,12 +286,12 @@ func cachedManagementProxyTransport(proxyStr string, sdkCfg *config.SDKConfig) *
 	defer managementTransportMu.Unlock()
 	if entry := managementTransportCache[key]; entry != nil {
 		entry.lastUsed = now
-		return entry.transport
+		return entry.transport, nil
 	}
 
-	transport := util.BuildProxyTransport(proxyStr, key.preferIPv4)
-	if transport == nil {
-		return nil
+	transport, err := util.BuildProxyTransportWithError(proxyStr, key.preferIPv4)
+	if err != nil || transport == nil {
+		return nil, err
 	}
 	util.ApplyTLSConfig(transport, sdkCfg)
 	if len(managementTransportCache) >= maxManagementTransportEntries {
@@ -197,6 +308,21 @@ func cachedManagementProxyTransport(proxyStr string, sdkCfg *config.SDKConfig) *
 			oldest.transport.CloseIdleConnections()
 		}
 	}
+	managementTransportCache[key] = &managementTransportEntry{transport: transport, lastUsed: now}
+	return transport, nil
+}
+
+func cachedManagementDirectTransport(sdkCfg *config.SDKConfig) *http.Transport {
+	key := newManagementTransportKey("", sdkCfg)
+	now := time.Now()
+	managementTransportMu.Lock()
+	defer managementTransportMu.Unlock()
+	if entry := managementTransportCache[key]; entry != nil {
+		entry.lastUsed = now
+		return entry.transport
+	}
+	transport := util.NewDefaultTransport(key.preferIPv4)
+	util.ApplyTLSConfig(transport, sdkCfg)
 	managementTransportCache[key] = &managementTransportEntry{transport: transport, lastUsed: now}
 	return transport
 }

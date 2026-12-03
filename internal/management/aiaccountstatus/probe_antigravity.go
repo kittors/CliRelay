@@ -252,7 +252,7 @@ func fetchAntigravityModelQuotas(ctx context.Context, svc *managementapitools.Se
 		return quotas, nil
 	}
 	if lastErr == nil {
-		lastErr = fmt.Errorf("request_failed")
+		lastErr = fmt.Errorf("antigravity quota probe received no usable response")
 	}
 	return nil, lastErr
 }

@@ -128,6 +128,14 @@ type Result struct {
 	// Headers carries upstream response headers used for provider-specific
 	// runtime health decisions such as Anthropic rate-limit windows.
 	Headers http.Header
+	// SessionKey identifies the tenant-scoped client conversation for session
+	// safety circuit breaking and distinct-session account protection windows.
+	// Runtime-only; never persisted.
+	SessionKey string
+	// StickyKey is the exact SessionStickySelector key honoured or bound for
+	// this attempt, used to release local and shared sticky affinity on safety
+	// blocks without re-deriving routing scope.
+	StickyKey string
 	// Error describes the failure when Success is false.
 	Error *Error
 }
@@ -244,6 +252,10 @@ type Manager struct {
 	// quotaObservations coalesces the quota windows executors observe on live
 	// answers before they reach the host's hook; see quota_observation.go.
 	quotaObservations quotaObservationBook
+
+	// safetyGuard tracks repeated upstream safety blocks and suspicious 400s per
+	// account and per client session; protected by m.mu.
+	safetyGuard accountSafetyGuard
 
 	// Auto refresh state
 	refreshCancel    context.CancelFunc

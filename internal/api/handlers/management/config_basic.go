@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/api/bodyutil"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/runtimeconfig"
 	settingsstore "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
@@ -311,7 +312,7 @@ func (h *Handler) GetLatestVersion(c *gin.Context) {
 
 	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, latestReleaseURL, nil)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "request_create_failed", "message": err.Error()})
+		writeInternalErrorWithCode(c, "request_create_failed", "构造 GitHub 最新版本请求", err)
 		return
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -319,7 +320,17 @@ func (h *Handler) GetLatestVersion(c *gin.Context) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "request_failed", "message": err.Error()})
+		classified := errclassify.Classify(err, errclassify.Context{
+			ProxyEndpoint: errclassify.MaskURL(proxyURL),
+			UsingProxy:    proxyURL != "",
+		})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error":         classified.Code,
+			"code":          classified.Code,
+			"message":       "查询 GitHub 最新版本失败：" + classified.Summary,
+			"error_summary": classified.Summary,
+			"detail":        classified.Detail,
+		})
 		return
 	}
 	defer func() {
@@ -330,13 +341,29 @@ func (h *Handler) GetLatestVersion(c *gin.Context) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		c.JSON(http.StatusBadGateway, gin.H{"error": "unexpected_status", "message": fmt.Sprintf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))})
+		classified := errclassify.Classify(&errclassify.HTTPStatusError{
+			StatusCode: resp.StatusCode,
+			Summary:    errclassify.SanitizeText(string(body)),
+		}, errclassify.Context{HTTPStatus: resp.StatusCode})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error":         classified.Code,
+			"code":          classified.Code,
+			"message":       "查询 GitHub 最新版本失败：" + classified.Summary,
+			"error_summary": classified.Summary,
+			"detail":        classified.Detail,
+		})
 		return
 	}
 
 	var info releaseInfo
 	if errDecode := json.NewDecoder(resp.Body).Decode(&info); errDecode != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "decode_failed", "message": errDecode.Error()})
+		detail := errclassify.SanitizeText(errDecode.Error())
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error":   "decode_failed",
+			"code":    "decode_failed",
+			"message": "解析 GitHub 版本响应 JSON 失败：" + detail,
+			"detail":  detail,
+		})
 		return
 	}
 
@@ -345,7 +372,11 @@ func (h *Handler) GetLatestVersion(c *gin.Context) {
 		version = strings.TrimSpace(info.Name)
 	}
 	if version == "" {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "invalid_response", "message": "missing release version"})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error":   "invalid_response",
+			"code":    "invalid_response",
+			"message": "GitHub 最新版本接口响应中缺少版本号字段（tag_name/name）",
+		})
 		return
 	}
 
@@ -366,10 +397,18 @@ func (h *Handler) PutConfigYAML(c *gin.Context) {
 	body, err := bodyutil.ReadRequestBody(c, bodyutil.ConfigYAMLBodyLimit)
 	if err != nil {
 		if bodyutil.IsTooLarge(err) {
-			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request_body_too_large", "message": "request body exceeds limit"})
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{
+				"error":   "request_body_too_large",
+				"code":    "request_body_too_large",
+				"message": fmt.Sprintf("配置文件内容过大（request body exceeds limit，最大允许 %s），请精简后重试", formatByteLimit(bodyutil.ConfigYAMLBodyLimit)),
+			})
 			return
 		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_yaml", "message": "cannot read request body"})
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "invalid_yaml",
+			"code":    "read_body_failed",
+			"message": "读取配置文件请求体失败，可能是客户端连接被提前中断，请重试",
+		})
 		return
 	}
 	var cfg config.Config
@@ -542,8 +581,12 @@ func (h *Handler) PutLogsMaxTotalSizeMB(c *gin.Context) {
 	var body struct {
 		Value *int `json:"value"`
 	}
-	if errBindJSON := c.ShouldBindJSON(&body); errBindJSON != nil || body.Value == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
+	if errBindJSON := c.ShouldBindJSON(&body); errBindJSON != nil {
+		writeInvalidBodyError(c, errBindJSON)
+		return
+	}
+	if body.Value == nil {
+		writeMissingFieldError(c, "value", "请提供整数类型的日志总大小上限（单位 MB）")
 		return
 	}
 	value := *body.Value
@@ -561,8 +604,12 @@ func (h *Handler) PutErrorLogsMaxFiles(c *gin.Context) {
 	var body struct {
 		Value *int `json:"value"`
 	}
-	if errBindJSON := c.ShouldBindJSON(&body); errBindJSON != nil || body.Value == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
+	if errBindJSON := c.ShouldBindJSON(&body); errBindJSON != nil {
+		writeInvalidBodyError(c, errBindJSON)
+		return
+	}
+	if body.Value == nil {
+		writeMissingFieldError(c, "value", "请提供整数类型的错误日志文件保留上限")
 		return
 	}
 	value := *body.Value
@@ -641,13 +688,17 @@ func (h *Handler) PutRoutingStrategy(c *gin.Context) {
 	var body struct {
 		Value *string `json:"value"`
 	}
-	if errBindJSON := c.ShouldBindJSON(&body); errBindJSON != nil || body.Value == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
+	if errBindJSON := c.ShouldBindJSON(&body); errBindJSON != nil {
+		writeInvalidBodyError(c, errBindJSON)
+		return
+	}
+	if body.Value == nil {
+		writeMissingFieldError(c, "value", "请提供路由策略 value（round-robin、session-sticky 或 fill-first）")
 		return
 	}
 	normalized, ok := normalizeRoutingStrategy(*body.Value)
 	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid strategy"})
+		writeInvalidFieldError(c, "value", "不支持的路由策略，仅支持 round-robin、session-sticky 或 fill-first")
 		return
 	}
 	h.putRoutingStrategy(c, normalized)
@@ -658,7 +709,26 @@ func (h *Handler) GetProxyURL(c *gin.Context) {
 	h.jsonWithLiveVersion(c, runtimeconfig.RuntimeSettingProxyURL, gin.H{"proxy-url": h.cfg.ProxyURL})
 }
 func (h *Handler) PutProxyURL(c *gin.Context) {
-	h.updateStringField(c, func(cfg *config.Config, v string) { cfg.ProxyURL = v })
+	var body struct {
+		Value *string `json:"value"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		writeInvalidBodyError(c, err)
+		return
+	}
+	if body.Value == nil {
+		writeMissingFieldError(c, "value", "请提供字符串类型的全局代理地址（传空字符串表示关闭全局代理）")
+		return
+	}
+	trimmed := strings.TrimSpace(*body.Value)
+	if trimmed != "" {
+		if urlErr := errclassify.ValidateProxyURL(trimmed); urlErr != nil {
+			urlErr.Field = "value"
+			writeURLValidationError(c, urlErr)
+			return
+		}
+	}
+	h.mutateSystemConfig(c, func(cfg *config.Config) error { cfg.ProxyURL = trimmed; return nil })
 }
 func (h *Handler) DeleteProxyURL(c *gin.Context) {
 	h.mutateSystemConfig(c, func(cfg *config.Config) error { cfg.ProxyURL = ""; return nil })

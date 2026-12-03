@@ -325,3 +325,32 @@ func TestRefreshLeaseTellsApartProcessesSharingANodeID(t *testing.T) {
 		}
 	})
 }
+
+func TestCodexReauthRequiredRuntimePatchPropagatesToPeerMirrorWithoutVersionBump(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, env *testEnv) {
+		a := env.startNode(t, "a", t.TempDir())
+		b := env.startNode(t, "b", t.TempDir())
+		id := tenantA + "/codex.json"
+
+		create(t, a, id, map[string]any{"type": "codex", "email": "a@example.com", "access_token": "at-1", "refresh_token": "rt-1"})
+		eventually(t, "b mirrors version 1", func() bool { return mirrorVersion(t, b, id) == 1 })
+
+		reauthCopy := mustGet(t, a, id)
+		reauthCopy.Metadata[coreauth.CodexOAuthHealthMetadataKey] = map[string]any{
+			"status":        "reauth_required",
+			"reauth_reason": "invalid_refresh_token",
+		}
+		if _, err := a.Save(coreauth.WithImmediateRuntimeSync(context.Background()), reauthCopy); err != nil {
+			t.Fatalf("save reauth_required: %v", err)
+		}
+
+		if r := env.row(t, id); r.Version != 1 {
+			t.Fatalf("version = %d, runtime sync must not bump credential version", r.Version)
+		}
+		eventually(t, "b mirror receives reauth_required on same version", func() bool {
+			doc := readMirror(t, b, id)
+			health, _ := doc[coreauth.CodexOAuthHealthMetadataKey].(map[string]any)
+			return health["status"] == "reauth_required"
+		})
+	})
+}

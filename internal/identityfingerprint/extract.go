@@ -120,6 +120,12 @@ func extractCodexObservation(input LearnInput, headers http.Header, observedAt t
 	if product == "" {
 		return Observation{}, false
 	}
+	// Refuse clearly spoofed OS versions (e.g. "Windows 15.7.2") and ancient
+	// versions below the Codex learning floor so synthetic third-party wrappers
+	// cannot poison an account's learned profiles.
+	if ok, _ := ValidateCodexClientIdentity(ua, version); !ok {
+		return Observation{}, false
+	}
 	fields := map[string]string{}
 	if ua != "" {
 		fields[FieldUserAgent] = ua

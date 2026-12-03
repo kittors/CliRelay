@@ -16,23 +16,24 @@ import (
 // before the stream has started send the same one.
 const sseKeepAliveComment = ": keep-alive\n\n"
 
-// streamStartWaits keeps a streaming client informed while the scheduler waits
-// for a cooling account before the stream has started.
+// streamStartWaits keeps a streaming client informed while the stream is still
+// starting — covering both cooling-account waits and slow upstream request
+// uploads / response-header waits (e.g. multi-MB requests behind a ~125s edge
+// proxy read timeout).
 //
 // The trade-off: as long as nothing has been written, a request that finally
 // fails can still answer with its real status and Retry-After header; once a
 // keep-alive has gone out, the response is committed to 200 and a failure can
-// only be reported as the protocol's in-stream error event. So the wait stays
-// silent for up to one keep-alive interval, which is how long a slow upstream
-// has always gone without a heartbeat, and only a longer wait commits the
-// response and then sends the same heartbeat ForwardStream sends, at the same
+// only be reported as the protocol's in-stream error event. So the start stays
+// silent for up to one keep-alive interval, and only a longer wait commits the
+// response and sends the same heartbeat ForwardStream sends, at the same
 // interval. Short waits keep the exact error; long ones keep the connection.
 //
 // Only SSE responses get heartbeats: not the Gemini non-SSE stream (alt set),
 // not a downstream websocket, and nothing when keep-alives are switched off.
 // Once StartStreamWithAuthManager hands the stream to the protocol handler,
-// ForwardStream owns the writer and any later wait (a retry on another
-// account) is silent here because ForwardStream's own heartbeat covers it.
+// handOver stops the start-phase ticker synchronously before ForwardStream
+// takes ownership of the writer.
 type streamStartWaits struct {
 	h        *BaseAPIHandler
 	c        *gin.Context
@@ -42,18 +43,23 @@ type streamStartWaits struct {
 	mu         sync.Mutex
 	handedOver bool
 	committed  bool
-	silent     time.Duration
-	lastBeat   time.Time
+	stop       chan struct{}
+	done       chan struct{}
+	stopOnce   sync.Once
 }
 
 // startStreamWaits prepares ctx for a streaming request: every scheduling pass
-// shares one busy-wait budget, and waits go through the returned tracker.
+// shares one busy-wait budget, and an SSE start-phase heartbeat covers both
+// cooling waits and slow upstream stream setup until handOver is called.
 func (h *BaseAPIHandler) startStreamWaits(ctx context.Context, alt string) (context.Context, *streamStartWaits) {
 	w := &streamStartWaits{h: h}
 	if c := ginContextFrom(ctx); c != nil && alt == "" && !coreexecutor.DownstreamWebsocket(ctx) {
 		if flusher, ok := c.Writer.(http.Flusher); ok {
 			if interval := StreamingKeepAliveInterval(h.Cfg); interval > 0 {
 				w.c, w.flusher, w.interval = c, flusher, interval
+				w.stop = make(chan struct{})
+				w.done = make(chan struct{})
+				go w.run(ctx, w.stop, w.done)
 			}
 		}
 	}
@@ -61,67 +67,58 @@ func (h *BaseAPIHandler) startStreamWaits(ctx context.Context, alt string) (cont
 	return coreauth.WithRetryWaiter(ctx, w.wait), w
 }
 
-// handOver ends the tracker's part: from now on the protocol handler writes.
+// handOver ends the tracker's part synchronously: once it returns, no start
+// heartbeat will touch the writer again. Safe to call more than once.
 // It reports whether the response was already committed by a heartbeat.
 func (w *streamStartWaits) handOver() bool {
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	w.handedOver = true
-	return w.committed
-}
-
-func (w *streamStartWaits) wait(ctx context.Context, wait time.Duration) error {
-	w.note(ctx, wait)
-	deadline := time.Now().Add(wait)
-	for {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return nil
-		}
-		step := remaining
-		if due, ok := w.untilHeartbeat(); ok && due < step {
-			step = due
-		}
-		started := time.Now()
-		if err := sleepContext(ctx, step); err != nil {
-			return err
-		}
-		w.afterSleep(time.Since(started))
+	w.mu.Unlock()
+	if w.stop != nil {
+		w.stopOnce.Do(func() { close(w.stop) })
 	}
-}
-
-func (w *streamStartWaits) untilHeartbeat() (time.Duration, bool) {
+	if w.done != nil {
+		<-w.done
+	}
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.c == nil || w.handedOver {
-		return 0, false
-	}
-	due := w.interval - w.silent
-	if w.committed {
-		due = w.interval - time.Since(w.lastBeat)
-	}
-	return max(due, 0), true
+	committed := w.committed
+	w.mu.Unlock()
+	return committed
 }
 
-func (w *streamStartWaits) afterSleep(slept time.Duration) {
+func (w *streamStartWaits) run(ctx context.Context, stop <-chan struct{}, done chan<- struct{}) {
+	defer close(done)
+	ticker := time.NewTicker(w.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			w.emitHeartbeat()
+		}
+	}
+}
+
+func (w *streamStartWaits) emitHeartbeat() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.c == nil || w.handedOver {
 		return
 	}
 	if !w.committed {
-		w.silent += slept
-		if w.silent < w.interval {
-			return
-		}
 		PrepareStreamingResponse(w.c)
 		w.committed = true
-	} else if time.Since(w.lastBeat) < w.interval {
-		return
 	}
 	_, _ = w.c.Writer.Write([]byte(sseKeepAliveComment))
 	w.flusher.Flush()
-	w.lastBeat = time.Now()
+}
+
+func (w *streamStartWaits) wait(ctx context.Context, wait time.Duration) error {
+	w.note(ctx, wait)
+	return sleepContext(ctx, wait)
 }
 
 // note records the wait in the request log, next to the attempts around it.

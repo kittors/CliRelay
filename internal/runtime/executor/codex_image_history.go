@@ -134,54 +134,16 @@ func stripCodexHistoryDataURLImagesForStore(body []byte, stripStoredItemIDs bool
 			}
 		} else if hasDataURL {
 			// message / content text fields
-			if content := item.Get("content"); content.Type == gjson.String {
-				if next, ok := replaceCodexDataURLImagesInText(content.String(), nextPlaceholder, remember); ok {
-					if rewritten, err := sjson.Set(itemRaw, "content", next); err == nil {
-						itemRaw = rewritten
-						changed = true
-					}
-				}
-			} else if content.IsArray() {
-				parts := content.Array()
-				partRaws := make([]string, len(parts))
-				partChanged := false
-				partOutLen := 2
-				for partIndex, part := range parts {
-					partRaws[partIndex] = part.Raw
-					partType := strings.TrimSpace(part.Get("type").String())
-					// Only rewrite text parts. Do not touch structured input_image (user uploads /
-					// vision) — those are intentional pixels, not Desktop session replay of our
-					// outbound markdown data URLs.
-					if partType == "input_text" || partType == "output_text" || partType == "text" {
-						text := part.Get("text").String()
-						if next, ok := replaceCodexDataURLImagesInText(text, nextPlaceholder, remember); ok {
-							if rewritten, err := sjson.Set(part.Raw, "text", next); err == nil {
-								partRaws[partIndex] = rewritten
-								partChanged = true
-							}
-						}
-					}
-					if partIndex > 0 {
-						partOutLen++
-					}
-					partOutLen += len(partRaws[partIndex])
-				}
-				if partChanged {
-					var contentBuf bytes.Buffer
-					contentBuf.Grow(partOutLen)
-					contentBuf.WriteByte('[')
-					for i, p := range partRaws {
-						if i > 0 {
-							contentBuf.WriteByte(',')
-						}
-						contentBuf.WriteString(p)
-					}
-					contentBuf.WriteByte(']')
-					if rewritten, err := sjson.SetRaw(itemRaw, "content", contentBuf.String()); err == nil {
-						itemRaw = rewritten
-						changed = true
-					}
-				}
+			if rewritten, ok := stripCodexDataURLImagesInField(item, itemRaw, "content", nextPlaceholder, remember); ok {
+				itemRaw = rewritten
+				changed = true
+			}
+			// function_call_output / custom_tool_call_output may embed base64 images
+			// as plain text inside "output". Strip them without re-attaching as a
+			// generated assistant image.
+			if rewritten, ok := stripCodexDataURLImagesInField(item, itemRaw, "output", nextPlaceholder, nil); ok {
+				itemRaw = rewritten
+				changed = true
 			}
 		}
 		if stripStoredItemIDs {
@@ -351,6 +313,206 @@ func attachCodexHistoryImageToItemRaws(items []string, img codexHistoryImage) ([
 		contentBuf.WriteString(imagePartJSON)
 		contentBuf.WriteByte(']')
 		rewritten, err = sjson.SetRaw(itemRaw, "content", contentBuf.String())
+		if err != nil {
+			return items, false
+		}
+	}
+	out := make([]string, len(items))
+	copy(out, items)
+	out[lastUser] = rewritten
+	return out, true
+}
+
+// stripCodexDataURLImagesInField strips text-embedded data:image URLs inside a
+// single string or multimodal content/output array field while leaving
+// structured image parts (input_image / image_url) untouched.
+func stripCodexDataURLImagesInField(item gjson.Result, itemRaw, field string, nextPlaceholder func(alt string) string, remember func(dataURL string)) (string, bool) {
+	val := item.Get(field)
+	if val.Type == gjson.String {
+		if next, ok := replaceCodexDataURLImagesInText(val.String(), nextPlaceholder, remember); ok {
+			if rewritten, err := sjson.Set(itemRaw, field, next); err == nil {
+				return rewritten, true
+			}
+		}
+		return itemRaw, false
+	}
+	if !val.IsArray() {
+		return itemRaw, false
+	}
+	parts := val.Array()
+	partRaws := make([]string, len(parts))
+	partChanged := false
+	partOutLen := 2
+	for partIndex, part := range parts {
+		partRaws[partIndex] = part.Raw
+		partType := strings.TrimSpace(part.Get("type").String())
+		// Only rewrite text parts. Do not touch structured input_image / image_url
+		// (user uploads / vision) — those are intentional pixels, not Desktop
+		// session replay of outbound markdown data URLs.
+		if partType == "input_text" || partType == "output_text" || partType == "text" {
+			text := part.Get("text").String()
+			if next, ok := replaceCodexDataURLImagesInText(text, nextPlaceholder, remember); ok {
+				if rewritten, err := sjson.Set(part.Raw, "text", next); err == nil {
+					partRaws[partIndex] = rewritten
+					partChanged = true
+				}
+			}
+		}
+		if partIndex > 0 {
+			partOutLen++
+		}
+		partOutLen += len(partRaws[partIndex])
+	}
+	if !partChanged {
+		return itemRaw, false
+	}
+	var buf bytes.Buffer
+	buf.Grow(partOutLen)
+	buf.WriteByte('[')
+	for i, p := range partRaws {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.WriteString(p)
+	}
+	buf.WriteByte(']')
+	if rewritten, err := sjson.SetRaw(itemRaw, field, buf.String()); err == nil {
+		return rewritten, true
+	}
+	return itemRaw, false
+}
+
+// stripCodexChatHistoryDataURLImages performs the OpenAI Chat Completions
+// ("messages") equivalent of stripCodexHistoryDataURLImages before request
+// translation so multi-MB Desktop/Orca histories are shrunk before the
+// translator allocates copies of the full payload.
+func stripCodexChatHistoryDataURLImages(body []byte, edits ...*codexBodyEdits) []byte {
+	if len(body) == 0 || !bytes.Contains(body, []byte("data:image/")) {
+		return body
+	}
+	messages := gjson.GetBytes(body, "messages")
+	if !messages.IsArray() {
+		return body
+	}
+	items := messages.Array()
+	itemRaws := make([]string, len(items))
+	seq := 0
+	var lastImage *codexHistoryImage
+	remember := func(dataURL string) {
+		if img, ok := parseCodexDataURLImage(dataURL); ok {
+			cp := img
+			lastImage = &cp
+		}
+	}
+	nextPlaceholder := func(alt string) string {
+		seq++
+		alt = strings.TrimSpace(alt)
+		if alt == "" {
+			alt = "generated image"
+		}
+		return fmt.Sprintf("![%s](cliproxy-image:%d)", alt, seq)
+	}
+	changed := false
+	outLen := 2
+	for i, item := range items {
+		itemRaw := item.Raw
+		// Only assistant/user message history can supply a prior generated image to
+		// reattach; tool outputs are stripped without reattaching.
+		role := strings.TrimSpace(item.Get("role").String())
+		rem := remember
+		if role == "tool" {
+			rem = nil
+		}
+		if rewritten, ok := stripCodexDataURLImagesInField(item, itemRaw, "content", nextPlaceholder, rem); ok {
+			itemRaw = rewritten
+			changed = true
+		}
+		itemRaws[i] = itemRaw
+		if i > 0 {
+			outLen++
+		}
+		outLen += len(itemRaw)
+	}
+	reattached := false
+	if lastImage != nil {
+		if nextItems, ok := attachCodexChatHistoryImageToItemRaws(itemRaws, *lastImage); ok {
+			itemRaws = nextItems
+			changed = true
+			reattached = true
+			outLen = 2
+			for i, raw := range itemRaws {
+				if i > 0 {
+					outLen++
+				}
+				outLen += len(raw)
+			}
+		}
+	}
+	if !changed {
+		return body
+	}
+	firstCodexEdits(edits).noteHistory(0, 0, seq, 0, reattached)
+
+	var buf bytes.Buffer
+	buf.Grow(outLen)
+	buf.WriteByte('[')
+	for i, raw := range itemRaws {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		buf.WriteString(raw)
+	}
+	buf.WriteByte(']')
+	return util.MutateTopLevelObject(body, map[string][]byte{
+		"messages": buf.Bytes(),
+	}, nil)
+}
+
+func attachCodexChatHistoryImageToItemRaws(items []string, img codexHistoryImage) ([]string, bool) {
+	lastUser := -1
+	for i := len(items) - 1; i >= 0; i-- {
+		if strings.TrimSpace(gjson.Get(items[i], "role").String()) == "user" {
+			lastUser = i
+			break
+		}
+	}
+	if lastUser < 0 {
+		return items, false
+	}
+	itemRaw := items[lastUser]
+	item := gjson.Parse(itemRaw)
+	if content := item.Get("content"); content.IsArray() {
+		for _, part := range content.Array() {
+			t := strings.TrimSpace(part.Get("type").String())
+			if t == "image_url" || t == "input_image" {
+				return items, false
+			}
+		}
+	}
+	dataURL := fmt.Sprintf("data:%s;base64,%s", img.MIME, img.Result)
+	imagePartJSON, err := sjson.Set(`{"type":"image_url","image_url":{}}`, "image_url.url", dataURL)
+	if err != nil {
+		return items, false
+	}
+	content := item.Get("content")
+	var rewritten string
+	switch {
+	case content.Type == gjson.String:
+		textPart, err := sjson.Set(`{"type":"text"}`, "text", content.String())
+		if err != nil {
+			return items, false
+		}
+		rewritten, err = sjson.SetRaw(itemRaw, "content", "["+textPart+","+imagePartJSON+"]")
+		if err != nil {
+			return items, false
+		}
+	case content.IsArray():
+		rewritten, err = sjson.SetRaw(itemRaw, "content.-1", imagePartJSON)
+		if err != nil {
+			return items, false
+		}
+	default:
+		rewritten, err = sjson.SetRaw(itemRaw, "content", "["+imagePartJSON+"]")
 		if err != nil {
 			return items, false
 		}

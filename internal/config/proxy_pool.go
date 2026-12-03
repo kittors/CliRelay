@@ -3,12 +3,20 @@ package config
 import (
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 )
+
+// ErrBoundProxyUnavailable reports that a credential is pinned to a proxy-pool
+// ID that cannot be resolved to an enabled entry and has no credential-level
+// fallback proxy URL. Callers must fail closed rather than falling back to
+// global proxy or direct host egress.
+var ErrBoundProxyUnavailable = errors.New("bound proxy is unavailable")
 
 // ProxyPoolEntry describes a reusable outbound proxy managed by operators.
 type ProxyPoolEntry struct {
@@ -20,24 +28,13 @@ type ProxyPoolEntry struct {
 }
 
 // ValidateProxyURL verifies that a proxy URL can be used by the shared transport builders.
+// Returns a structured *errclassify.URLValidationError detailing the exact cause
+// (missing scheme, unsupported scheme, missing host, invalid port, whitespace/control chars).
 func ValidateProxyURL(raw string) error {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return fmt.Errorf("proxy url is required")
+	if err := errclassify.ValidateProxyURL(raw); err != nil {
+		return err
 	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil {
-		return fmt.Errorf("invalid proxy url: %w", err)
-	}
-	if parsed.Scheme == "" || parsed.Host == "" {
-		return fmt.Errorf("proxy url must include scheme and host")
-	}
-	switch strings.ToLower(parsed.Scheme) {
-	case "http", "https", "socks5":
-		return nil
-	default:
-		return fmt.Errorf("unsupported proxy scheme: %s", parsed.Scheme)
-	}
+	return nil
 }
 
 // NormalizeProxyPool trims entries, removes invalid rows and keeps the first entry per ID.
@@ -158,25 +155,53 @@ func MergeSharedProxyPool(own, shared []ProxyPoolEntry) []ProxyPoolEntry {
 	return merged
 }
 
-// ResolveProxyURL returns the effective proxy URL for a proxy-id plus legacy fallback URL.
-func (cfg *Config) ResolveProxyURL(proxyID string, fallbackURL string) string {
-	if cfg != nil {
-		id := normalizeProxyID(proxyID)
-		if id != "" {
+// ResolveBoundProxyURL returns the effective proxy URL for a proxy-id plus
+// legacy credential fallback URL, failing closed when proxyID is explicitly
+// bound but unavailable and no credential-level fallbackURL is configured.
+func (cfg *Config) ResolveBoundProxyURL(proxyID string, fallbackURL string) (string, error) {
+	id := normalizeProxyID(proxyID)
+	if id != "" {
+		reason := "config unavailable"
+		if cfg != nil {
+			reason = "not found"
 			for _, entry := range cfg.ProxyPool {
-				if entry.Enabled && normalizeProxyID(entry.ID) == id && strings.TrimSpace(entry.URL) != "" {
-					return strings.TrimSpace(entry.URL)
+				if normalizeProxyID(entry.ID) != id {
+					continue
 				}
+				if !entry.Enabled {
+					reason = "disabled"
+					break
+				}
+				if trimmed := strings.TrimSpace(entry.URL); trimmed != "" {
+					return trimmed, nil
+				}
+				reason = "empty url"
+				break
 			}
 		}
+		if fallback := strings.TrimSpace(fallbackURL); fallback != "" {
+			return fallback, nil
+		}
+		return "", fmt.Errorf("%w: proxy_id %q (%s)", ErrBoundProxyUnavailable, id, reason)
 	}
 	if fallback := strings.TrimSpace(fallbackURL); fallback != "" {
-		return fallback
+		return fallback, nil
 	}
 	if cfg != nil {
-		return strings.TrimSpace(cfg.ProxyURL)
+		return strings.TrimSpace(cfg.ProxyURL), nil
 	}
-	return ""
+	return "", nil
+}
+
+// ResolveProxyURL returns the effective proxy URL for a proxy-id plus legacy fallback URL.
+// When proxyID is bound but unavailable and no fallbackURL is set, it returns ""
+// rather than leaking traffic onto the unrelated process global proxy.
+func (cfg *Config) ResolveProxyURL(proxyID string, fallbackURL string) string {
+	resolved, err := cfg.ResolveBoundProxyURL(proxyID, fallbackURL)
+	if err != nil {
+		return ""
+	}
+	return resolved
 }
 
 // FindProxyPoolEntry finds a proxy pool entry by ID regardless of whether it is enabled.

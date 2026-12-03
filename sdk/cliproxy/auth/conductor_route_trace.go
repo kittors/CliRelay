@@ -91,6 +91,8 @@ func failureCause(err error) string {
 	// signal, and saying it was the content is the more useful of the two.
 	case isUpstreamContentRefusal(err):
 		return routetrace.CauseUpstreamContentRefusal
+	case isUpstreamSafetyBlockError(err):
+		return CooldownReasonSafetyBlock
 	case isRequestInvalidError(err):
 		return routetrace.CauseRequestInvalid
 	case isContentPolicyViolation(err):
@@ -133,7 +135,7 @@ func (m *Manager) accountBlockAfter(authID, model, errorCause string) (string, t
 	}
 	m.mu.RUnlock()
 	switch errorCause {
-	case routetrace.CauseRequestInvalid, routetrace.CauseContentPolicy, routetrace.CauseUpstreamContentRefusal, routetrace.CauseFirstTokenTimeout, routetrace.CauseStreamIncomplete:
+	case routetrace.CauseRequestInvalid, routetrace.CauseContentPolicy, routetrace.CauseUpstreamContentRefusal, CooldownReasonSafetyBlock, routetrace.CauseFirstTokenTimeout, routetrace.CauseStreamIncomplete:
 		return blocked, until, errorCause
 	}
 	if blocked != "" && blockCause != "" {

@@ -656,9 +656,17 @@ func (e *CodexExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*
 	if refreshToken == "" {
 		return auth, nil
 	}
-	// Refresh goes out through this credential's own proxy, not the process
-	// default, so the token is renewed from the address that uses it.
-	svc := codexauth.NewCodexAuthWithProxy(e.cfg, resolveAuthProxyURL(e.cfg, auth))
+	// Refresh goes out through this credential's own proxy, failing closed if
+	// its bound proxy-pool entry is disabled or missing, and carries the same
+	// official Codex client identity as its inference requests.
+	proxyURL, errProxy := resolveAuthProxyURLStrict(e.cfg, auth)
+	if errProxy != nil {
+		return nil, errProxy
+	}
+	ua, originator := codexAuthClientIdentity(e.cfg, auth, ctx)
+	svc := codexauth.NewCodexAuthWithProxy(e.cfg, proxyURL).
+		WithClientIdentity(ua, originator).
+		WithRefreshReason(codexAuthRefreshReason(auth))
 	td, err := svc.RefreshTokensWithRetry(ctx, refreshToken, 3)
 	if err != nil {
 		return nil, err
@@ -683,17 +691,22 @@ func (e *CodexExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*
 	return auth, nil
 }
 
-// maybeStripCodexHistoryDataURLImagesOnRequest shrinks multi-MB Desktop history
-// data:image payloads before translation. Only openai-response payloads carry
-// that history shape; other source formats are left untouched.
+// maybeStripCodexHistoryDataURLImagesOnRequest shrinks multi-MB Desktop/Orca
+// history data:image payloads before translation for both Responses ("input")
+// and Chat Completions ("messages") payloads.
 func maybeStripCodexHistoryDataURLImagesOnRequest(req cliproxyexecutor.Request, opts cliproxyexecutor.Options, edits ...*codexBodyEdits) (cliproxyexecutor.Request, cliproxyexecutor.Options) {
-	if opts.SourceFormat != sdktranslator.FormatOpenAIResponse {
-		return req, opts
-	}
 	if len(req.Payload) == 0 {
 		return req, opts
 	}
-	stripped := stripCodexHistoryDataURLImages(req.Payload, edits...)
+	var stripped []byte
+	switch opts.SourceFormat {
+	case sdktranslator.FormatOpenAIResponse:
+		stripped = stripCodexHistoryDataURLImages(req.Payload, edits...)
+	case sdktranslator.FormatOpenAI:
+		stripped = stripCodexChatHistoryDataURLImages(req.Payload, edits...)
+	default:
+		return req, opts
+	}
 	if samePayloadStorage(stripped, req.Payload) {
 		return req, opts
 	}

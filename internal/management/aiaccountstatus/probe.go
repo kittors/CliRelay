@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	managementapitools "github.com/router-for-me/CLIProxyAPI/v6/internal/management/apitools"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
@@ -20,10 +21,10 @@ import (
 
 // ProbeResult is the typed output of a provider-specific upstream status probe.
 type ProbeResult struct {
-	PlanType               string
-	SubscriptionStartedAt  *time.Time
-	SubscriptionExpiresAt  *time.Time
-	SubscriptionSource     string
+	PlanType string
+	// Subscription is set by a probe that read the billing cycle live (source
+	// "probe"). Left empty, the token claims fill it after the probe.
+	Subscription           usage.AIAccountSubscription
 	Quotas                 []usage.QuotaWindowDTO
 	ResetCreditCount       *int64
 	ResetCreditExpirations []string
@@ -39,7 +40,7 @@ func probeAuth(ctx context.Context, svc *managementapitools.Service, cfg *config
 	provider := normalizeProvider(auth.Provider)
 	switch provider {
 	case "codex":
-		return probeCodex(ctx, svc, auth)
+		return probeCodex(ctx, svc, cfg, auth)
 	case "claude", "anthropic":
 		if !isClaudeOAuthLike(auth) {
 			return ProbeResult{Unsupported: true, UnsupportedReason: "claude api-key accounts have no oauth usage probe"}, nil
@@ -108,7 +109,10 @@ func doAuthRequestStatus(ctx context.Context, svc *managementapitools.Service, a
 		return nil, 0, fmt.Errorf("api tools unavailable")
 	}
 	token, err := svc.ResolveTokenForAuth(ctx, auth)
-	if err != nil || strings.TrimSpace(token) == "" {
+	if err != nil {
+		return nil, 0, fmt.Errorf("token refresh failed: %w", err)
+	}
+	if strings.TrimSpace(token) == "" {
 		return nil, 0, fmt.Errorf("token unavailable")
 	}
 	var reader io.Reader
@@ -145,7 +149,12 @@ func doAuthRequestStatus(ctx context.Context, svc *managementapitools.Service, a
 		return nil, resp.StatusCode, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.StatusCode, fmt.Errorf("upstream http %d", resp.StatusCode)
+		// Deliberately omit raw upstream error body here: some providers echo the
+		// submitted credential verbatim on 401/403 (e.g. non-sk API keys), which
+		// must never be persisted into shared account status rows.
+		return nil, resp.StatusCode, &errclassify.HTTPStatusError{
+			StatusCode: resp.StatusCode,
+		}
 	}
 	return raw, resp.StatusCode, nil
 }

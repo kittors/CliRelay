@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/routetrace"
@@ -36,6 +37,18 @@ type mixedExecutionScope struct {
 	// lastErr keeps the most recent failover reason so an exhausted candidate list
 	// reports why every candidate was rejected instead of a generic "no auth".
 	lastErr error
+	// sticky records what session stickiness decided for this request, so a
+	// bound account found at its concurrency limit is queued on rather than
+	// failed over (selector_session_sticky_saturation.go).
+	sticky stickyPickNote
+	// sessionKey is the tenant-scoped client conversation identity used for
+	// session safety circuit breaking and account safety protection windows.
+	sessionKey string
+	// avoidAuths lists credentials this session already hit an upstream safety
+	// block on recently; selection avoids them when other healthy accounts exist
+	// and falls back once in single-account pools.
+	avoidAuths      map[string]struct{}
+	avoidedFallback bool
 }
 
 type mixedExecutionCandidate struct {
@@ -43,9 +56,10 @@ type mixedExecutionCandidate struct {
 	executor ProviderExecutor
 	provider string
 	// group is the route group the credential was picked in.
-	group   string
-	execCtx context.Context
-	execReq cliproxyexecutor.Request
+	group     string
+	stickyKey string
+	execCtx   context.Context
+	execReq   cliproxyexecutor.Request
 }
 
 func newExecutionService(manager *Manager) executionService {
@@ -146,10 +160,12 @@ func (s executionService) executeMixedOnce(ctx context.Context, providers []stri
 		}
 		releaseSlot()
 		result := Result{
-			AuthID:   candidate.auth.ID,
-			Provider: candidate.provider,
-			Model:    scope.routeModel,
-			Success:  errExec == nil,
+			AuthID:     candidate.auth.ID,
+			Provider:   candidate.provider,
+			Model:      scope.routeModel,
+			Success:    errExec == nil,
+			SessionKey: scope.sessionKey,
+			StickyKey:  candidate.stickyKey,
 		}
 		if errExec != nil {
 			if errCtx := candidate.execCtx.Err(); errCtx != nil {
@@ -245,6 +261,8 @@ func (s executionService) executeStreamMixedOnce(ctx context.Context, providers 
 				Error:      rerr,
 				RetryAfter: retryAfterFromError(errStream),
 				Headers:    headersFromError(errStream),
+				SessionKey: scope.sessionKey,
+				StickyKey:  candidate.stickyKey,
 			}
 			s.manager.MarkResult(candidate.execCtx, result)
 			s.manager.finishTracedAttempt(attempt, candidate.auth.ID, scope.routeModel, errStream, true)
@@ -257,7 +275,7 @@ func (s executionService) executeStreamMixedOnce(ctx context.Context, providers 
 		}
 
 		attempt.Streaming()
-		wrapped := s.wrapStreamResult(candidate.execCtx, candidate.auth, candidate.provider, scope.routeModel, scope.opts.SourceFormat, streamResult, releaseSlot, attempt)
+		wrapped := s.wrapStreamResult(candidate.execCtx, candidate.auth, candidate.provider, scope.routeModel, scope.sessionKey, candidate.stickyKey, scope.opts.SourceFormat, streamResult, releaseSlot, attempt)
 		wrapped.AuthID = candidate.auth.ID
 		wrapped.FailedAuthIDs = scope.failed
 		return wrapped, nil
@@ -272,12 +290,23 @@ func (s executionService) newMixedScope(providers []string, req cliproxyexecutor
 	routeModel := req.Model
 	opts = ensureRequestedModelMetadata(opts, routeModel)
 
+	sessionKey := safetySessionKeyFromOptions(opts)
+	avoidAuths, blockErr := s.manager.checkSessionSafety(sessionKey, time.Now())
+	if blockErr != nil {
+		return mixedExecutionScope{}, blockErr
+	}
+
 	scope := mixedExecutionScope{
 		providers:       providers,
 		routeModel:      routeModel,
 		opts:            opts,
 		singlePickRoute: isSinglePickRouteRequest(opts.Metadata),
 		tried:           make(map[string]struct{}),
+		sessionKey:      sessionKey,
+		avoidAuths:      avoidAuths,
+	}
+	for authID := range avoidAuths {
+		scope.tried[authID] = struct{}{}
 	}
 	applyRetryExclusions(&scope)
 	return scope, nil
@@ -287,10 +316,13 @@ func (s executionService) newMixedScope(providers []string, req cliproxyexecutor
 // slot, along with the release function the caller must invoke.
 //
 // Idle accounts are taken immediately so a healthy pool keeps its low latency.
-// Only when every candidate is saturated does the request queue on them, which is
-// what makes a per-account limit a throttle instead of an error: a single-pick
-// route (pinned auth or sticky session) has nowhere to fail over to, so failing
-// fast there would reject requests the account could serve moments later.
+// A request queues when every candidate is saturated, which is what makes a
+// per-account limit a throttle instead of an error: a single-pick route (pinned
+// auth) has nowhere to fail over to, so failing fast there would reject requests
+// the account could serve moments later. It also queues when the saturated
+// account is the one its session is bound to: the conversation's prompt cache
+// lives there, and a wait of seconds costs less than a full-price turn
+// elsewhere. Only once that wait runs out does the request alone move.
 func (s executionService) nextReadyCandidate(ctx context.Context, scope *mixedExecutionScope, req cliproxyexecutor.Request) (*mixedExecutionCandidate, func(), error) {
 	for {
 		candidate, errPick := s.nextMixedCandidate(ctx, scope, req)
@@ -318,9 +350,38 @@ func (s executionService) nextReadyCandidate(ctx context.Context, scope *mixedEx
 			return nil, nil, errSlot
 		}
 		traceSkip(ctx, candidate)
+		if scope.sticky.holds(candidate.auth.ID) {
+			queuedRelease, errWait := s.waitForBoundSlot(ctx, candidate)
+			if errWait == nil {
+				return candidate, queuedRelease, nil
+			}
+			if ctx.Err() != nil {
+				return nil, nil, errWait
+			}
+			// Not in time: this request alone goes elsewhere and the binding
+			// stays. The account has had its wait, so it does not join the queue
+			// of saturated candidates either.
+			scope.sticky.overflow = true
+			scope.lastErr = errWait
+			continue
+		}
 		scope.saturated = append(scope.saturated, candidate)
 		scope.lastErr = errSlot
 	}
+}
+
+// waitForBoundSlot queues on the account the request's session is bound to, for
+// as long as a request may wait on any saturated account.
+func (s executionService) waitForBoundSlot(ctx context.Context, candidate *mixedExecutionCandidate) (func(), error) {
+	queue := routetrace.FromContext(ctx).BeginQueue(1)
+	releaseSlot, _, err := s.manager.waitAccountSlot(ctx, []*Auth{candidate.auth})
+	if err != nil {
+		queue.End(err)
+		return nil, err
+	}
+	queue.Granted(tracedAttemptInfo(candidate))
+	queue.End(nil)
+	return releaseSlot, nil
 }
 
 // waitForSaturatedSlot queues on every candidate that was skipped for being at its
@@ -358,7 +419,20 @@ func (s executionService) waitForSaturatedSlot(ctx context.Context, scope *mixed
 }
 
 func (s executionService) nextMixedCandidate(ctx context.Context, scope *mixedExecutionScope, req cliproxyexecutor.Request) (*mixedExecutionCandidate, error) {
-	auth, executor, provider, routeGroup, errPick := newSelectorService(s.manager).pickMixed(ctx, scope.providers, scope.routeModel, scope.opts, scope.tried)
+	scope.sticky.record("")
+	auth, executor, provider, routeGroup, errPick := newSelectorService(s.manager).pickMixed(withStickyPickNote(ctx, &scope.sticky), scope.providers, scope.routeModel, scope.opts, scope.tried)
+	if errPick != nil && len(scope.avoidAuths) > 0 && !scope.avoidedFallback {
+		// In a single-account pool (or when all other accounts are unavailable),
+		// relax the soft avoidance once so the session can either recover or hit
+		// its circuit-breaker threshold; accounts already in protective cooldown
+		// remain blocked by getAvailableAuths.
+		scope.avoidedFallback = true
+		for authID := range scope.avoidAuths {
+			delete(scope.tried, authID)
+		}
+		scope.sticky.record("")
+		auth, executor, provider, routeGroup, errPick = newSelectorService(s.manager).pickMixed(withStickyPickNote(ctx, &scope.sticky), scope.providers, scope.routeModel, scope.opts, scope.tried)
+	}
 	if errPick != nil {
 		return nil, errPick
 	}
@@ -369,12 +443,13 @@ func (s executionService) nextMixedCandidate(ctx context.Context, scope *mixedEx
 	scope.tried[auth.ID] = struct{}{}
 
 	return &mixedExecutionCandidate{
-		auth:     auth,
-		executor: executor,
-		provider: provider,
-		group:    routeGroup,
-		execCtx:  s.executionContext(ctx, auth, scope.routeModel),
-		execReq:  s.rewriteRequestForAuth(req, scope.routeModel, auth),
+		auth:      auth,
+		executor:  executor,
+		provider:  provider,
+		group:     routeGroup,
+		stickyKey: scope.sticky.key,
+		execCtx:   s.executionContext(ctx, auth, scope.routeModel),
+		execReq:   s.rewriteRequestForAuth(req, scope.routeModel, auth),
 	}, nil
 }
 
@@ -400,6 +475,8 @@ func (s executionService) wrapStreamResult(
 	auth *Auth,
 	provider string,
 	routeModel string,
+	sessionKey string,
+	stickyKey string,
 	sourceFormat sdktranslator.Format,
 	streamResult *cliproxyexecutor.StreamResult,
 	releaseSlot func(),
@@ -428,21 +505,31 @@ func (s executionService) wrapStreamResult(
 			}
 			if chunk.Err != nil && !failed {
 				failed = true
-				rerr := errorFromExecution(chunk.Err)
-				chunkHeaders := headersFromError(chunk.Err)
-				if len(chunkHeaders) == 0 {
-					chunkHeaders = headers.Clone()
+				if isClientCanceledStream(streamCtx, chunk.Err) {
+					// A client disconnecting mid-stream is not an account
+					// failure and must not overwrite or clear an existing
+					// cooldown (for example, a 401/429 recorded while this
+					// long-lived stream was still running).
+					attempt.Finish(canceledOutcome(context.Canceled))
+				} else {
+					rerr := errorFromExecution(chunk.Err)
+					chunkHeaders := headersFromError(chunk.Err)
+					if len(chunkHeaders) == 0 {
+						chunkHeaders = headers.Clone()
+					}
+					s.manager.MarkResult(streamCtx, Result{
+						AuthID:     streamAuth.ID,
+						Provider:   streamProvider,
+						Model:      routeModel,
+						Success:    false,
+						Error:      rerr,
+						RetryAfter: retryAfterFromError(chunk.Err),
+						Headers:    chunkHeaders,
+						SessionKey: sessionKey,
+						StickyKey:  stickyKey,
+					})
+					s.manager.finishTracedAttempt(attempt, streamAuth.ID, routeModel, chunk.Err, !delivered)
 				}
-				s.manager.MarkResult(streamCtx, Result{
-					AuthID:     streamAuth.ID,
-					Provider:   streamProvider,
-					Model:      routeModel,
-					Success:    false,
-					Error:      rerr,
-					RetryAfter: retryAfterFromError(chunk.Err),
-					Headers:    chunkHeaders,
-				})
-				s.manager.finishTracedAttempt(attempt, streamAuth.ID, routeModel, chunk.Err, !delivered)
 			}
 			if !forward {
 				continue
@@ -457,6 +544,10 @@ func (s executionService) wrapStreamResult(
 			case out <- chunk:
 			}
 		}
+		if !failed && isClientCanceledStream(streamCtx, nil) {
+			failed = true
+			attempt.Finish(canceledOutcome(context.Canceled))
+		}
 		if !failed && completionTracker != nil {
 			if err := completionTracker.ErrIfIncomplete(); err != nil {
 				failed = true
@@ -469,6 +560,8 @@ func (s executionService) wrapStreamResult(
 					Error:      rerr,
 					RetryAfter: retryAfterFromError(err),
 					Headers:    headers.Clone(),
+					SessionKey: sessionKey,
+					StickyKey:  stickyKey,
 				})
 				s.manager.finishTracedAttempt(attempt, streamAuth.ID, routeModel, err, !delivered)
 				if forward {
@@ -486,11 +579,13 @@ func (s executionService) wrapStreamResult(
 		}
 		if !failed {
 			s.manager.MarkResult(streamCtx, Result{
-				AuthID:   streamAuth.ID,
-				Provider: streamProvider,
-				Model:    routeModel,
-				Success:  true,
-				Headers:  headers.Clone(),
+				AuthID:     streamAuth.ID,
+				Provider:   streamProvider,
+				Model:      routeModel,
+				Success:    true,
+				Headers:    headers.Clone(),
+				SessionKey: sessionKey,
+				StickyKey:  stickyKey,
 			})
 			attempt.Finish(routetrace.Outcome{Outcome: routetrace.OutcomeSuccess})
 		}
@@ -507,6 +602,16 @@ func (s executionService) wrapStreamResult(
 		Headers: streamHeaders.Clone(),
 		Chunks:  out,
 	}
+}
+
+// isClientCanceledStream reports whether a stream ended because the client
+// canceled its request context rather than an upstream error or timeout
+// (first-token watchdogs cancel with context.DeadlineExceeded, not Canceled).
+func isClientCanceledStream(streamCtx context.Context, err error) bool {
+	if streamCtx != nil && errors.Is(streamCtx.Err(), context.Canceled) {
+		return err == nil || errors.Is(err, context.Canceled)
+	}
+	return errors.Is(err, context.Canceled)
 }
 
 func resolveMixedPickError(lastErr error, errPick error) error {

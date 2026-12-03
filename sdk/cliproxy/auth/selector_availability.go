@@ -265,6 +265,9 @@ func earliestOptimisticCandidate(auths []*Auth, model string, now time.Time) *Au
 	var bestNext time.Time
 	deadline := now.Add(optimisticRetryWindow)
 	for _, candidate := range auths {
+		if accountSafetyCooldownActive(candidate, now) {
+			continue
+		}
 		blocked, reason, next := isAuthBlockedForModel(candidate, model, now)
 		if !blocked || reason != blockReasonOther {
 			continue
@@ -306,6 +309,37 @@ func authBlockForModel(auth *Auth, model string, now time.Time) authBlock {
 	}
 	if auth.Disabled || auth.Status == StatusDisabled {
 		return authBlock{blocked: true, reason: blockReasonDisabled}
+	}
+	// A Codex OAuth credential already marked reauth_required cannot serve any
+	// model and will not self-heal when a 30-minute cooldown elapses. Hold it
+	// out of selection across every model (and across restarts once persisted
+	// in codex_oauth_health) until re-authenticated or cleared by an operator.
+	if codexOAuthReauthRequired(auth) {
+		return authBlock{
+			blocked: true,
+			reason:  blockReasonOther,
+			lastErr: codexOAuthReauthBlockError(auth),
+		}
+	}
+	if xaiOAuthReauthRequired(auth) {
+		return authBlock{
+			blocked: true,
+			reason:  blockReasonOther,
+			lastErr: xaiOAuthReauthBlockError(auth),
+		}
+	}
+
+	// Protective safety cooldown holds the entire account across every model
+	// (including models not yet in ModelStates and peer nodes after
+	// ApplyPeerCooldown) so repeated safety blocks cannot keep hammering it.
+	if accountSafetyCooldownActive(auth, now) {
+		return authBlock{
+			blocked: true,
+			reason:  blockReasonOther,
+			next:    auth.NextRetryAfter,
+			lastErr: auth.LastError,
+			quota:   &auth.Quota,
+		}
 	}
 
 	// Quota exceeded is an auth-level cooldown signal. Once we know an auth is cooling down,

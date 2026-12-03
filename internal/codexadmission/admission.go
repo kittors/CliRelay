@@ -3,6 +3,8 @@ package codexadmission
 import (
 	"fmt"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -15,6 +17,13 @@ const (
 	ReasonMatchedAllowedClient = "allowed_client_matched"
 	ReasonMatchedGlobalAllowed = "global_allowed_client_matched"
 	ReasonNotMatched           = "official_client_user_agent_not_matched"
+)
+
+var (
+	// Rejects clearly fabricated Windows versions (e.g. "Windows 15.7.2") and
+	// spoofed legacy codex_cli_rs versions below 0.100.0 (e.g. 0.80.0).
+	windowsMajorVersionRe = regexp.MustCompile(`(?i)\bwindows(?:\s+nt)?\s+([0-9]+)(?:\.[0-9]+)*\b`)
+	codexCLIRSVerRe       = regexp.MustCompile(`(?i)\bcodex_cli_rs/([0-9]+)\.([0-9]+)(?:\.[0-9]+)?`)
 )
 
 var officialUserAgentPrefixes = []string{
@@ -133,7 +142,30 @@ func IsCodexOfficialClientRequest(userAgent string) bool {
 	if ua == "" {
 		return false
 	}
-	return matchHeaderPrefixes(ua, officialUserAgentPrefixes)
+	if !matchHeaderPrefixes(ua, officialUserAgentPrefixes) {
+		return false
+	}
+	return !isUntrustworthyCodexUserAgent(userAgent)
+}
+
+func isUntrustworthyCodexUserAgent(userAgent string) bool {
+	trimmed := strings.TrimSpace(userAgent)
+	if trimmed == "" {
+		return false
+	}
+	if matches := windowsMajorVersionRe.FindStringSubmatch(trimmed); len(matches) >= 2 {
+		if major, err := strconv.Atoi(matches[1]); err == nil && (major < 6 || major > 11) {
+			return true
+		}
+	}
+	if matches := codexCLIRSVerRe.FindStringSubmatch(trimmed); len(matches) >= 3 {
+		major, errMaj := strconv.Atoi(matches[1])
+		minor, errMin := strconv.Atoi(matches[2])
+		if errMaj == nil && errMin == nil && major == 0 && minor < 100 {
+			return true
+		}
+	}
+	return false
 }
 
 func IsCodexOfficialClientOriginator(originator string) bool {
@@ -189,6 +221,12 @@ func MatchAllowedClients(userAgent, originator string, presetIDs []string) (bool
 func Evaluate(userAgent, originator string, cfg Config) Result {
 	if !cfg.Enabled {
 		return Result{Enabled: false, Matched: false, Reason: ReasonDisabled}
+	}
+	// A caller presenting a fabricated Codex User-Agent (such as Windows 15.7.2
+	// or codex_cli_rs/0.80.0) must not bypass admission by also setting an
+	// official-looking Originator header.
+	if matchHeaderPrefixes(normalizeClientHeader(userAgent), officialUserAgentPrefixes) && isUntrustworthyCodexUserAgent(userAgent) {
+		return Result{Enabled: true, Matched: false, Reason: ReasonNotMatched}
 	}
 	if IsCodexOfficialClientRequest(userAgent) {
 		return Result{Enabled: true, Matched: true, Reason: ReasonMatchedUserAgent}

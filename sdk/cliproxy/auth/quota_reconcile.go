@@ -123,6 +123,7 @@ func (m *Manager) ClearQuotaStatus(ctx context.Context, id string) (bool, error)
 	changed, models := clearManualRuntimeStatusForAuth(current, now)
 	recoveredModels = models
 	delete(m.quotaProbeAfter, id)
+	m.safetyGuard.resetAccountLocked(id)
 	if changed {
 		current.UpdatedAt = now
 		syncPersistedQuotaRuntime(current)
@@ -393,6 +394,9 @@ func clearManualRuntimeStatusForAuth(auth *Auth, now time.Time) (bool, []string)
 		changed = true
 	}
 	if clearCodexOAuthRuntimeRestrictionLocked(auth, now) {
+		changed = true
+	}
+	if clearXAIOAuthRuntimeRestrictionLocked(auth, now) {
 		changed = true
 	}
 	return changed, recoveredModels
