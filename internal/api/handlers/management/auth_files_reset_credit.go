@@ -95,6 +95,7 @@ func (h *Handler) PostAuthFileResetCredit(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	tenantCfg := h.tenantRuntimeConfig(tenantID)
 	svc := h.APITools().serviceForTenant(tenantID)
 	token, tokenErr := svc.ResolveTokenForAuth(ctx, auth)
 	token = strings.TrimSpace(token)
@@ -122,7 +123,7 @@ func (h *Handler) PostAuthFileResetCredit(c *gin.Context) {
 	accountID := resolveCodexResetCreditAccountID(auth)
 	targetCreditID := firstNonEmptyString(body.CreditIDSnake, body.CreditIDCamel)
 	if targetCreditID == "" {
-		if candidateID, err := fetchEarliestCodexResetCreditID(ctx, svc, auth, token, accountID); err != nil {
+		if candidateID, err := fetchEarliestCodexResetCreditID(ctx, svc, tenantCfg, auth, token, accountID); err != nil {
 			log.WithFields(log.Fields{
 				"tenant_id":  tenantID,
 				"auth_id":    auth.ID,
@@ -150,7 +151,7 @@ func (h *Handler) PostAuthFileResetCredit(c *gin.Context) {
 		return
 	}
 
-	upstreamStatus, respBody, err := doCodexResetCreditHTTP(ctx, svc, auth, http.MethodPost, codexResetCreditsConsumeURL, token, accountID, payloadBytes)
+	upstreamStatus, respBody, err := doCodexResetCreditHTTP(ctx, svc, tenantCfg, auth, http.MethodPost, codexResetCreditsConsumeURL, token, accountID, payloadBytes)
 	if err != nil {
 		writeUpstreamError(c, http.StatusBadGateway, "重置 Codex 账号额度", err)
 		return
@@ -288,17 +289,15 @@ func lookupAuthMetadataOrAttr(auth *coreauth.Auth, keys ...string) string {
 	return ""
 }
 
-func buildCodexResetCreditHeaders(token, accountID string) http.Header {
+func buildCodexResetCreditHeaders(cfg *config.Config, auth *coreauth.Auth, token, accountID string) http.Header {
+	userAgent, originator := usage.ResolveCodexAccountClientIdentity(cfg, auth)
 	headers := make(http.Header)
 	headers.Set("Authorization", "Bearer "+token)
 	headers.Set("Content-Type", "application/json")
-	headers.Set("User-Agent", config.DefaultCodexFingerprintUserAgent)
-	headers.Set("Originator", "Codex Desktop")
+	headers.Set("User-Agent", userAgent)
+	headers.Set("Originator", originator)
 	headers.Set("OpenAI-Beta", "codex-1")
 	headers.Set("Accept", "application/json")
-	headers.Set("Sec-Fetch-Site", "none")
-	headers.Set("Sec-Fetch-Mode", "no-cors")
-	headers.Set("Sec-Fetch-Dest", "empty")
 	if strings.TrimSpace(accountID) != "" {
 		headers.Set("Chatgpt-Account-Id", strings.TrimSpace(accountID))
 	}
@@ -308,6 +307,7 @@ func buildCodexResetCreditHeaders(token, accountID string) http.Header {
 func doCodexResetCreditHTTP(
 	ctx context.Context,
 	svc *managementapitools.Service,
+	cfg *config.Config,
 	auth *coreauth.Auth,
 	method string,
 	rawURL string,
@@ -327,7 +327,7 @@ func doCodexResetCreditHTTP(
 	if err != nil {
 		return 0, nil, err
 	}
-	req.Header = buildCodexResetCreditHeaders(token, accountID)
+	req.Header = buildCodexResetCreditHeaders(cfg, auth, token, accountID)
 
 	client := util.NewHTTPClient(30 * time.Second)
 	if transport := svc.APICallTransportForURL(auth, parsedURL); transport != nil {
@@ -352,11 +352,12 @@ func doCodexResetCreditHTTP(
 func fetchEarliestCodexResetCreditID(
 	ctx context.Context,
 	svc *managementapitools.Service,
+	cfg *config.Config,
 	auth *coreauth.Auth,
 	token string,
 	accountID string,
 ) (string, error) {
-	status, rawResp, err := doCodexResetCreditHTTP(ctx, svc, auth, http.MethodGet, codexResetCreditsListURL, token, accountID, nil)
+	status, rawResp, err := doCodexResetCreditHTTP(ctx, svc, cfg, auth, http.MethodGet, codexResetCreditsListURL, token, accountID, nil)
 	if err != nil {
 		return "", err
 	}

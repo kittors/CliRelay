@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	managementapitools "github.com/router-for-me/CLIProxyAPI/v6/internal/management/apitools"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
@@ -51,7 +52,7 @@ var codexSubscriptionFailures = struct {
 // readCodexSubscriptionIfDue reads the account's billing cycle from the
 // provider when the stored one is missing or due for a recheck. ok is false
 // when nothing was read; the stored cycle then stays as it is.
-func readCodexSubscriptionIfDue(ctx context.Context, svc *managementapitools.Service, auth *coreauth.Auth, now time.Time) (usage.AIAccountSubscription, bool) {
+func readCodexSubscriptionIfDue(ctx context.Context, svc *managementapitools.Service, cfg *config.Config, auth *coreauth.Auth, now time.Time) (usage.AIAccountSubscription, bool) {
 	identity := usage.ResolveAuthSubjectIdentity(auth)
 	// Only an account with a stable provider id is read: the response is keyed
 	// by that id, and the cycle is stored on the subject the id belongs to.
@@ -63,7 +64,7 @@ func readCodexSubscriptionIfDue(ctx context.Context, svc *managementapitools.Ser
 		return usage.AIAccountSubscription{}, false
 	}
 	accountID := strings.TrimSpace(identity.AccountID)
-	body, err := codexSubscriptionGET(ctx, svc, auth, codexAccountsCheckURL, codexProbeHeaders(), withCodexAccount(accountID))
+	body, err := codexSubscriptionGET(ctx, svc, auth, codexAccountsCheckURL, codexProbeHeaders(cfg, auth), withCodexAccount(accountID))
 	if err == nil {
 		if subscription, ok := parseCodexEntitlement(body, accountID, now); ok {
 			forgetCodexSubscriptionFailure(identity.ID)

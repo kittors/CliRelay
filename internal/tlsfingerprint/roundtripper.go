@@ -250,9 +250,24 @@ func (t *RoundTripper) dialH2(ctx context.Context, host, addr string) (*http2.Cl
 	return h2Conn, nil
 }
 
+// DialHTTP1TLSContext opens a fingerprinted TLS connection restricted to
+// HTTP/1.1 ALPN so protocols that run over HTTP/1.1 Upgrade (such as
+// WebSockets) can present the same ClientHello profile without negotiating h2.
+func (t *RoundTripper) DialHTTP1TLSContext(ctx context.Context, _, addr string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	return t.dialTLSWithALPN(ctx, host, addr, true)
+}
+
 // dialTLS opens a TCP connection through the configured egress path and
 // performs the fingerprinted TLS handshake on top of it.
 func (t *RoundTripper) dialTLS(ctx context.Context, host, addr string) (*utls.UConn, error) {
+	return t.dialTLSWithALPN(ctx, host, addr, false)
+}
+
+func (t *RoundTripper) dialTLSWithALPN(ctx context.Context, host, addr string, forceHTTP1 bool) (*utls.UConn, error) {
 	rawConn, err := t.dialTCP(ctx, addr)
 	if err != nil {
 		return nil, err
@@ -264,11 +279,22 @@ func (t *RoundTripper) dialTLS(ctx context.Context, host, addr string) (*utls.UC
 		_ = rawConn.SetDeadline(time.Now().Add(t.opts.DialTimeout))
 	}
 
-	tlsConn := utls.UClient(rawConn, &utls.Config{
+	utlsCfg := &utls.Config{
 		ServerName:         host,
 		InsecureSkipVerify: t.opts.InsecureSkipVerify,
 		RootCAs:            t.rootCAs,
-	}, t.helloID)
+	}
+
+	var tlsConn *utls.UConn
+	if forceHTTP1 {
+		tlsConn, err = newHTTP1FingerprintedConn(rawConn, utlsCfg, t.helloID)
+		if err != nil {
+			_ = rawConn.Close()
+			return nil, err
+		}
+	} else {
+		tlsConn = utls.UClient(rawConn, utlsCfg, t.helloID)
+	}
 	if err = tlsConn.HandshakeContext(ctx); err != nil {
 		_ = rawConn.Close()
 		return nil, err
@@ -276,6 +302,87 @@ func (t *RoundTripper) dialTLS(ctx context.Context, host, addr string) (*utls.UC
 	// Clear the handshake deadline: streaming responses must not inherit it.
 	_ = rawConn.SetDeadline(time.Time{})
 	return tlsConn, nil
+}
+
+// newHTTP1FingerprintedConn clones the preset ClientHello spec for helloID and
+// narrows any ALPN extension to http/1.1 so WebSocket upgrades never land on an
+// HTTP/2 connection.
+func newHTTP1FingerprintedConn(rawConn net.Conn, cfg *utls.Config, helloID utls.ClientHelloID) (*utls.UConn, error) {
+	if helloID == utls.HelloRandomizedALPN {
+		// utls v1.8.2's randomized generator independently flips coins for
+		// X25519MLKEM768 in SupportedCurves vs KeyShares, which occasionally
+		// produces a mismatched curve set rejected by utls's own TLS 1.3
+		// client handshake. Generate a randomized no-ALPN spec, strip the
+		// mismatched hybrid curve, and advertise only http/1.1 ALPN.
+		spec, err := utls.UTLSIdToSpec(utls.HelloRandomizedNoALPN)
+		if err != nil {
+			fallbackCfg := cfg.Clone()
+			fallbackCfg.NextProtos = []string{"http/1.1"}
+			return utls.UClient(rawConn, fallbackCfg, utls.HelloRandomizedALPN), nil
+		}
+		sanitizeRandomizedHTTP1Spec(&spec)
+		uconn := utls.UClient(rawConn, cfg, utls.HelloCustom)
+		if err := uconn.ApplyPreset(&spec); err != nil {
+			return nil, fmt.Errorf("tlsfingerprint: apply randomized http/1.1 preset: %w", err)
+		}
+		return uconn, nil
+	}
+	spec, err := utls.UTLSIdToSpec(helloID)
+	if err != nil {
+		// Fall back to a fresh UClient with HTTP/1.1 NextProtos if utls does not
+		// expose a static spec for this helloID.
+		fallbackCfg := cfg.Clone()
+		fallbackCfg.NextProtos = []string{"http/1.1"}
+		return utls.UClient(rawConn, fallbackCfg, helloID), nil
+	}
+	for _, ext := range spec.Extensions {
+		if alpn, ok := ext.(*utls.ALPNExtension); ok {
+			alpn.AlpnProtocols = []string{"http/1.1"}
+		}
+	}
+	uconn := utls.UClient(rawConn, cfg, utls.HelloCustom)
+	if err := uconn.ApplyPreset(&spec); err != nil {
+		return nil, fmt.Errorf("tlsfingerprint: apply http/1.1 preset: %w", err)
+	}
+	return uconn, nil
+}
+
+func sanitizeRandomizedHTTP1Spec(spec *utls.ClientHelloSpec) {
+	hasALPN := false
+	for _, ext := range spec.Extensions {
+		switch typed := ext.(type) {
+		case *utls.ALPNExtension:
+			typed.AlpnProtocols = []string{"http/1.1"}
+			hasALPN = true
+		case *utls.SupportedCurvesExtension:
+			filtered := make([]utls.CurveID, 0, len(typed.Curves))
+			for _, curve := range typed.Curves {
+				if curve == utls.X25519MLKEM768 {
+					continue
+				}
+				filtered = append(filtered, curve)
+			}
+			if len(filtered) == 0 {
+				filtered = []utls.CurveID{utls.X25519, utls.CurveP256}
+			}
+			typed.Curves = filtered
+		case *utls.KeyShareExtension:
+			filtered := make([]utls.KeyShare, 0, len(typed.KeyShares))
+			for _, share := range typed.KeyShares {
+				if share.Group == utls.X25519MLKEM768 {
+					continue
+				}
+				filtered = append(filtered, share)
+			}
+			if len(filtered) == 0 {
+				filtered = []utls.KeyShare{{Group: utls.X25519}}
+			}
+			typed.KeyShares = filtered
+		}
+	}
+	if !hasALPN {
+		spec.Extensions = append(spec.Extensions, &utls.ALPNExtension{AlpnProtocols: []string{"http/1.1"}})
+	}
 }
 
 // dialTCP establishes the underlying TCP connection, tunnelling through a proxy

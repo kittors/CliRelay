@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
@@ -13,9 +14,13 @@ import (
 	managementauthfiles "github.com/router-for-me/CLIProxyAPI/v6/internal/management/authfiles"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	log "github.com/sirupsen/logrus"
 )
 
-const oauthCodeBoundProxyUnavailable = "bound_proxy_unavailable"
+const (
+	oauthCodeBoundProxyUnavailable = "bound_proxy_unavailable"
+	reauthProxyMismatchMetadataKey = "reauth_proxy_mismatch"
+)
 
 // oauthReauthFileFromRequest reads an optional existing auth-file name supplied
 // when re-authorising a specific account, allowing the OAuth token exchange
@@ -127,4 +132,79 @@ func respondOAuthProxyUnavailable(c *gin.Context, err error) {
 		"detail":        detail,
 		"suggestion":    "请检查代理池状态并启用原代理，或在授权弹窗中显式选择新的可用代理",
 	})
+}
+
+// resolveEffectiveOAuthExchangeProxy returns the actual egress proxy URL that
+// the token exchange HTTP client will use (explicit/inherited proxyURL, or the
+// tenant's fallback ProxyURL when left empty).
+func resolveEffectiveOAuthExchangeProxy(cfg *config.Config, pinnedProxyURL string) string {
+	if trimmed := strings.TrimSpace(pinnedProxyURL); trimmed != "" {
+		return trimmed
+	}
+	if cfg != nil {
+		return strings.TrimSpace(cfg.ProxyURL)
+	}
+	return ""
+}
+
+// recordReauthProxyMismatch checks whether an OAuth login replaced an existing
+// account whose inherited operational proxy differs from the egress proxy that
+// actually exchanged the authorization code. Credentials are always masked
+// before logging or persisting in metadata.
+func (h *Handler) recordReauthProxyMismatch(tenantID string, record *coreauth.Auth, replacementPlan managementauthfiles.ReauthReplacementPlan, exchangeProxyURL string) {
+	if record == nil {
+		return
+	}
+	if record.Metadata != nil {
+		delete(record.Metadata, reauthProxyMismatchMetadataKey)
+	}
+	if !strings.EqualFold(strings.TrimSpace(record.Provider), "codex") ||
+		(replacementPlan.SameID == nil && len(replacementPlan.SupersededAliases) == 0) {
+		return
+	}
+	tenantCfg := h.tenantRuntimeConfig(tenantID)
+	boundProxyURL := ""
+	if tenantCfg != nil {
+		resolved, err := tenantCfg.ResolveBoundProxyURL(record.ProxyID, record.ProxyURL)
+		if err == nil {
+			boundProxyURL = strings.TrimSpace(resolved)
+		}
+		if boundProxyURL == "" {
+			boundProxyURL = strings.TrimSpace(tenantCfg.ProxyURL)
+		}
+	} else {
+		boundProxyURL = strings.TrimSpace(record.ProxyURL)
+	}
+	actualExchange := strings.TrimSpace(exchangeProxyURL)
+	if strings.EqualFold(actualExchange, boundProxyURL) {
+		return
+	}
+	maskedExchange := maskProxyForAudit(actualExchange)
+	maskedBound := maskProxyForAudit(boundProxyURL)
+	log.WithFields(log.Fields{
+		"tenant_id":      tenantID,
+		"auth_id":        record.ID,
+		"proxy_id":       record.ProxyID,
+		"exchange_proxy": maskedExchange,
+		"bound_proxy":    maskedBound,
+	}).Warn("codex oauth re-authorization exchanged token through a different egress proxy than the account's bound proxy; use the account card's re-authorize action to prevent cross-IP session invalidation")
+	if record.Metadata == nil {
+		record.Metadata = make(map[string]any)
+	}
+	record.Metadata[reauthProxyMismatchMetadataKey] = map[string]any{
+		"detected_at":    time.Now().UTC().Format(time.RFC3339),
+		"exchange_proxy": maskedExchange,
+		"bound_proxy":    maskedBound,
+	}
+}
+
+func maskProxyForAudit(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "direct"
+	}
+	if masked := strings.TrimSpace(errclassify.MaskURL(raw)); masked != "" {
+		return masked
+	}
+	return "configured"
 }

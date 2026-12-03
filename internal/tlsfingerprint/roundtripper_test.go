@@ -1,6 +1,7 @@
 package tlsfingerprint
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/pem"
 	"io"
@@ -270,4 +271,47 @@ func joinUint16(values []uint16) string {
 		parts = append(parts, string(rune(v)))
 	}
 	return strings.Join(parts, ",")
+}
+
+// TestDialHTTP1TLSContextForcesHTTP1ForAllProfiles verifies that every shipped
+// ClientHello profile negotiates HTTP/1.1 (never h2) on DialHTTP1TLSContext so
+// WebSocket Upgrade handshakes never stall on an HTTP/2-only connection.
+func TestDialHTTP1TLSContextForcesHTTP1ForAllProfiles(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+
+	addr := server.Listener.Addr().String()
+	for _, profile := range AvailableProfiles() {
+		t.Run(profile, func(t *testing.T) {
+			rt, err := New(Options{Profile: profile, InsecureSkipVerify: true})
+			if err != nil {
+				t.Fatalf("New(%s): %v", profile, err)
+			}
+			conn, err := rt.DialHTTP1TLSContext(context.Background(), "tcp", addr)
+			if err != nil {
+				t.Fatalf("DialHTTP1TLSContext(%s): %v", profile, err)
+			}
+			defer func() { _ = conn.Close() }()
+			// Verify via uTLS negotiated protocol string when available.
+			if uconn, ok := conn.(interface{ NegotiatedProtocol() string }); ok && uconn.NegotiatedProtocol() == "h2" {
+				t.Fatalf("profile %s negotiated h2 on HTTP/1.1 dial", profile)
+			}
+			// Send an HTTP/1.1 request over the established TLS connection to prove
+			// the server did not switch to binary HTTP/2 framing.
+			if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"); err != nil {
+				t.Fatalf("write HTTP/1.1 request: %v", err)
+			}
+			raw, err := io.ReadAll(conn)
+			if err != nil {
+				t.Fatalf("read HTTP/1.1 response: %v", err)
+			}
+			if !strings.HasPrefix(string(raw), "HTTP/1.1 200") {
+				t.Fatalf("profile %s response = %q, want HTTP/1.1 200", profile, string(raw))
+			}
+		})
+	}
 }

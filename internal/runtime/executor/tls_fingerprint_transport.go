@@ -30,8 +30,8 @@ type tlsFingerprintTransportKey struct {
 
 var tlsFingerprintTransports = struct {
 	sync.Mutex
-	entries map[tlsFingerprintTransportKey]http.RoundTripper
-}{entries: map[tlsFingerprintTransportKey]http.RoundTripper{}}
+	entries map[tlsFingerprintTransportKey]*tlsfingerprint.RoundTripper
+}{entries: map[tlsFingerprintTransportKey]*tlsfingerprint.RoundTripper{}}
 
 // codexTLSFingerprintConfig returns the TLS fingerprint settings that apply to
 // this auth, and whether fingerprinting is active for it.
@@ -61,6 +61,17 @@ func codexTLSFingerprintConfig(cfg *config.Config, auth *cliproxyauth.Auth) (con
 // the standard transport: a misconfigured profile must not take upstream
 // traffic down, it only means the ClientHello stays the Go default.
 func tlsFingerprintRoundTripper(cfg *config.Config, auth *cliproxyauth.Auth, proxyURL string) http.RoundTripper {
+	rt := tlsFingerprintRoundTripperTyped(cfg, auth, proxyURL)
+	if rt == nil {
+		return nil
+	}
+	return rt
+}
+
+// tlsFingerprintRoundTripperTyped returns the concrete *tlsfingerprint.RoundTripper
+// so HTTP inference and WebSocket handshakes share the exact same profile, proxy
+// egress and trust settings.
+func tlsFingerprintRoundTripperTyped(cfg *config.Config, auth *cliproxyauth.Auth, proxyURL string) *tlsfingerprint.RoundTripper {
 	tlsCfg, ok := codexTLSFingerprintConfig(cfg, auth)
 	if !ok {
 		return nil
