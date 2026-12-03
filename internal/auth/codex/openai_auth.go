@@ -66,7 +66,7 @@ func NewCodexAuthWithProxy(cfg *config.Config, proxyURL string) *CodexAuth {
 	sdkCfg := sdkConfigWithProxy(cfg, proxyURL)
 	userAgent, originator := resolveCodexAuthClientIdentity(cfg)
 	return &CodexAuth{
-		httpClient: util.SetProxy(sdkCfg, util.NewHTTPClient(util.DefaultHTTPClientTimeout)),
+		httpClient: newCodexAuthHTTPClient(cfg, sdkCfg),
 		userAgent:  userAgent,
 		originator: originator,
 	}

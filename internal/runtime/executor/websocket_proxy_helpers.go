@@ -44,13 +44,27 @@ func newProxyAwareWebsocketDialer(ctx context.Context, cfg *config.Config, auth 
 		return failClosedWebsocketDialer(dialer, errProxy)
 	}
 	recordRequestLogEgressRoute(ctx, cfg, auth, proxyURL)
-	if proxyURL == "" {
-		return dialer
+	if proxyURL != "" {
+		if validationErr := errclassify.ValidateProxyURL(proxyURL); validationErr != nil {
+			log.Errorf("codex websockets executor: invalid proxy URL: %s", validationErr.Message)
+			return failClosedWebsocketDialer(dialer, validationErr)
+		}
 	}
 
-	if validationErr := errclassify.ValidateProxyURL(proxyURL); validationErr != nil {
-		log.Errorf("codex websockets executor: invalid proxy URL: %s", validationErr.Message)
-		return failClosedWebsocketDialer(dialer, validationErr)
+	// Keep WebSocket TLS ClientHello aligned with Codex HTTP inference when
+	// TLS fingerprinting is enabled. DialHTTP1TLSContext tunnels through the
+	// same proxy (with egressbreaker marks) and pins ALPN to http/1.1 so
+	// gorilla/websocket upgrades never negotiate HTTP/2.
+	if fpRT := tlsFingerprintRoundTripperTyped(cfg, auth, proxyURL); fpRT != nil {
+		dialer.Proxy = nil
+		dialer.NetDialTLSContext = fpRT.DialHTTP1TLSContext
+		if proxyURL == "" {
+			return dialer
+		}
+	}
+
+	if proxyURL == "" {
+		return dialer
 	}
 
 	parsedURL, errParse := url.Parse(proxyURL)
@@ -81,11 +95,17 @@ func newProxyAwareWebsocketDialer(ctx context.Context, cfg *config.Config, auth 
 			return conn, egressbreaker.MarkSOCKS5(err)
 		}
 	case "http", "https":
-		dialer.Proxy = http.ProxyURL(parsedURL)
-		// With a proxy set this dial only ever connects to the proxy. The
-		// CONNECT exchange is gorilla's own and reports a 407 as plain text,
-		// so a rejected authentication is not recognised on this path.
-		dialer.NetDialContext = egressbreaker.MarkDial(dialer.NetDialContext)
+		// When NetDialTLSContext is provided by tlsfingerprint, wss:// tunnels
+		// inside DialHTTP1TLSContext directly; setting dialer.Proxy would cause
+		// gorilla/websocket to open a duplicate CONNECT tunnel before calling
+		// NetDialTLSContext. Plain ws:// keeps http.ProxyURL for local tests.
+		if dialer.NetDialTLSContext == nil {
+			dialer.Proxy = http.ProxyURL(parsedURL)
+			// With a proxy set this dial only ever connects to the proxy. The
+			// CONNECT exchange is gorilla's own and reports a 407 as plain text,
+			// so a rejected authentication is not recognised on this path.
+			dialer.NetDialContext = egressbreaker.MarkDial(dialer.NetDialContext)
+		}
 	default:
 		log.Errorf("codex websockets executor: unsupported proxy scheme: %s", parsedURL.Scheme)
 		return failClosedWebsocketDialer(dialer, fmt.Errorf("unsupported websocket proxy scheme: %s", parsedURL.Scheme))

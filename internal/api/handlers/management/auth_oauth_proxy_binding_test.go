@@ -2,14 +2,23 @@ package management
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
+	managementauthfiles "github.com/router-for-me/CLIProxyAPI/v6/internal/management/authfiles"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -177,4 +186,121 @@ func TestResolveOAuthProxyStrict_ReusesBoundProxyAndFailsClosed(t *testing.T) {
 			t.Fatalf("got = (%q, %v), want empty default", got, err)
 		}
 	})
+}
+
+func TestRecordReauthProxyMismatchFlagsAndClearsCleanly(t *testing.T) {
+	cfg := &config.Config{
+		SDKConfig: config.SDKConfig{ProxyURL: "socks5://global-user:global-pass@130.12.40.222:443"},
+		ProxyPool: []config.ProxyPoolEntry{
+			{ID: "sg-bound", Name: "SG Bound", URL: "socks5://bound-user:bound-pass@23.177.152.227:443", Enabled: true},
+		},
+	}
+	h := NewHandler(cfg, "", coreauth.NewManager(&memoryAuthStore{}, nil, nil))
+	t.Cleanup(h.Close)
+
+	existing := &coreauth.Auth{
+		ID:       identity.SystemTenantID + "/codex-user-pro.json",
+		FileName: "codex-user-pro.json",
+		Provider: "codex",
+		ProxyID:  "sg-bound",
+	}
+	plan := managementauthfiles.ReauthReplacementPlan{SameID: existing}
+
+	// Mismatched exchange (e.g. bare /codex-auth-url fell back to global proxy).
+	mismatched := &coreauth.Auth{
+		ID:       existing.ID,
+		FileName: existing.FileName,
+		Provider: "codex",
+		ProxyID:  "sg-bound",
+		Metadata: map[string]any{},
+	}
+	h.recordReauthProxyMismatch(identity.SystemTenantID, mismatched, plan, cfg.ProxyURL)
+	raw, ok := mismatched.Metadata[reauthProxyMismatchMetadataKey].(map[string]any)
+	if !ok {
+		t.Fatalf("expected %q metadata on cross-proxy reauth, got %#v", reauthProxyMismatchMetadataKey, mismatched.Metadata)
+	}
+	if strings.Contains(raw["exchange_proxy"].(string), "global-pass") || strings.Contains(raw["bound_proxy"].(string), "bound-pass") {
+		t.Fatalf("proxy credentials leaked into mismatch metadata: %#v", raw)
+	}
+
+	// Subsequent same-proxy reauth must clear the stale mismatch metadata.
+	h.recordReauthProxyMismatch(identity.SystemTenantID, mismatched, plan, "socks5://bound-user:bound-pass@23.177.152.227:443")
+	if _, exists := mismatched.Metadata[reauthProxyMismatchMetadataKey]; exists {
+		t.Fatalf("expected %q metadata to be cleared after matching proxy reauth", reauthProxyMismatchMetadataKey)
+	}
+}
+
+func TestRequestCodexTokenReauthInheritsLearnedClientIdentity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	if err := usage.InitDB(filepath.Join(t.TempDir(), "usage.db"), config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { usage.CloseDB(); _ = os.Remove(usage.GetDBPath()) })
+
+	cfg := &config.Config{AuthDir: t.TempDir()}
+	cfg.IdentityFingerprint.Codex.Enabled = true
+	manager := coreauth.NewManager(&memoryAuthStore{}, nil, nil)
+	existing := &coreauth.Auth{
+		ID:       identity.SystemTenantID + "/codex-desktop-pro.json",
+		TenantID: identity.SystemTenantID,
+		FileName: "codex-desktop-pro.json",
+		Provider: "codex",
+		Metadata: map[string]any{
+			"type":            "codex",
+			"account_id":      "acct-reauth-id-1",
+			"chatgpt_user_id": "user-reauth-id-1",
+			"email":           "reauth-desktop@example.com",
+		},
+	}
+	if _, err := manager.Register(context.Background(), existing); err != nil {
+		t.Fatalf("register existing: %v", err)
+	}
+	subj := usage.ResolveAuthSubjectIdentity(existing)
+	if subj == nil || subj.ID == "" {
+		t.Fatalf("ResolveAuthSubjectIdentity returned %+v", subj)
+	}
+	hdr := http.Header{}
+	hdr.Set("User-Agent", "Codex Desktop/0.173.0-alpha.4.1 (Windows 10.0.26200; x86_64) unknown (Codex Desktop; 26.1123.101703)")
+	hdr.Set("Originator", "Codex Desktop")
+	if _, _, err := usage.ObserveIdentityFingerprint(identityfingerprint.LearnInput{
+		Provider:      identityfingerprint.ProviderCodex,
+		AccountKey:    subj.ID,
+		AuthSubjectID: subj.ID,
+		Headers:       hdr,
+		ObservedAt:    time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("ObserveIdentityFingerprint: %v", err)
+	}
+	if _, err := usage.SaveIdentityFingerprintAccountPolicy(identityfingerprint.AccountPolicy{
+		Provider:         identityfingerprint.ProviderCodex,
+		AccountKey:       subj.ID,
+		Strategy:         identityfingerprint.AccountStrategyActiveProfile,
+		ActiveProfileKey: identityfingerprint.ProfileKeyCodexDesktop,
+	}, 0); err != nil {
+		t.Fatalf("SaveIdentityFingerprintAccountPolicy: %v", err)
+	}
+
+	h := NewHandler(cfg, "", manager)
+	t.Cleanup(h.Close)
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v0/management/codex-auth-url?is_webui=true&reauth_file=codex-desktop-pro.json", nil)
+	h.RequestCodexToken(c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	parsed, err := url.Parse(payload.URL)
+	if err != nil {
+		t.Fatalf("parse auth url %q: %v", payload.URL, err)
+	}
+	if got := parsed.Query().Get("originator"); got != "Codex Desktop" {
+		t.Fatalf("authorize URL originator = %q, want Codex Desktop", got)
+	}
 }

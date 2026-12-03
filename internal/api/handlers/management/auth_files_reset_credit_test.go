@@ -92,7 +92,7 @@ func TestPostAuthFileResetCreditFIFOConsumeAndClearQuota(t *testing.T) {
 	var listHits atomic.Int32
 	var consumeHits atomic.Int32
 	var seenConsumePayload map[string]string
-	var seenUA, seenAccountID, seenAuthHeader string
+	var seenUA, seenOriginator, seenSecFetch, seenAccountID, seenAuthHeader string
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -110,6 +110,8 @@ func TestPostAuthFileResetCreditFIFOConsumeAndClearQuota(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/credits/consume":
 			consumeHits.Add(1)
 			seenUA = r.Header.Get("User-Agent")
+			seenOriginator = r.Header.Get("Originator")
+			seenSecFetch = r.Header.Get("Sec-Fetch-Site")
 			seenAccountID = r.Header.Get("Chatgpt-Account-Id")
 			seenAuthHeader = r.Header.Get("Authorization")
 			_ = json.NewDecoder(r.Body).Decode(&seenConsumePayload)
@@ -140,6 +142,12 @@ func TestPostAuthFileResetCreditFIFOConsumeAndClearQuota(t *testing.T) {
 	}
 	if seenUA != config.DefaultCodexFingerprintUserAgent {
 		t.Fatalf("User-Agent = %q, want %q", seenUA, config.DefaultCodexFingerprintUserAgent)
+	}
+	if seenOriginator != config.DefaultCodexFingerprintOriginator {
+		t.Fatalf("Originator = %q, want %q", seenOriginator, config.DefaultCodexFingerprintOriginator)
+	}
+	if seenSecFetch != "" {
+		t.Fatalf("unexpected Sec-Fetch-Site = %q on codex reset-credit request", seenSecFetch)
 	}
 	if seenAccountID != "acct-xyz-789" {
 		t.Fatalf("Chatgpt-Account-Id = %q, want acct-xyz-789", seenAccountID)

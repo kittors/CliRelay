@@ -67,6 +67,10 @@ func (h *Handler) saveTokenRecord(ctx context.Context, record *coreauth.Auth) (s
 }
 
 func (h *Handler) saveTenantTokenRecord(ctx context.Context, tenantID string, record *coreauth.Auth) (string, error) {
+	return h.saveTenantTokenRecordWithExchangeProxy(ctx, tenantID, record, "", false)
+}
+
+func (h *Handler) saveTenantTokenRecordWithExchangeProxy(ctx context.Context, tenantID string, record *coreauth.Auth, exchangeProxyURL string, checkProxyMismatch bool) (string, error) {
 	if h == nil || h.cfg == nil || record == nil {
 		return "", fmt.Errorf("auth record is unavailable")
 	}
@@ -101,6 +105,9 @@ func (h *Handler) saveTenantTokenRecord(ctx context.Context, tenantID string, re
 	// previous plan-typed Codex file) to clean up once the new record is saved.
 	replacementPlan := managementauthfiles.FindReauthReplacementPlan(h.authManager, tenantID, record)
 	managementauthfiles.ApplyReauthOperationalInheritance(record, replacementPlan)
+	if checkProxyMismatch {
+		h.recordReauthProxyMismatch(tenantID, record, replacementPlan, exchangeProxyURL)
+	}
 
 	// A login creates or replaces the credential outright (see
 	// coreauth.WithCredentialCreate); single-node stores ignore the mark.
@@ -337,16 +344,27 @@ func (h *Handler) RequestCodexToken(c *gin.Context) {
 		respondOAuthProxyUnavailable(c, errProxy)
 		return
 	}
-	authDir, saveRecord, registerSession, completeProvider := h.tenantOAuthBindings(c)
-	codexCfg := h.tenantRuntimeConfig(effectiveTenantID(c))
+	tenantID := effectiveTenantID(c)
+	codexCfg := h.tenantRuntimeConfig(tenantID)
 	if codexCfg == nil {
 		codexCfg = h.cfg
 	}
+	effectiveExchangeProxy := resolveEffectiveOAuthExchangeProxy(codexCfg, proxyURL)
+	authDir, _, registerSession, completeProvider := h.tenantOAuthBindings(c)
+	proxyID := oauthProxyIDFromRequest(c)
+	saveRecord := func(saveCtx context.Context, record *coreauth.Auth) (string, error) {
+		managementauthfiles.BindProxyID(record, proxyID)
+		return h.saveTenantTokenRecordWithExchangeProxy(saveCtx, tenantID, record, effectiveExchangeProxy, true)
+	}
+	existing := h.findTenantAuthByFileName(tenantID, oauthReauthFileFromRequest(c))
+	userAgent, originator := usage.ResolveCodexAccountClientIdentity(codexCfg, existing)
 
 	result, err := codexprovider.StartOAuthLogin(ctx, codexprovider.OAuthLoginOptions{
 		AuthDir:             authDir,
 		Config:              codexCfg,
 		ProxyURL:            proxyURL,
+		UserAgent:           userAgent,
+		Originator:          originator,
 		WebUI:               isWebUIRequest(c),
 		CallbackPort:        codexCallbackPort,
 		CallbackTarget:      h.managementCallbackURL,

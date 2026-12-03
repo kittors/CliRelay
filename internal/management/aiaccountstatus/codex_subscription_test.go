@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	managementapitools "github.com/router-for-me/CLIProxyAPI/v6/internal/management/apitools"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
@@ -185,14 +186,18 @@ func TestReadCodexSubscriptionIfDue(t *testing.T) {
 
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	reply(accountsCheckBodyForTest("acct-read", liveEntitlementForTest, "true"), nil)
-	got, ok := readCodexSubscriptionIfDue(context.Background(), nil, auth, now)
+	got, ok := readCodexSubscriptionIfDue(context.Background(), nil, nil, auth, now)
 	if !ok || got.State != usage.SubscriptionStateActive || len(requests) != 1 {
 		t.Fatalf("first read ok=%v state=%q requests=%d", ok, got.State, len(requests))
 	}
 	req := requests[0]
 	if req.URL.String() != codexAccountsCheckURL || req.Header.Get("Chatgpt-Account-Id") != "acct-read" ||
-		req.Header.Get("User-Agent") != config.DefaultCodexFingerprintUserAgent || req.Header.Get("Originator") != "Codex Desktop" {
+		req.Header.Get("User-Agent") != config.DefaultCodexFingerprintUserAgent ||
+		req.Header.Get("Originator") != config.DefaultCodexFingerprintOriginator {
 		t.Fatalf("request %s headers %v", req.URL, req.Header)
+	}
+	if req.Header.Get("Sec-Fetch-Site") != "" || req.Header.Get("Sec-Fetch-Mode") != "" || req.Header.Get("Sec-Fetch-Dest") != "" {
+		t.Fatalf("codex probe must not emit browser Sec-Fetch headers: %v", req.Header)
 	}
 
 	// Stored and fresh: the next round sends nothing.
@@ -201,21 +206,67 @@ func TestReadCodexSubscriptionIfDue(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("store read: %v", err)
 	}
-	if _, ok := readCodexSubscriptionIfDue(context.Background(), nil, auth, now.Add(2*time.Hour)); ok || len(requests) != 1 {
+	if _, ok := readCodexSubscriptionIfDue(context.Background(), nil, nil, auth, now.Add(2*time.Hour)); ok || len(requests) != 1 {
 		t.Fatalf("fresh cycle re-read: ok=%v requests=%d", ok, len(requests))
 	}
 
 	// A day later it is read again; that read fails, and the next rounds wait.
 	reply(nil, errors.New("upstream http 403"))
-	if _, ok := readCodexSubscriptionIfDue(context.Background(), nil, auth, now.Add(25*time.Hour)); ok || len(requests) != 2 {
+	if _, ok := readCodexSubscriptionIfDue(context.Background(), nil, nil, auth, now.Add(25*time.Hour)); ok || len(requests) != 2 {
 		t.Fatalf("daily re-read: ok=%v requests=%d", ok, len(requests))
 	}
-	if _, ok := readCodexSubscriptionIfDue(context.Background(), nil, auth, now.Add(26*time.Hour)); ok || len(requests) != 2 {
+	if _, ok := readCodexSubscriptionIfDue(context.Background(), nil, nil, auth, now.Add(26*time.Hour)); ok || len(requests) != 2 {
 		t.Fatalf("read inside the failure backoff: ok=%v requests=%d", ok, len(requests))
 	}
 	reply(accountsCheckBodyForTest("acct-read", liveEntitlementForTest, "true"), nil)
-	if _, ok := readCodexSubscriptionIfDue(context.Background(), nil, auth, now.Add(29*time.Hour)); !ok || len(requests) != 3 {
+	if _, ok := readCodexSubscriptionIfDue(context.Background(), nil, nil, auth, now.Add(29*time.Hour)); !ok || len(requests) != 3 {
 		t.Fatalf("read after the backoff: ok=%v requests=%d", ok, len(requests))
+	}
+}
+
+func TestCodexProbeHeadersFollowLearnedActiveProfile(t *testing.T) {
+	if err := usage.InitDB(filepath.Join(t.TempDir(), "usage.db"), config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { usage.CloseDB(); _ = os.Remove(usage.GetDBPath()) })
+
+	auth := codexSubscriptionTestAuth("acct-learned")
+	identity := usage.ResolveAuthSubjectIdentity(auth)
+	if identity == nil || identity.ID == "" {
+		t.Fatalf("identity = %+v", identity)
+	}
+	headers := http.Header{}
+	headers.Set("User-Agent", "Codex Desktop/0.173.0-alpha.4.1 (Windows 10.0.26200; x86_64) unknown (Codex Desktop; 26.1123.101703)")
+	headers.Set("Originator", "Codex Desktop")
+	if _, _, err := usage.ObserveIdentityFingerprint(identityfingerprint.LearnInput{
+		Provider:      identityfingerprint.ProviderCodex,
+		AccountKey:    identity.ID,
+		AuthSubjectID: identity.ID,
+		Headers:       headers,
+		ObservedAt:    time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("ObserveIdentityFingerprint: %v", err)
+	}
+	if _, err := usage.SaveIdentityFingerprintAccountPolicy(identityfingerprint.AccountPolicy{
+		Provider:         identityfingerprint.ProviderCodex,
+		AccountKey:       identity.ID,
+		Strategy:         identityfingerprint.AccountStrategyActiveProfile,
+		ActiveProfileKey: identityfingerprint.ProfileKeyCodexDesktop,
+	}, 0); err != nil {
+		t.Fatalf("SaveIdentityFingerprintAccountPolicy: %v", err)
+	}
+
+	cfg := &config.Config{}
+	cfg.IdentityFingerprint.Codex.Enabled = true
+	got := codexProbeHeaders(cfg, auth)
+	if got["User-Agent"] != headers.Get("User-Agent") {
+		t.Fatalf("User-Agent = %q, want learned %q", got["User-Agent"], headers.Get("User-Agent"))
+	}
+	if got["Originator"] != "Codex Desktop" {
+		t.Fatalf("Originator = %q, want Codex Desktop", got["Originator"])
+	}
+	if got["Sec-Fetch-Site"] != "" {
+		t.Fatalf("unexpected browser Sec-Fetch-Site header: %q", got["Sec-Fetch-Site"])
 	}
 }
 

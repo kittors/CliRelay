@@ -20,6 +20,7 @@ import (
 const maxManagementTransportEntries = 64
 
 type managementTransportKey struct {
+	profile            string
 	proxyURL           string
 	preferIPv4         bool
 	insecureSkipVerify bool
@@ -172,9 +173,10 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 	if s != nil && s.cfg != nil {
 		sdkCfg = &s.cfg.SDKConfig
 	}
+	fpProfile, useTLSFingerprint := s.codexTLSFingerprintProfile(auth, targetURL)
 	if proxyStr != "" {
-		if targetURL != nil && strings.EqualFold(targetURL.Scheme, "https") && isCodexTargetURL(auth, targetURL) {
-			if fpTransport := cachedManagementTLSFingerprintTransport(proxyStr, sdkCfg); fpTransport != nil {
+		if useTLSFingerprint {
+			if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, proxyStr, sdkCfg); fpTransport != nil {
 				return fpTransport
 			}
 		}
@@ -189,12 +191,38 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 			err: errTransport,
 		}
 	}
-	if targetURL != nil && strings.EqualFold(targetURL.Scheme, "https") && isCodexTargetURL(auth, targetURL) {
-		if fpTransport := cachedManagementTLSFingerprintTransport("", sdkCfg); fpTransport != nil {
+	if useTLSFingerprint {
+		if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, "", sdkCfg); fpTransport != nil {
 			return fpTransport
 		}
 	}
+	if sdkCfg != nil && (sdkCfg.PreferIPv4 || sdkCfg.InsecureSkipVerify || strings.TrimSpace(sdkCfg.CACert) != "") {
+		if direct := cachedManagementDirectTransport(sdkCfg); direct != nil {
+			return direct
+		}
+	}
 	return nil
+}
+
+// codexTLSFingerprintProfile reports whether management requests to targetURL
+// should use a uTLS fingerprint transport, matching the tenant's Codex
+// TLSFingerprint setting rather than diverging from inference and OAuth refresh.
+func (s *Service) codexTLSFingerprintProfile(auth *coreauth.Auth, targetURL *url.URL) (string, bool) {
+	if s == nil || s.cfg == nil || targetURL == nil || !strings.EqualFold(targetURL.Scheme, "https") {
+		return "", false
+	}
+	if !isCodexTargetURL(auth, targetURL) {
+		return "", false
+	}
+	tlsCfg := s.cfg.IdentityFingerprint.Codex.TLSFingerprint
+	if !tlsCfg.Enabled {
+		return "", false
+	}
+	profile := tlsfingerprint.NormalizeProfileName(tlsCfg.Profile)
+	if profile == "" {
+		profile = tlsfingerprint.DefaultProfile
+	}
+	return profile, true
 }
 
 func isCodexTargetURL(auth *coreauth.Auth, u *url.URL) bool {
@@ -212,8 +240,12 @@ func isCodexTargetURL(auth *coreauth.Auth, u *url.URL) bool {
 	return false
 }
 
-func cachedManagementTLSFingerprintTransport(proxyStr string, sdkCfg *config.SDKConfig) http.RoundTripper {
+func cachedManagementTLSFingerprintTransport(profile, proxyStr string, sdkCfg *config.SDKConfig) http.RoundTripper {
 	key := newManagementTransportKey(proxyStr, sdkCfg)
+	key.profile = tlsfingerprint.NormalizeProfileName(profile)
+	if key.profile == "" {
+		key.profile = tlsfingerprint.DefaultProfile
+	}
 
 	managementTransportMu.Lock()
 	defer managementTransportMu.Unlock()
@@ -221,7 +253,7 @@ func cachedManagementTLSFingerprintTransport(proxyStr string, sdkCfg *config.SDK
 		return rt
 	}
 	rt, err := tlsfingerprint.New(tlsfingerprint.Options{
-		Profile:            tlsfingerprint.DefaultProfile,
+		Profile:            key.profile,
 		ProxyURL:           key.proxyURL,
 		PreferIPv4:         key.preferIPv4,
 		InsecureSkipVerify: key.insecureSkipVerify,
@@ -278,4 +310,19 @@ func cachedManagementProxyTransportWithError(proxyStr string, sdkCfg *config.SDK
 	}
 	managementTransportCache[key] = &managementTransportEntry{transport: transport, lastUsed: now}
 	return transport, nil
+}
+
+func cachedManagementDirectTransport(sdkCfg *config.SDKConfig) *http.Transport {
+	key := newManagementTransportKey("", sdkCfg)
+	now := time.Now()
+	managementTransportMu.Lock()
+	defer managementTransportMu.Unlock()
+	if entry := managementTransportCache[key]; entry != nil {
+		entry.lastUsed = now
+		return entry.transport
+	}
+	transport := util.NewDefaultTransport(key.preferIPv4)
+	util.ApplyTLSConfig(transport, sdkCfg)
+	managementTransportCache[key] = &managementTransportEntry{transport: transport, lastUsed: now}
+	return transport
 }

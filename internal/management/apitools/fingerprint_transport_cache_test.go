@@ -46,6 +46,7 @@ func TestCodexProbesShareOneFingerprintConnection(t *testing.T) {
 	defer server.Close()
 
 	cfg := &config.Config{}
+	cfg.IdentityFingerprint.Codex.TLSFingerprint.Enabled = true
 	// The test server is self-signed; production verifies normally.
 	cfg.InsecureSkipVerify = true
 	svc := NewForTenant("test-tenant", cfg, nil, Dependencies{})

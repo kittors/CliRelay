@@ -21,19 +21,18 @@ const (
 	codexResetCreditsURL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
 )
 
-// codexProbeHeaders is the header set of every Codex status request. Codex
-// clients build all their backend requests from one header set, so wham/usage,
-// the reset-credit list and accounts/check go out alike.
-func codexProbeHeaders() map[string]string {
+// codexProbeHeaders builds the header set of every Codex status request using
+// the account's resolved client identity (User-Agent + Originator) so wham/usage,
+// reset-credits and accounts/check match inference and OAuth refresh instead of
+// presenting a contradictory CLI UA + Desktop Originator + browser Sec-Fetch-* mix.
+func codexProbeHeaders(cfg *config.Config, auth *coreauth.Auth) map[string]string {
+	userAgent, originator := usage.ResolveCodexAccountClientIdentity(cfg, auth)
 	return map[string]string{
-		"Content-Type":   "application/json",
-		"User-Agent":     config.DefaultCodexFingerprintUserAgent,
-		"Originator":     "Codex Desktop",
-		"OpenAI-Beta":    "codex-1",
-		"Accept":         "application/json",
-		"Sec-Fetch-Site": "none",
-		"Sec-Fetch-Mode": "no-cors",
-		"Sec-Fetch-Dest": "empty",
+		"Content-Type": "application/json",
+		"User-Agent":   userAgent,
+		"Originator":   originator,
+		"OpenAI-Beta":  "codex-1",
+		"Accept":       "application/json",
 	}
 }
 
@@ -46,9 +45,10 @@ func withCodexAccount(accountID string) func(*http.Request) {
 	}
 }
 
-func probeCodex(ctx context.Context, svc *managementapitools.Service, auth *coreauth.Auth) (ProbeResult, error) {
+func probeCodex(ctx context.Context, svc *managementapitools.Service, cfg *config.Config, auth *coreauth.Auth) (ProbeResult, error) {
 	pinAccount := withCodexAccount(codexAccountID(auth))
-	body, err := doAuthGET(ctx, svc, auth, codexUsageURL, codexProbeHeaders(), pinAccount)
+	headers := codexProbeHeaders(cfg, auth)
+	body, err := doAuthGET(ctx, svc, auth, codexUsageURL, headers, pinAccount)
 	if err != nil {
 		return ProbeResult{}, err
 	}
@@ -64,14 +64,14 @@ func probeCodex(ctx context.Context, svc *managementapitools.Service, auth *core
 		v := count.Int()
 		result.ResetCreditCount = &v
 		if v > 0 {
-			if expBody, expErr := doAuthGET(ctx, svc, auth, codexResetCreditsURL, codexProbeHeaders(), pinAccount); expErr == nil {
+			if expBody, expErr := doAuthGET(ctx, svc, auth, codexResetCreditsURL, headers, pinAccount); expErr == nil {
 				result.ResetCreditExpirations = parseCodexResetExpirations(expBody)
 			}
 		}
 	}
 	// The billing cycle is read at most daily (codexSubscriptionDue); a failed
 	// read never fails the quota probe.
-	if subscription, ok := readCodexSubscriptionIfDue(ctx, svc, auth, time.Now().UTC()); ok {
+	if subscription, ok := readCodexSubscriptionIfDue(ctx, svc, cfg, auth, time.Now().UTC()); ok {
 		result.Subscription = subscription
 	}
 	return result, nil

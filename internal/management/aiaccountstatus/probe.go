@@ -40,7 +40,7 @@ func probeAuth(ctx context.Context, svc *managementapitools.Service, cfg *config
 	provider := normalizeProvider(auth.Provider)
 	switch provider {
 	case "codex":
-		return probeCodex(ctx, svc, auth)
+		return probeCodex(ctx, svc, cfg, auth)
 	case "claude", "anthropic":
 		if !isClaudeOAuthLike(auth) {
 			return ProbeResult{Unsupported: true, UnsupportedReason: "claude api-key accounts have no oauth usage probe"}, nil
