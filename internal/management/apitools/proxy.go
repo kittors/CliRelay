@@ -11,6 +11,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/tlsfingerprint"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
@@ -39,18 +40,6 @@ type managementTransportEntry struct {
 var (
 	managementTransportMu    sync.Mutex
 	managementTransportCache = map[managementTransportKey]*managementTransportEntry{}
-	// managementFingerprintTransports holds the utls transports used for Codex
-	// targets. Building one per call leaked a connection per call: every quota
-	// probe dialed its own HTTP/2 connection to chatgpt.com and abandoned it,
-	// and the transport's health-check PINGs kept each one open indefinitely.
-	//
-	// Entries are never evicted, as in the executor's fingerprint cache: a
-	// transport caches one connection per host and every connection closes
-	// itself once idle, so an unused entry costs only its struct, and the keys
-	// are bounded by the configured egress settings. Do not reuse the LRU's
-	// CloseIdleConnections here: on these transports it also closes
-	// connections that still carry requests.
-	managementFingerprintTransports = map[managementTransportKey]http.RoundTripper{}
 )
 
 func newManagementTransportKey(proxyStr string, sdkCfg *config.SDKConfig) managementTransportKey {
@@ -173,10 +162,11 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 	if s != nil && s.cfg != nil {
 		sdkCfg = &s.cfg.SDKConfig
 	}
-	fpProfile, useTLSFingerprint := s.codexTLSFingerprintProfile(auth, targetURL)
+	fpProfile, useTLSFingerprint := s.providerTLSFingerprintProfile(auth, targetURL)
+	accountKey := usage.ResolveAccountTransportIsolationKey(auth)
 	if proxyStr != "" {
 		if useTLSFingerprint {
-			if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, proxyStr, sdkCfg); fpTransport != nil {
+			if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, proxyStr, accountKey, sdkCfg); fpTransport != nil {
 				return fpTransport
 			}
 		}
@@ -192,7 +182,7 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 		}
 	}
 	if useTLSFingerprint {
-		if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, "", sdkCfg); fpTransport != nil {
+		if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, "", accountKey, sdkCfg); fpTransport != nil {
 			return fpTransport
 		}
 	}
@@ -204,25 +194,55 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 	return nil
 }
 
-// codexTLSFingerprintProfile reports whether management requests to targetURL
-// should use a uTLS fingerprint transport, matching the tenant's Codex
-// TLSFingerprint setting rather than diverging from inference and OAuth refresh.
-func (s *Service) codexTLSFingerprintProfile(auth *coreauth.Auth, targetURL *url.URL) (string, bool) {
+// providerTLSFingerprintProfile reports whether management requests to targetURL
+// should use a uTLS + HTTP/2 fingerprint transport, matching the tenant's Codex
+// or xAI TLSFingerprint setting rather than diverging from inference and OAuth.
+func (s *Service) providerTLSFingerprintProfile(auth *coreauth.Auth, targetURL *url.URL) (string, bool) {
 	if s == nil || s.cfg == nil || targetURL == nil || !strings.EqualFold(targetURL.Scheme, "https") {
 		return "", false
 	}
-	if !isCodexTargetURL(auth, targetURL) {
+	switch {
+	case isXAITargetURL(auth, targetURL):
+		tlsCfg := s.cfg.IdentityFingerprint.XAI.TLSFingerprint
+		if !tlsCfg.Enabled {
+			return "", false
+		}
+		profile := tlsfingerprint.NormalizeProfileName(tlsCfg.Profile)
+		if profile == "" {
+			profile = tlsfingerprint.DefaultXAIProfile
+		}
+		return profile, true
+	case isCodexTargetURL(auth, targetURL):
+		tlsCfg := s.cfg.IdentityFingerprint.Codex.TLSFingerprint
+		if !tlsCfg.Enabled {
+			return "", false
+		}
+		profile := tlsfingerprint.NormalizeProfileName(tlsCfg.Profile)
+		if profile == "" {
+			profile = tlsfingerprint.DefaultProfile
+		}
+		return profile, true
+	default:
 		return "", false
 	}
-	tlsCfg := s.cfg.IdentityFingerprint.Codex.TLSFingerprint
-	if !tlsCfg.Enabled {
-		return "", false
+}
+
+func isXAITargetURL(auth *coreauth.Auth, u *url.URL) bool {
+	if u == nil {
+		return false
 	}
-	profile := tlsfingerprint.NormalizeProfileName(tlsCfg.Profile)
-	if profile == "" {
-		profile = tlsfingerprint.DefaultProfile
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "x.ai" || strings.HasSuffix(host, ".x.ai") ||
+		host == "grok.com" || strings.HasSuffix(host, ".grok.com") {
+		return true
 	}
-	return profile, true
+	if auth != nil {
+		switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
+		case "xai", "x-ai", "x_ai", "grok":
+			return true
+		}
+	}
+	return false
 }
 
 func isCodexTargetURL(auth *coreauth.Auth, u *url.URL) bool {
@@ -240,32 +260,27 @@ func isCodexTargetURL(auth *coreauth.Auth, u *url.URL) bool {
 	return false
 }
 
-func cachedManagementTLSFingerprintTransport(profile, proxyStr string, sdkCfg *config.SDKConfig) http.RoundTripper {
-	key := newManagementTransportKey(proxyStr, sdkCfg)
-	key.profile = tlsfingerprint.NormalizeProfileName(profile)
-	if key.profile == "" {
-		key.profile = tlsfingerprint.DefaultProfile
+func cachedManagementTLSFingerprintTransport(profile, proxyStr, accountKey string, sdkCfg *config.SDKConfig) http.RoundTripper {
+	poolKey := tlsfingerprint.PoolKey{
+		Profile:    tlsfingerprint.NormalizeProfileName(profile),
+		ProxyURL:   strings.TrimSpace(proxyStr),
+		AccountKey: strings.TrimSpace(accountKey),
 	}
-
-	managementTransportMu.Lock()
-	defer managementTransportMu.Unlock()
-	if rt, ok := managementFingerprintTransports[key]; ok {
-		return rt
+	if poolKey.Profile == "" {
+		poolKey.Profile = tlsfingerprint.DefaultProfile
 	}
-	rt, err := tlsfingerprint.New(tlsfingerprint.Options{
-		Profile:            key.profile,
-		ProxyURL:           key.proxyURL,
-		PreferIPv4:         key.preferIPv4,
-		InsecureSkipVerify: key.insecureSkipVerify,
-		CACertPath:         key.caCert,
-		DialTimeout:        30 * time.Second,
-	})
+	if sdkCfg != nil {
+		poolKey.PreferIPv4 = sdkCfg.PreferIPv4
+		poolKey.InsecureSkipVerify = sdkCfg.InsecureSkipVerify
+		poolKey.CACertPath = strings.TrimSpace(sdkCfg.CACert)
+		poolKey.CACertStat = util.CACertStatFingerprint(poolKey.CACertPath)
+	}
+	rt, err := tlsfingerprint.DefaultPool().Get(poolKey, 30*time.Second)
 	if err != nil {
 		// Not cached, like a failed standard transport: the caller falls back
 		// to the standard path for this call.
 		return nil
 	}
-	managementFingerprintTransports[key] = rt
 	return rt
 }
 

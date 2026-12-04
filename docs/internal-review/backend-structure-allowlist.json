@@ -18,7 +18,7 @@
       },
       {
         "path": "internal/management/aiaccountstatus/service.go",
-        "max_lines": 814
+        "max_lines": 808
       },
       {
         "path": "internal/management/modelcatalog/availability.go",

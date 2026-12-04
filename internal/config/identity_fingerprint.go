@@ -108,8 +108,8 @@ type CodexIdentityFingerprintConfig struct {
 // after confirming the profile with a fingerprint echo service.
 type TLSFingerprintConfig struct {
 	Enabled bool `yaml:"enabled" json:"enabled"`
-	// Profile names a client to imitate: chrome, firefox, safari, edge, ios,
-	// android or randomized. Empty selects the built-in default.
+	// Profile names a client to imitate: rustls, chrome, firefox, safari, edge,
+	// ios, android or randomized. Empty selects the provider's built-in default.
 	Profile string `yaml:"profile,omitempty" json:"profile,omitempty"`
 }
 
@@ -179,7 +179,8 @@ type GeminiIdentityFingerprintConfig struct {
 	enabledSet     bool
 }
 
-// XAIIdentityFingerprintConfig configures Grok/xAI upstream identity headers.
+// XAIIdentityFingerprintConfig configures Grok/xAI upstream identity headers
+// and TLS/HTTP2 transport fingerprinting.
 type XAIIdentityFingerprintConfig struct {
 	Enabled            bool              `yaml:"enabled" json:"enabled"`
 	UserAgent          string            `yaml:"user-agent,omitempty" json:"user-agent,omitempty"`
@@ -187,7 +188,12 @@ type XAIIdentityFingerprintConfig struct {
 	ClientVersion      string            `yaml:"x-grok-client-version,omitempty" json:"x-grok-client-version,omitempty"`
 	GrokConversationID string            `yaml:"x-grok-conv-id,omitempty" json:"x-grok-conv-id,omitempty"`
 	CustomHeaders      map[string]string `yaml:"custom-headers,omitempty" json:"custom-headers,omitempty"`
-	enabledSet         bool
+	// TLSFingerprint shapes the ClientHello and HTTP/2 framing sent to xAI.
+	// Defaults to enabled with ProfileRustls (matching official grok-build)
+	// unless explicitly disabled.
+	TLSFingerprint TLSFingerprintConfig `yaml:"tls-fingerprint,omitempty" json:"tls-fingerprint,omitempty"`
+	enabledSet     bool
+	tlsEnabledSet  bool
 }
 
 // DefaultClaudeIdentityFingerprint returns the recommended Claude Code identity template.
@@ -227,6 +233,10 @@ func DefaultXAIIdentityFingerprint() XAIIdentityFingerprintConfig {
 		ClientIdentifier: DefaultXAIFingerprintClientIdentifier,
 		ClientVersion:    DefaultXAIFingerprintClientVersion,
 		CustomHeaders:    map[string]string{},
+		TLSFingerprint: TLSFingerprintConfig{
+			Enabled: true,
+			Profile: tlsfingerprint.DefaultXAIProfile,
+		},
 	}
 }
 
@@ -276,7 +286,7 @@ func NormalizeIdentityFingerprintConfig(in IdentityFingerprintConfig) IdentityFi
 	out.Codex = defaultCodexIdentityFingerprintEnabled(out.Codex)
 	out.Claude = defaultClaudeIdentityFingerprintEnabled(out.Claude)
 	out.Gemini = defaultGeminiIdentityFingerprintEnabled(out.Gemini)
-	out.XAI = defaultXAIIdentityFingerprintEnabled(out.XAI)
+	out.XAI = defaultXAIIdentityFingerprintTLS(defaultXAIIdentityFingerprintEnabled(out.XAI))
 	out.Kimi = defaultKimiIdentityFingerprintEnabled(out.Kimi)
 	out.Antigravity = defaultAntigravityIdentityFingerprintEnabled(out.Antigravity)
 	return out
@@ -468,7 +478,7 @@ func CleanGeminiIdentityFingerprint(in GeminiIdentityFingerprintConfig) GeminiId
 // NormalizeXAIIdentityFingerprint trims user input while preserving empty fields
 // as "automatic learning" markers.
 func NormalizeXAIIdentityFingerprint(in XAIIdentityFingerprintConfig) XAIIdentityFingerprintConfig {
-	return defaultXAIIdentityFingerprintEnabled(CleanXAIIdentityFingerprint(in))
+	return defaultXAIIdentityFingerprintTLS(defaultXAIIdentityFingerprintEnabled(CleanXAIIdentityFingerprint(in)))
 }
 
 // CleanXAIIdentityFingerprint trims explicit overrides while preserving empty fields.
@@ -478,6 +488,7 @@ func CleanXAIIdentityFingerprint(in XAIIdentityFingerprintConfig) XAIIdentityFin
 	out.ClientIdentifier = strings.TrimSpace(out.ClientIdentifier)
 	out.ClientVersion = strings.TrimSpace(out.ClientVersion)
 	out.GrokConversationID = strings.TrimSpace(out.GrokConversationID)
+	out.TLSFingerprint = CleanTLSFingerprint(out.TLSFingerprint)
 	out.CustomHeaders = cleanIdentityFingerprintHeaders(out.CustomHeaders)
 	return out
 }
@@ -585,7 +596,8 @@ func geminiLegacyDefaultDisabled(fp GeminiIdentityFingerprintConfig) bool {
 }
 
 func xaiLegacyDefaultDisabled(fp XAIIdentityFingerprintConfig) bool {
-	if fp.Enabled || strings.TrimSpace(fp.GrokConversationID) != "" || len(fp.CustomHeaders) > 0 {
+	if fp.Enabled || strings.TrimSpace(fp.GrokConversationID) != "" ||
+		!xaiTLSFingerprintLegacyDefault(fp) || len(fp.CustomHeaders) > 0 {
 		return false
 	}
 	defaults := DefaultXAIIdentityFingerprint()
@@ -640,6 +652,7 @@ func (fp *XAIIdentityFingerprintConfig) UnmarshalJSON(data []byte) error {
 	}
 	*fp = XAIIdentityFingerprintConfig(out)
 	fp.enabledSet = jsonObjectHasKey(data, "enabled")
+	fp.tlsEnabledSet = jsonNestedObjectHasKey(data, "tls-fingerprint", "enabled")
 	return nil
 }
 
@@ -684,6 +697,7 @@ func (fp *XAIIdentityFingerprintConfig) UnmarshalYAML(value *yaml.Node) error {
 	}
 	*fp = XAIIdentityFingerprintConfig(out)
 	fp.enabledSet = yamlMappingHasKey(value, "enabled")
+	fp.tlsEnabledSet = yamlNestedMappingHasKey(value, "tls-fingerprint", "enabled")
 	return nil
 }
 

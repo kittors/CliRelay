@@ -15,6 +15,7 @@ import (
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/runtime/geminicli"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
@@ -112,7 +113,9 @@ func (s *Service) refreshXAIOAuthAccessToken(ctx context.Context, auth *coreauth
 	if errProxy != nil {
 		return "", errProxy
 	}
-	svc := xaiauth.NewXAIAuthWithProxyURL(cfg, proxyURL)
+	accountKey := usage.ResolveAccountTransportIsolationKey(auth)
+	userAgent, _, _, _ := usage.ResolveXAIAccountClientIdentity(cfg, auth)
+	svc := xaiauth.NewXAIAuthWithOptions(cfg, proxyURL, accountKey, userAgent)
 	tokenData, errRefresh := svc.RefreshTokens(ctx, refreshToken, tokenEndpoint)
 	if errRefresh != nil {
 		return "", errRefresh

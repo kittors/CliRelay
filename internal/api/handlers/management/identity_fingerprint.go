@@ -10,16 +10,18 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	settingsstore "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/tlsfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 )
 
 type identityFingerprintResponse struct {
-	IdentityFingerprint config.IdentityFingerprintConfig                      `json:"identity-fingerprint"`
-	Defaults            config.IdentityFingerprintConfig                      `json:"defaults"`
-	Learned             map[string][]identityfingerprint.LearnedRecord        `json:"learned"`
-	Effective           map[string][]identityfingerprint.EffectiveFingerprint `json:"effective"`
-	Status              map[string]identityFingerprintProviderStatus          `json:"status"`
-	Version             int64                                                 `json:"version"`
+	IdentityFingerprint  config.IdentityFingerprintConfig                      `json:"identity-fingerprint"`
+	Defaults             config.IdentityFingerprintConfig                      `json:"defaults"`
+	AvailableTLSProfiles []string                                              `json:"available_tls_profiles"`
+	Learned              map[string][]identityfingerprint.LearnedRecord        `json:"learned"`
+	Effective            map[string][]identityfingerprint.EffectiveFingerprint `json:"effective"`
+	Status               map[string]identityFingerprintProviderStatus          `json:"status"`
+	Version              int64                                                 `json:"version"`
 }
 
 type identityFingerprintProviderStatus struct {
@@ -31,11 +33,12 @@ func (h *Handler) GetIdentityFingerprint(c *gin.Context) {
 	current := h.currentIdentityFingerprintConfig()
 	learned, effective := h.identityFingerprintState(current)
 	c.JSON(http.StatusOK, identityFingerprintResponse{
-		IdentityFingerprint: current,
-		Version:             h.liveSettingVersion(settingsstore.RuntimeSettingIdentityFingerprint),
-		Defaults:            config.DefaultIdentityFingerprintConfig(),
-		Learned:             learned,
-		Effective:           effective,
+		IdentityFingerprint:  current,
+		Version:              h.liveSettingVersion(settingsstore.RuntimeSettingIdentityFingerprint),
+		Defaults:             config.DefaultIdentityFingerprintConfig(),
+		AvailableTLSProfiles: tlsfingerprint.AvailableProfiles(),
+		Learned:              learned,
+		Effective:            effective,
 		Status: map[string]identityFingerprintProviderStatus{
 			"claude":      {Enabled: current.Claude.Enabled, LearnedCount: len(learned["claude"])},
 			"codex":       {Enabled: current.Codex.Enabled, LearnedCount: len(learned["codex"])},
