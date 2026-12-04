@@ -15,41 +15,90 @@ import (
 
 // ─── Sliding window counters ────────────────────────────────────────────────
 
-const windowDuration = 60 * time.Second
+const (
+	windowDuration          = 60 * time.Second
+	quotaTrackerIdleTTL     = 10 * time.Minute
+	quotaSweepInterval      = 5 * time.Minute
+	quotaWindowShrinkMinCap = 64
+)
 
 // slidingWindow tracks timestamped events within the last 60 seconds.
 type slidingWindow struct {
-	mu     sync.Mutex
-	events []time.Time
+	mu             sync.Mutex
+	events         []time.Time
+	lastActiveUnix atomic.Int64
 }
 
-func (w *slidingWindow) add() {
-	now := time.Now()
-	w.mu.Lock()
-	w.events = append(w.events, now)
-	w.mu.Unlock()
-}
-
-func (w *slidingWindow) count() int {
-	cutoff := time.Now().Add(-windowDuration)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	// Trim old events
+func (w *slidingWindow) pruneLocked(cutoff time.Time) {
 	i := 0
 	for i < len(w.events) && w.events[i].Before(cutoff) {
 		i++
 	}
-	if i > 0 {
-		w.events = w.events[i:]
+	if i == 0 {
+		return
 	}
-	return len(w.events)
+	rem := len(w.events) - i
+	if rem == 0 {
+		w.events = nil
+		return
+	}
+	// Compact in place for small buffers; reallocate when capacity outgrew active
+	// traffic by >4x so traffic spikes do not pin large backing arrays forever.
+	if cap(w.events) > quotaWindowShrinkMinCap && rem <= cap(w.events)/4 {
+		compacted := make([]time.Time, rem)
+		copy(compacted, w.events[i:])
+		w.events = compacted
+		return
+	}
+	copy(w.events, w.events[i:])
+	w.events = w.events[:rem]
+}
+
+func (w *slidingWindow) add() {
+	w.addAt(time.Now())
+}
+
+func (w *slidingWindow) addAt(now time.Time) {
+	cutoff := now.Add(-windowDuration)
+	w.mu.Lock()
+	w.pruneLocked(cutoff)
+	w.events = append(w.events, now)
+	w.mu.Unlock()
+	w.lastActiveUnix.Store(now.UnixNano())
+}
+
+func (w *slidingWindow) count() int {
+	return w.countAt(time.Now())
+}
+
+func (w *slidingWindow) countAt(now time.Time) int {
+	cutoff := now.Add(-windowDuration)
+	w.mu.Lock()
+	w.pruneLocked(cutoff)
+	n := len(w.events)
+	w.mu.Unlock()
+	return n
+}
+
+func (w *slidingWindow) isStaleEmpty(now time.Time) bool {
+	last := w.lastActiveUnix.Load()
+	if last == 0 || now.Sub(time.Unix(0, last)) < quotaTrackerIdleTTL {
+		return false
+	}
+	cutoff := now.Add(-windowDuration)
+	w.mu.Lock()
+	w.pruneLocked(cutoff)
+	empty := len(w.events) == 0 && now.Sub(time.Unix(0, w.lastActiveUnix.Load())) >= quotaTrackerIdleTTL
+	w.mu.Unlock()
+	return empty
 }
 
 // tokenWindow tracks timestamped token counts within the last 60 seconds.
 type tokenWindow struct {
-	mu      sync.Mutex
-	entries []tokenEntry
-	total   atomic.Int64 // cached total for fast reads
+	mu             sync.Mutex
+	entries        []tokenEntry
+	total          atomic.Int64 // cached total for fast reads
+	lastActiveUnix atomic.Int64
 }
 
 type tokenEntry struct {
@@ -57,30 +106,117 @@ type tokenEntry struct {
 	tokens int64
 }
 
-func (w *tokenWindow) add(tokens int64) {
-	now := time.Now()
-	w.mu.Lock()
-	w.entries = append(w.entries, tokenEntry{ts: now, tokens: tokens})
-	w.mu.Unlock()
-	w.total.Add(tokens)
-}
-
-func (w *tokenWindow) sum() int64 {
-	cutoff := time.Now().Add(-windowDuration)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	// Trim old entries and recalculate
+func (w *tokenWindow) pruneLocked(cutoff time.Time) {
 	i := 0
 	var expired int64
 	for i < len(w.entries) && w.entries[i].ts.Before(cutoff) {
 		expired += w.entries[i].tokens
 		i++
 	}
-	if i > 0 {
-		w.entries = w.entries[i:]
-		w.total.Add(-expired)
+	if i == 0 {
+		return
 	}
-	return w.total.Load()
+	w.total.Add(-expired)
+	rem := len(w.entries) - i
+	if rem == 0 {
+		w.entries = nil
+		return
+	}
+	if cap(w.entries) > quotaWindowShrinkMinCap && rem <= cap(w.entries)/4 {
+		compacted := make([]tokenEntry, rem)
+		copy(compacted, w.entries[i:])
+		w.entries = compacted
+		return
+	}
+	copy(w.entries, w.entries[i:])
+	w.entries = w.entries[:rem]
+}
+
+func (w *tokenWindow) add(tokens int64) {
+	w.addAt(time.Now(), tokens)
+}
+
+func (w *tokenWindow) addAt(now time.Time, tokens int64) {
+	cutoff := now.Add(-windowDuration)
+	w.mu.Lock()
+	w.pruneLocked(cutoff)
+	w.entries = append(w.entries, tokenEntry{ts: now, tokens: tokens})
+	w.total.Add(tokens)
+	w.mu.Unlock()
+	w.lastActiveUnix.Store(now.UnixNano())
+}
+
+func (w *tokenWindow) sum() int64 {
+	return w.sumAt(time.Now())
+}
+
+func (w *tokenWindow) sumAt(now time.Time) int64 {
+	cutoff := now.Add(-windowDuration)
+	w.mu.Lock()
+	w.pruneLocked(cutoff)
+	total := w.total.Load()
+	w.mu.Unlock()
+	return total
+}
+
+func (w *tokenWindow) isStaleEmpty(now time.Time) bool {
+	last := w.lastActiveUnix.Load()
+	if last == 0 || now.Sub(time.Unix(0, last)) < quotaTrackerIdleTTL {
+		return false
+	}
+	cutoff := now.Add(-windowDuration)
+	w.mu.Lock()
+	w.pruneLocked(cutoff)
+	empty := len(w.entries) == 0 && now.Sub(time.Unix(0, w.lastActiveUnix.Load())) >= quotaTrackerIdleTTL
+	w.mu.Unlock()
+	return empty
+}
+
+var lastQuotaSweepUnix atomic.Int64
+
+func maybeSweepIdleQuotaTrackers(now time.Time) {
+	nowUnix := now.UnixNano()
+	prev := lastQuotaSweepUnix.Load()
+	if prev != 0 && nowUnix-prev < int64(quotaSweepInterval) {
+		return
+	}
+	if !lastQuotaSweepUnix.CompareAndSwap(prev, nowUnix) {
+		return
+	}
+	sweepIdleQuotaTrackers(now)
+}
+
+func sweepIdleQuotaTrackers(now time.Time) {
+	rpmTrackers.Range(func(key, value any) bool {
+		w := value.(*slidingWindow)
+		if !w.isStaleEmpty(now) {
+			return true
+		}
+		if tv, ok := tpmTrackers.Load(key); ok {
+			tw := tv.(*tokenWindow)
+			if !tw.isStaleEmpty(now) {
+				return true
+			}
+			tpmTrackers.CompareAndDelete(key, tv)
+		}
+		if rpmTrackers.CompareAndDelete(key, value) {
+			snapshotLimits.Delete(key)
+		}
+		return true
+	})
+	tpmTrackers.Range(func(key, value any) bool {
+		tw := value.(*tokenWindow)
+		if !tw.isStaleEmpty(now) {
+			return true
+		}
+		if _, hasRPM := rpmTrackers.Load(key); hasRPM {
+			return true
+		}
+		if tpmTrackers.CompareAndDelete(key, value) {
+			snapshotLimits.Delete(key)
+		}
+		return true
+	})
 }
 
 // ─── Per-subject tracker registry ───────────────────────────────────────────
@@ -105,6 +241,7 @@ func quotaSubjectKey(apiKey string, metadata map[string]string) string {
 }
 
 func getRPMTracker(subject string) *slidingWindow {
+	maybeSweepIdleQuotaTrackers(time.Now())
 	if v, ok := rpmTrackers.Load(subject); ok {
 		return v.(*slidingWindow)
 	}
@@ -114,6 +251,7 @@ func getRPMTracker(subject string) *slidingWindow {
 }
 
 func getTPMTracker(subject string) *tokenWindow {
+	maybeSweepIdleQuotaTrackers(time.Now())
 	if v, ok := tpmTrackers.Load(subject); ok {
 		return v.(*tokenWindow)
 	}
