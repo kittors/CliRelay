@@ -367,7 +367,10 @@ func permissionForManagementRequest(method, path string) string {
 			return "tenant_settings.write"
 		}
 		return "tenant_settings.read"
-	case func() bool { isKey, isUsage := isProviderAPIKeyRoute(relative); return isKey && isUsage && method == http.MethodPost }():
+	case func() bool {
+		isKey, isUsage := isProviderAPIKeyRoute(relative)
+		return isKey && isUsage && method == http.MethodPost
+	}():
 		return "providers.test"
 	case func() bool { isKey, _ := isProviderAPIKeyRoute(relative); return isKey }(), strings.HasPrefix(relative, "/openai-compatibility"):
 		if write {
