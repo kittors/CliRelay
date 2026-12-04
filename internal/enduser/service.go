@@ -3,6 +3,7 @@ package enduser
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -124,6 +125,88 @@ const userSelect = `SELECT id, tenant_id, username, display_name, status, must_c
 	COALESCE(allowed_models, '[]'), COALESCE(allowed_channels, '[]'), COALESCE(allowed_channel_groups, '[]'),
 	COALESCE(system_prompt, ''), COALESCE(access_policy, '{}')
 	FROM end_users`
+
+func scanUser(scanner interface{ Scan(dest ...any) error }) (User, error) {
+	var u User
+	var lastLogin, lockedUntil sql.NullTime
+	var modelsJSON, channelsJSON, groupsJSON, policyJSON string
+	err := scanner.Scan(
+		&u.ID, &u.TenantID, &u.Username, &u.DisplayName, &u.Status,
+		&u.MustChangePassword, &lastLogin, &u.FailedLoginCount, &u.LockStage, &lockedUntil,
+		&u.CreatedAt, &u.UpdatedAt, &u.Version,
+		&u.PermissionProfileID, &u.DailyLimit, &u.TotalQuota, &u.SpendingLimit, &u.DailySpendingLimit,
+		&u.PeriodSpendingLimits.FiveHour, &u.PeriodSpendingLimits.Week, &u.PeriodSpendingLimits.Month, &u.ConcurrencyLimit, &u.RPMLimit, &u.TPMLimit,
+		&modelsJSON, &channelsJSON, &groupsJSON, &u.SystemPrompt, &policyJSON,
+	)
+	if err != nil {
+		return u, err
+	}
+	if lastLogin.Valid {
+		t := lastLogin.Time
+		u.LastLoginAt = &t
+	}
+	if lockedUntil.Valid {
+		t := lockedUntil.Time
+		u.LockedUntil = &t
+	}
+	u.PeriodSpendingLimits.Day = u.DailySpendingLimit
+	u.AllowedModels = decodeJSONStringList(modelsJSON)
+	u.AllowedChannels = decodeJSONStringList(channelsJSON)
+	u.AllowedChannelGroups = decodeJSONStringList(groupsJSON)
+	setUserAccessPolicy(&u, decodeAccountPolicy(u.ID, policyJSON))
+	return u, nil
+}
+
+func ensureActorTenantScope(actor identity.Principal, tenantID string) error {
+	if actor.PlatformAdmin || tenantID == actor.EffectiveTenant.ID {
+		return nil
+	}
+	return ErrTenantScope
+}
+
+func requireUUID(id string) error {
+	if _, err := uuid.Parse(strings.TrimSpace(id)); err != nil {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func decodeJSONStringList(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "[]" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+func encodeJSONStringList(values []string) string {
+	if len(values) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(values)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
+}
+
+func clampNonNegInt(v int) int {
+	if v < 0 {
+		return 0
+	}
+	return v
+}
+
+func clampNonNegFloat(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	return v
+}
 
 func (s *Service) GetUser(ctx context.Context, tenantID, userID string) (User, error) {
 	if err := requireUUID(tenantID); err != nil {

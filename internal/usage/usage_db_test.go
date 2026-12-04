@@ -2619,11 +2619,12 @@ func TestQueryStatsAndHeatmapCountSessions(t *testing.T) {
 }
 
 func TestStartRequestLogContentSessionIDBackfillDoesNotScanHistoricalContent(t *testing.T) {
-	initTestUsageDB(t, config.RequestLogStorageConfig{
+	storageCfg := config.RequestLogStorageConfig{
 		StoreContent:           true,
 		ContentRetentionDays:   30,
 		CleanupIntervalMinutes: 1440,
-	})
+	}
+	initTestUsageDB(t, storageCfg)
 
 	compressed, err := compressLogContent(`{"session_id":"historical-session"}`)
 	if err != nil {
@@ -2642,7 +2643,13 @@ func TestStartRequestLogContentSessionIDBackfillDoesNotScanHistoricalContent(t *
 		t.Fatalf("insert historical request_log_content: %v", err)
 	}
 
-	startRequestLogContentSessionIDBackfill(getDB())
+	// Re-open the same database to exercise full startup initialization without scanning historical blobs.
+	dbPath := GetDBPath()
+	CloseDB()
+	if err := InitDB(dbPath, storageCfg, time.UTC); err != nil {
+		t.Fatalf("re-InitDB() error = %v", err)
+	}
+	stopRequestLogMaintenance()
 
 	var sessionID string
 	if err := getDB().QueryRow("SELECT session_id FROM request_log_content WHERE log_id = ?", int64(9001)).Scan(&sessionID); err != nil {

@@ -41,6 +41,42 @@ func needsRuntimeQuotaReconcile(auth *coreauth.Auth) bool {
 	return false
 }
 
+type refreshFailure struct {
+	code          string
+	message       string
+	summary       string
+	detail        string
+	recordSubject bool
+	recordTenant  bool
+	clearResult   bool
+}
+
+func (s *Service) failRefresh(jobID, tenantID string, auth *coreauth.Auth, subjectID string, checked time.Time, f refreshFailure) {
+	if f.recordSubject {
+		_ = usage.UpdateAIAccountSubjectProbeFailure(subjectID, auth.Provider, f.code, f.message, checked)
+	}
+	if f.recordTenant {
+		_ = usage.UpdateAIAccountRefreshFailure(tenantID, subjectID, auth.Index, auth.Provider, string(auth.Status), f.code, f.message, checked)
+	}
+	msg := f.summary
+	if msg == "" {
+		msg = sanitizeMsg(f.message)
+	}
+	s.setResult(jobID, subjectID, func(r *AccountRefreshResult) {
+		r.State = RefreshError
+		r.ErrorCode = f.code
+		if f.summary != "" {
+			r.ErrorSummary = f.summary
+			r.ErrorDetail = f.detail
+		}
+		r.ErrorMessage = msg
+		r.UpdatedAt = checked
+		if f.clearResult {
+			r.Result = nil
+		}
+	})
+}
+
 func (s *Service) refreshOne(jobID, tenantID string, auth *coreauth.Auth, subjectID string) {
 	now := time.Now().UTC()
 	s.setResult(jobID, subjectID, func(r *AccountRefreshResult) {
@@ -88,30 +124,23 @@ func (s *Service) refreshOne(jobID, tenantID string, auth *coreauth.Auth, subjec
 		log.WithFields(log.Fields{
 			"auth_subject_id": subjectID, "provider": auth.Provider, "auth_index": auth.Index, "error_code": classified.Code,
 		}).WithError(probeErr).Warn("ai account status probe failed; stored quota is kept but not refreshed")
-		_ = usage.UpdateAIAccountSubjectProbeFailure(subjectID, auth.Provider, classified.Code, classified.Summary, checked)
-		_ = usage.UpdateAIAccountRefreshFailure(tenantID, subjectID, auth.Index, auth.Provider, string(auth.Status), classified.Code, classified.Summary, checked)
-		s.setResult(jobID, subjectID, func(r *AccountRefreshResult) {
-			r.State = RefreshError
-			r.ErrorCode = classified.Code
-			r.ErrorSummary = classified.Summary
-			r.ErrorDetail = classified.Detail
-			r.ErrorMessage = classified.Summary
-			r.UpdatedAt = checked
+		s.failRefresh(jobID, tenantID, auth, subjectID, checked, refreshFailure{
+			code:          classified.Code,
+			message:       classified.Summary,
+			summary:       classified.Summary,
+			detail:        classified.Detail,
+			recordSubject: true,
+			recordTenant:  true,
 		})
 		return
 	}
 
 	if probe.Unsupported {
-		_ = usage.UpdateAIAccountSubjectProbeFailure(subjectID, auth.Provider, "unsupported_probe", probe.UnsupportedReason, checked)
-		_ = usage.UpdateAIAccountRefreshFailure(
-			tenantID, subjectID, auth.Index, auth.Provider, string(auth.Status),
-			"unsupported_probe", probe.UnsupportedReason, checked,
-		)
-		s.setResult(jobID, subjectID, func(r *AccountRefreshResult) {
-			r.State = RefreshError
-			r.ErrorCode = "unsupported_probe"
-			r.ErrorMessage = sanitizeMsg(probe.UnsupportedReason)
-			r.UpdatedAt = checked
+		s.failRefresh(jobID, tenantID, auth, subjectID, checked, refreshFailure{
+			code:          "unsupported_probe",
+			message:       probe.UnsupportedReason,
+			recordSubject: true,
+			recordTenant:  true,
 		})
 		return
 	}
@@ -168,12 +197,10 @@ func (s *Service) refreshOne(jobID, tenantID string, auth *coreauth.Auth, subjec
 		_ = usage.RecordDailyQuotaSnapshotIdentityForTenant(tenantID, auth.Index, subjectID, auth.Provider, daily)
 		_ = usage.RecordQuotaSnapshotPointsIdentityForTenant(tenantID, auth.Index, subjectID, auth.Provider, points)
 		if err := usage.RecordAIAccountSubjectQuotaPoints(subjectID, auth.Provider, points); err != nil {
-			_ = usage.UpdateAIAccountSubjectProbeFailure(subjectID, auth.Provider, "persist_failed", err.Error(), checked)
-			s.setResult(jobID, subjectID, func(r *AccountRefreshResult) {
-				r.State = RefreshError
-				r.ErrorCode = "persist_failed"
-				r.ErrorMessage = sanitizeMsg(err.Error())
-				r.UpdatedAt = checked
+			s.failRefresh(jobID, tenantID, auth, subjectID, checked, refreshFailure{
+				code:          "persist_failed",
+				message:       err.Error(),
+				recordSubject: true,
 			})
 			return
 		}
@@ -188,13 +215,11 @@ func (s *Service) refreshOne(jobID, tenantID string, auth *coreauth.Auth, subjec
 		ResetCreditCount: probe.ResetCreditCount, ResetCreditExpirations: probe.ResetCreditExpirations,
 		UpstreamCheckedAt: &checked, UpdatedAt: checked,
 	}); err != nil {
-		_ = usage.UpdateAIAccountRefreshFailure(tenantID, subjectID, auth.Index, auth.Provider, string(auth.Status), "persist_failed", err.Error(), checked)
-		s.setResult(jobID, subjectID, func(r *AccountRefreshResult) {
-			r.State = RefreshError
-			r.ErrorCode = "persist_failed"
-			r.ErrorMessage = sanitizeMsg(err.Error())
-			r.UpdatedAt = checked
-			r.Result = nil
+		s.failRefresh(jobID, tenantID, auth, subjectID, checked, refreshFailure{
+			code:         "persist_failed",
+			message:      err.Error(),
+			recordTenant: true,
+			clearResult:  true,
 		})
 		return
 	}
@@ -205,16 +230,11 @@ func (s *Service) refreshOne(jobID, tenantID string, auth *coreauth.Auth, subjec
 		upsert = usage.UpsertAIAccountStatus
 	}
 	if err := upsert(record); err != nil {
-		_ = usage.UpdateAIAccountRefreshFailure(
-			tenantID, subjectID, auth.Index, auth.Provider, string(auth.Status),
-			"persist_failed", err.Error(), checked,
-		)
-		s.setResult(jobID, subjectID, func(r *AccountRefreshResult) {
-			r.State = RefreshError
-			r.ErrorCode = "persist_failed"
-			r.ErrorMessage = sanitizeMsg(err.Error())
-			r.UpdatedAt = checked
-			r.Result = nil
+		s.failRefresh(jobID, tenantID, auth, subjectID, checked, refreshFailure{
+			code:         "persist_failed",
+			message:      err.Error(),
+			recordTenant: true,
+			clearResult:  true,
 		})
 		return
 	}
@@ -224,13 +244,11 @@ func (s *Service) refreshOne(jobID, tenantID string, auth *coreauth.Auth, subjec
 		if err != nil {
 			msg = err.Error()
 		}
-		_ = usage.UpdateAIAccountRefreshFailure(tenantID, subjectID, auth.Index, auth.Provider, string(auth.Status), "persist_reload_failed", msg, checked)
-		s.setResult(jobID, subjectID, func(r *AccountRefreshResult) {
-			r.State = RefreshError
-			r.ErrorCode = "persist_reload_failed"
-			r.ErrorMessage = sanitizeMsg(msg)
-			r.UpdatedAt = checked
-			r.Result = nil
+		s.failRefresh(jobID, tenantID, auth, subjectID, checked, refreshFailure{
+			code:         "persist_reload_failed",
+			message:      msg,
+			recordTenant: true,
+			clearResult:  true,
 		})
 		return
 	}
@@ -241,16 +259,11 @@ func (s *Service) refreshOne(jobID, tenantID string, auth *coreauth.Auth, subjec
 		if err != nil {
 			msg = err.Error()
 		}
-		_ = usage.UpdateAIAccountRefreshFailure(
-			tenantID, subjectID, auth.Index, auth.Provider, string(auth.Status),
-			"persist_reload_failed", msg, checked,
-		)
-		s.setResult(jobID, subjectID, func(r *AccountRefreshResult) {
-			r.State = RefreshError
-			r.ErrorCode = "persist_reload_failed"
-			r.ErrorMessage = sanitizeMsg(msg)
-			r.UpdatedAt = checked
-			r.Result = nil
+		s.failRefresh(jobID, tenantID, auth, subjectID, checked, refreshFailure{
+			code:         "persist_reload_failed",
+			message:      msg,
+			recordTenant: true,
+			clearResult:  true,
 		})
 		return
 	}

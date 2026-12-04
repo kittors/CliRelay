@@ -96,6 +96,7 @@ func principalHasManagementRequestPermission(principal identity.Principal, metho
 func permissionForManagementRequest(method, path string) string {
 	relative := strings.TrimPrefix(path, "/v0/management")
 	write := method != http.MethodGet && method != http.MethodHead
+	isProviderKey, isProviderKeyUsage := isProviderAPIKeyRoute(relative)
 	switch {
 	case relative == "/tenants" && method == http.MethodGet:
 		return "platform.tenants.read"
@@ -221,10 +222,9 @@ func permissionForManagementRequest(method, path string) string {
 			return "auth_files.write"
 		}
 		return "auth_files.read"
-	case strings.HasPrefix(relative, "/auth-files"), relative == "/vertex/import", isOAuthManagementRoute(relative):
-		if isOAuthManagementRoute(relative) {
-			return "auth_files.oauth"
-		}
+	case isOAuthManagementRoute(relative):
+		return "auth_files.oauth"
+	case strings.HasPrefix(relative, "/auth-files"), relative == "/vertex/import":
 		if write {
 			return "auth_files.write"
 		}
@@ -367,12 +367,9 @@ func permissionForManagementRequest(method, path string) string {
 			return "tenant_settings.write"
 		}
 		return "tenant_settings.read"
-	case func() bool {
-		isKey, isUsage := isProviderAPIKeyRoute(relative)
-		return isKey && isUsage && method == http.MethodPost
-	}():
+	case isProviderKey && isProviderKeyUsage && method == http.MethodPost:
 		return "providers.test"
-	case func() bool { isKey, _ := isProviderAPIKeyRoute(relative); return isKey }(), strings.HasPrefix(relative, "/openai-compatibility"):
+	case isProviderKey, strings.HasPrefix(relative, "/openai-compatibility"):
 		if write {
 			return "providers.write"
 		}

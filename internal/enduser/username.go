@@ -3,56 +3,13 @@ package enduser
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 	"unicode"
-
-	"github.com/google/uuid"
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 )
-
-const keyAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 func NormalizeUsername(value string) string {
 	return strings.ToLower(strings.TrimSpace(value))
-}
-
-func tokenHash(token string) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
-	return hex.EncodeToString(sum[:])
-}
-
-func randomPrefixedToken(prefix string) (plain, hash string, err error) {
-	raw := make([]byte, 32)
-	if _, err = rand.Read(raw); err != nil {
-		return "", "", err
-	}
-	plain = prefix + base64.RawURLEncoding.EncodeToString(raw)
-	return plain, tokenHash(plain), nil
-}
-
-func GenerateAPIKey() (string, error) {
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	b.WriteString("sk-")
-	for _, v := range raw {
-		b.WriteByte(keyAlphabet[int(v)%len(keyAlphabet)])
-	}
-	return b.String(), nil
-}
-
-func MaskAPIKey(key string) string {
-	key = strings.TrimSpace(key)
-	if len(key) <= 10 {
-		return key
-	}
-	return key[:5] + strings.Repeat("•", 16) + key[len(key)-3:]
 }
 
 // UsernameFromDisplay builds a login username from a display name / key name.
@@ -129,86 +86,4 @@ func randomUserSlug() string {
 	raw := make([]byte, 4)
 	_, _ = rand.Read(raw)
 	return "user_" + hex.EncodeToString(raw)
-}
-
-func ensureActorTenantScope(actor identity.Principal, tenantID string) error {
-	if actor.PlatformAdmin || tenantID == actor.EffectiveTenant.ID {
-		return nil
-	}
-	return ErrTenantScope
-}
-
-func requireUUID(id string) error {
-	if _, err := uuid.Parse(strings.TrimSpace(id)); err != nil {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func scanUser(scanner interface{ Scan(dest ...any) error }) (User, error) {
-	var u User
-	var lastLogin, lockedUntil sql.NullTime
-	var modelsJSON, channelsJSON, groupsJSON, policyJSON string
-	err := scanner.Scan(
-		&u.ID, &u.TenantID, &u.Username, &u.DisplayName, &u.Status,
-		&u.MustChangePassword, &lastLogin, &u.FailedLoginCount, &u.LockStage, &lockedUntil,
-		&u.CreatedAt, &u.UpdatedAt, &u.Version,
-		&u.PermissionProfileID, &u.DailyLimit, &u.TotalQuota, &u.SpendingLimit, &u.DailySpendingLimit,
-		&u.PeriodSpendingLimits.FiveHour, &u.PeriodSpendingLimits.Week, &u.PeriodSpendingLimits.Month, &u.ConcurrencyLimit, &u.RPMLimit, &u.TPMLimit,
-		&modelsJSON, &channelsJSON, &groupsJSON, &u.SystemPrompt, &policyJSON,
-	)
-	if err != nil {
-		return u, err
-	}
-	if lastLogin.Valid {
-		t := lastLogin.Time
-		u.LastLoginAt = &t
-	}
-	if lockedUntil.Valid {
-		t := lockedUntil.Time
-		u.LockedUntil = &t
-	}
-	u.PeriodSpendingLimits.Day = u.DailySpendingLimit
-	u.AllowedModels = decodeJSONStringList(modelsJSON)
-	u.AllowedChannels = decodeJSONStringList(channelsJSON)
-	u.AllowedChannelGroups = decodeJSONStringList(groupsJSON)
-	setUserAccessPolicy(&u, decodeAccountPolicy(u.ID, policyJSON))
-	return u, nil
-}
-
-func decodeJSONStringList(raw string) []string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "[]" {
-		return nil
-	}
-	var out []string
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return nil
-	}
-	return out
-}
-
-func encodeJSONStringList(values []string) string {
-	if len(values) == 0 {
-		return "[]"
-	}
-	b, err := json.Marshal(values)
-	if err != nil {
-		return "[]"
-	}
-	return string(b)
-}
-
-func clampNonNegInt(v int) int {
-	if v < 0 {
-		return 0
-	}
-	return v
-}
-
-func clampNonNegFloat(v float64) float64 {
-	if v < 0 {
-		return 0
-	}
-	return v
 }

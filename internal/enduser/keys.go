@@ -2,6 +2,7 @@ package enduser
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -15,24 +16,50 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-func (s *Service) insertDefaultKey(ctx context.Context, tx *sql.Tx, tenantID, endUserID, name string) (APIKey, string, error) {
-	var plain string
-	var err error
+const keyAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+func GenerateAPIKey() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("sk-")
+	for _, v := range raw {
+		b.WriteByte(keyAlphabet[int(v)%len(keyAlphabet)])
+	}
+	return b.String(), nil
+}
+
+func MaskAPIKey(key string) string {
+	key = strings.TrimSpace(key)
+	if len(key) <= 10 {
+		return key
+	}
+	return key[:5] + strings.Repeat("•", 16) + key[len(key)-3:]
+}
+
+func generateUniqueAPIKeyTx(ctx context.Context, tx *sql.Tx) (string, error) {
 	for attempt := 0; attempt < 8; attempt++ {
-		plain, err = GenerateAPIKey()
+		plain, err := GenerateAPIKey()
 		if err != nil {
-			return APIKey{}, "", err
+			return "", err
 		}
-		var n int
-		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_keys WHERE key = ?`, plain).Scan(&n); err != nil {
-			return APIKey{}, "", err
+		var exists int
+		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_keys WHERE key = ?`, plain).Scan(&exists); err != nil {
+			return "", err
 		}
-		if n == 0 {
-			break
+		if exists == 0 {
+			return plain, nil
 		}
-		if attempt == 7 {
-			return APIKey{}, "", fmt.Errorf("failed to generate unique api key")
-		}
+	}
+	return "", fmt.Errorf("failed to generate unique api key")
+}
+
+func (s *Service) insertDefaultKey(ctx context.Context, tx *sql.Tx, tenantID, endUserID, name string) (APIKey, string, error) {
+	plain, err := generateUniqueAPIKeyTx(ctx, tx)
+	if err != nil {
+		return APIKey{}, "", err
 	}
 	id := uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -234,19 +261,9 @@ func (s *Service) RotateKey(ctx context.Context, tenantID, endUserID, keyID stri
 		}
 		return result, err
 	}
-	var plain string
-	for attempt := 0; attempt < 8; attempt++ {
-		plain, err = GenerateAPIKey()
-		if err != nil {
-			return result, err
-		}
-		var exists int
-		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_keys WHERE key = ?`, plain).Scan(&exists); err != nil {
-			return result, err
-		}
-		if exists == 0 {
-			break
-		}
+	plain, err := generateUniqueAPIKeyTx(ctx, tx)
+	if err != nil {
+		return result, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err = tx.ExecContext(ctx, `UPDATE api_keys SET key = ?, updated_at = ? WHERE tenant_id = ? AND end_user_id = ? AND id = ?`, plain, now, tenantID, endUserID, keyID); err != nil {

@@ -216,3 +216,195 @@ func (s *Service) ReplaceRolePermissions(ctx context.Context, actor Principal, t
 	}
 	return Role{}, sql.ErrNoRows
 }
+
+func (s *Service) AssignUserRoles(ctx context.Context, actor Principal, tenantID, userID string, roleIDs []string) error {
+	if !actor.Has("tenant.users.assign_roles") && !actor.Has("platform.users.manage") {
+		return ErrPermissionDenied
+	}
+	if userID == SystemUserID {
+		return ErrProtectedResource
+	}
+	if err := ensureActorTenantScope(actor, tenantID); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = ensureNotTenantAdmin(ctx, tx, tenantID, userID); err != nil {
+		return err
+	}
+	if err = ensureRolesDelegable(ctx, tx, actor, tenantID, roleIDs); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM user_roles WHERE user_id=?`, userID); err != nil {
+		return err
+	}
+	for _, roleID := range roleIDs {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO user_roles(user_id,role_id,created_by)VALUES(?,?,?)`, userID, roleID, actor.User.ID); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE users SET updated_at=now(),version=version+1 WHERE id=?`, userID); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.RecordAudit(ctx, AuditEvent{TenantID: tenantID, ActorKind: actor.Kind, ActorUserID: actor.User.ID, ActorSessionID: actor.SessionID, Action: "user.roles.replace", ResourceType: "user", ResourceID: userID, Result: "success"})
+	return nil
+}
+
+func (s *Service) ReplaceRoleUsers(ctx context.Context, actor Principal, tenantID, roleID string, userIDs []string, version int64) error {
+	canManage := actor.Has("platform.users.manage") || (actor.Has("tenant.users.assign_roles") && actor.Has("tenant.roles.update"))
+	if !canManage {
+		return ErrPermissionDenied
+	}
+	if err := ensureActorTenantScope(actor, tenantID); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var roleTenant string
+	var protected bool
+	var currentVersion int64
+	if err = tx.QueryRowContext(ctx, `SELECT tenant_id,system_protected,version FROM roles WHERE id=? FOR UPDATE`, roleID).Scan(&roleTenant, &protected, &currentVersion); err != nil {
+		return err
+	}
+	if roleTenant != tenantID {
+		return ErrTenantScope
+	}
+	if currentVersion != version {
+		return ErrVersionConflict
+	}
+	if protected {
+		return ErrProtectedResource
+	}
+	if err = ensureRolesDelegable(ctx, tx, actor, tenantID, []string{roleID}); err != nil {
+		return err
+	}
+
+	selected := make(map[string]struct{}, len(userIDs))
+	for _, userID := range userIDs {
+		userID = strings.TrimSpace(userID)
+		if userID == "" {
+			return fmt.Errorf("%w: user id is required", ErrValidation)
+		}
+		if userID == SystemUserID {
+			return ErrProtectedResource
+		}
+		if _, exists := selected[userID]; exists {
+			continue
+		}
+		var userTenant string
+		if err = tx.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=?`, userID).Scan(&userTenant); err != nil {
+			return err
+		}
+		if userTenant != tenantID {
+			return ErrTenantScope
+		}
+		selected[userID] = struct{}{}
+	}
+
+	current := make(map[string]struct{})
+	affected := make(map[string]struct{}, len(selected))
+	rows, err := tx.QueryContext(ctx, `SELECT user_id FROM user_roles WHERE role_id=?`, roleID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var userID string
+		if err = rows.Scan(&userID); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		current[userID] = struct{}{}
+		affected[userID] = struct{}{}
+	}
+	if err = rows.Close(); err != nil {
+		return err
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for userID := range current {
+		if _, remainsAssigned := selected[userID]; remainsAssigned {
+			continue
+		}
+		if err = ensureNotTenantAdmin(ctx, tx, tenantID, userID); err != nil {
+			return err
+		}
+	}
+	for userID := range selected {
+		affected[userID] = struct{}{}
+		if _, alreadyAssigned := current[userID]; alreadyAssigned {
+			continue
+		}
+		if err = ensureNotTenantAdmin(ctx, tx, tenantID, userID); err != nil {
+			return err
+		}
+	}
+
+	if _, err = tx.ExecContext(ctx, `DELETE FROM user_roles WHERE role_id=?`, roleID); err != nil {
+		return err
+	}
+	for userID := range selected {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO user_roles(user_id,role_id,created_by)VALUES(?,?,?)`, userID, roleID, actor.User.ID); err != nil {
+			return err
+		}
+	}
+	for userID := range affected {
+		if _, err = tx.ExecContext(ctx, `UPDATE users SET updated_at=now(),version=version+1 WHERE id=?`, userID); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE roles SET updated_at=now(),version=version+1 WHERE id=?`, roleID); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.RecordAudit(ctx, AuditEvent{TenantID: tenantID, ActorKind: actor.Kind, ActorUserID: actor.User.ID, ActorSessionID: actor.SessionID, Action: "role.users.replace", ResourceType: "role", ResourceID: roleID, Result: "success"})
+	return nil
+}
+
+func (s *Service) DeleteRole(ctx context.Context, actor Principal, tenantID, roleID string) error {
+	if !actor.Has("tenant.roles.delete") && !actor.Has("platform.roles.manage") {
+		return ErrPermissionDenied
+	}
+	if err := ensureActorTenantScope(actor, tenantID); err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var protected bool
+	if err = tx.QueryRowContext(ctx, `SELECT system_protected FROM roles WHERE id=? AND tenant_id=? FOR UPDATE`, roleID, tenantID).Scan(&protected); err != nil {
+		return err
+	}
+	if protected {
+		return ErrProtectedResource
+	}
+	var assigned int
+	if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_roles WHERE role_id=?`, roleID).Scan(&assigned); err != nil {
+		return err
+	}
+	if assigned > 0 {
+		return ErrProtectedResource
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM roles WHERE id=? AND tenant_id=?`, roleID, tenantID); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.RecordAudit(ctx, AuditEvent{TenantID: tenantID, ActorKind: actor.Kind, ActorUserID: actor.User.ID, ActorSessionID: actor.SessionID, Action: "role.delete", ResourceType: "role", ResourceID: roleID, Result: "success"})
+	return nil
+}

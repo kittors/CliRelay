@@ -31,15 +31,6 @@ type DatabaseStats struct {
 	SizeBytes int64
 }
 
-func startRequestLogContentSessionIDBackfill(db *sql.DB) {
-	if db == nil {
-		return
-	}
-	// Historical detail_content can be very large; production databases have
-	// reached gigabytes here. New writes already populate session_id inline, so
-	// startup must not read/decompress old rows on the request-serving process.
-}
-
 // InitDB opens an embedded database for tests. Production startup uses InitPostgres.
 // Tests must register the sqlite driver (blank-import modernc.org/sqlite) before calling InitDB.
 func InitDB(dbPath string, storageCfg config.RequestLogStorageConfig, loc *time.Location) error {
@@ -271,7 +262,8 @@ func initOpenedDBLocked(db, readDB *sql.DB, dbPath, driver string, storageCfg co
 		return err
 	}
 	startRequestLogMaintenance(db, driver)
-	startRequestLogContentSessionIDBackfill(db)
+	// Do not backfill session_id from historical detail_content on startup:
+	// new writes populate session_id inline, while historical blobs can be gigabytes.
 	log.Infof("usage: %s database initialised at %s", driver, dbPath)
 	return nil
 }
@@ -388,4 +380,54 @@ func sqliteDatabaseSizeBytes(path string) (int64, error) {
 // that share PostgreSQL as the source of truth.
 func RuntimeDB() *sql.DB {
 	return getDB()
+}
+
+type storedTime struct {
+	Time  time.Time
+	Valid bool
+}
+
+func (t *storedTime) Scan(value any) error {
+	parsed, ok := parseStoredTimeValue(value)
+	t.Time = parsed
+	t.Valid = ok
+	return nil
+}
+
+func parseStoredTimeValue(value any) (time.Time, bool) {
+	switch v := value.(type) {
+	case nil:
+		return time.Time{}, false
+	case time.Time:
+		return v.UTC(), true
+	case string:
+		return parseStoredTimeString(v)
+	case []byte:
+		return parseStoredTimeString(string(v))
+	default:
+		return time.Time{}, false
+	}
+}
+
+func parseStoredTimeString(value string) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, false
+	}
+	// Include Postgres text forms of timestamptz (space separator, +00 / -07 offsets).
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999-07",
+		"2006-01-02 15:04:05Z07:00",
+		"2006-01-02 15:04:05-07",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05",
+	} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed.UTC(), true
+		}
+	}
+	return time.Time{}, false
 }

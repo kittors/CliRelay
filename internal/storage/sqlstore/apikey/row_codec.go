@@ -131,6 +131,17 @@ func scanAPIKeyRow(row scanner) (*APIKeyRow, bool) {
 	return scanAPIKeyRowColumns(row, false)
 }
 
+// apiKeyRowColumns and apiKeyRowColumnsWithTenant define the canonical column
+// order scanned by scanAPIKeyRowColumns so SELECT queries and scan targets
+// remain locked together in one place.
+const (
+	apiKeyRowColumns = `key, name, disabled, id, daily_limit, total_quota,
+		permission_profile_id, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
+		allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
+		end_user_id, is_default, access_policy`
+	apiKeyRowColumnsWithTenant = `tenant_id, ` + apiKeyRowColumns
+)
+
 // scanAPIKeyRowColumns 扫描各 SELECT 共用的列序；withTenant 时第一列是 tenant_id。
 func scanAPIKeyRowColumns(row scanner, withTenant bool) (*APIKeyRow, bool) {
 	var entry APIKeyRow

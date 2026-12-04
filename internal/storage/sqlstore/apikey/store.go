@@ -103,11 +103,7 @@ func (s Store) ListAll() []APIKeyRow {
 		return nil
 	}
 
-	rows, err := s.db.Query(`SELECT tenant_id, key, name, disabled, id, daily_limit, total_quota,
-		permission_profile_id, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
-		allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
-		end_user_id, is_default, access_policy
-		FROM api_keys ORDER BY tenant_id ASC, created_at ASC`)
+	rows, err := s.db.Query(`SELECT ` + apiKeyRowColumnsWithTenant + ` FROM api_keys ORDER BY tenant_id ASC, created_at ASC`)
 	if err != nil {
 		log.Errorf("sqlite/apikey: list all api_keys: %v", err)
 		return nil
@@ -132,11 +128,7 @@ func (s Store) List() []APIKeyRow {
 		return nil
 	}
 
-	rows, err := s.db.Query(`SELECT key, name, disabled, id, daily_limit, total_quota,
-		permission_profile_id, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
-		allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
-		end_user_id, is_default, access_policy
-		FROM api_keys WHERE tenant_id = ? ORDER BY created_at ASC`, s.tenantID)
+	rows, err := s.db.Query(`SELECT `+apiKeyRowColumns+` FROM api_keys WHERE tenant_id = ? ORDER BY created_at ASC`, s.tenantID)
 	if err != nil {
 		log.Errorf("sqlite/apikey: list api_keys: %v", err)
 		return nil
@@ -160,11 +152,7 @@ func (s Store) Get(key string) *APIKeyRow {
 		return nil
 	}
 
-	row := s.db.QueryRow(`SELECT key, name, disabled, id, daily_limit, total_quota,
-		permission_profile_id, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
-		allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
-		end_user_id, is_default, access_policy
-		FROM api_keys WHERE tenant_id = ? AND key = ?`, s.tenantID, trimmed)
+	row := s.db.QueryRow(`SELECT `+apiKeyRowColumns+` FROM api_keys WHERE tenant_id = ? AND key = ?`, s.tenantID, trimmed)
 	entry, ok := scanAPIKeyRow(row)
 	if !ok {
 		return nil
@@ -186,11 +174,7 @@ func (s Store) GetAnyTenant(key string) *APIKeyRow {
 		return nil
 	}
 
-	row := s.db.QueryRow(`SELECT tenant_id, key, name, disabled, id, daily_limit, total_quota,
-		permission_profile_id, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
-		allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
-		end_user_id, is_default, access_policy
-		FROM api_keys WHERE key = ?`, trimmed)
+	row := s.db.QueryRow(`SELECT `+apiKeyRowColumnsWithTenant+` FROM api_keys WHERE key = ?`, trimmed)
 	entry, ok := scanAPIKeyRowWithTenant(row)
 	if !ok {
 		return nil
@@ -208,11 +192,7 @@ func (s Store) GetByID(id string) *APIKeyRow {
 		return nil
 	}
 
-	row := s.db.QueryRow(`SELECT key, name, disabled, id, daily_limit, total_quota,
-		permission_profile_id, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
-		allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
-		end_user_id, is_default, access_policy
-		FROM api_keys WHERE tenant_id = ? AND id = ?`, s.tenantID, trimmed)
+	row := s.db.QueryRow(`SELECT `+apiKeyRowColumns+` FROM api_keys WHERE tenant_id = ? AND id = ?`, s.tenantID, trimmed)
 	entry, ok := scanAPIKeyRow(row)
 	if !ok {
 		return nil
@@ -233,11 +213,7 @@ func (s Store) GetByIDAnyTenant(id string) *APIKeyRow {
 		return nil
 	}
 
-	row := s.db.QueryRow(`SELECT tenant_id, key, name, disabled, id, daily_limit, total_quota,
-		permission_profile_id, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
-		allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
-		end_user_id, is_default, access_policy
-		FROM api_keys WHERE id = ?`, trimmed)
+	row := s.db.QueryRow(`SELECT `+apiKeyRowColumnsWithTenant+` FROM api_keys WHERE id = ?`, trimmed)
 	entry, ok := scanAPIKeyRowWithTenant(row)
 	if !ok {
 		return nil
