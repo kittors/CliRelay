@@ -97,12 +97,6 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-// openRouterStripAnthropicReleaseDate is retained for backward compat in legacy alias detection.
-// New code should use openRouterStripDateSuffix instead.
-func openRouterStripAnthropicReleaseDate(modelID string) string {
-	return openRouterStripDateSuffix(modelID)
-}
-
 func openRouterLegacyLocalModelIDs(tenantID, remoteModelID, owner, modelID string) []string {
 	var ids []string
 	seen := map[string]struct{}{}
@@ -150,22 +144,10 @@ func openRouterExistingDateSuffixAliasIDs(tenantID, modelID string) []string {
 	return aliases
 }
 
-// openRouterExistingAnthropicReleaseDateAliasIDs is retained for backward compat.
-// New code should use openRouterExistingDateSuffixAliasIDs instead.
-func openRouterExistingAnthropicReleaseDateAliasIDs(modelID string) []string {
-	return openRouterExistingDateSuffixAliasIDs(systemTenantID, modelID)
-}
-
 func openRouterIsDateSuffixAlias(modelID, baseModelID string) bool {
 	modelID = strings.TrimSpace(modelID)
 	baseModelID = strings.TrimSpace(baseModelID)
 	return modelID != "" && baseModelID != "" && modelID != baseModelID && openRouterStripDateSuffix(modelID) == baseModelID
-}
-
-// openRouterIsAnthropicReleaseDateAlias is retained for backward compat.
-// New code should use openRouterIsDateSuffixAlias instead.
-func openRouterIsAnthropicReleaseDateAlias(modelID, baseModelID string) bool {
-	return openRouterIsDateSuffixAlias(modelID, baseModelID)
 }
 
 // openRouterCanonicalGroupID computes a unique group key for variant merging.
