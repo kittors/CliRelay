@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -9,6 +10,19 @@ import (
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/config"
 )
+
+// sameAuthBootstrapRetryer marks a pre-output stream failure caused by a stale
+// reused upstream transport (such as an aged incremental websocket recycled by
+// the backend) rather than an unhealthy account. streamFailover allows one
+// retry on a fresh transport without excluding that account first.
+type sameAuthBootstrapRetryer interface {
+	RetrySameAuthOnce() bool
+}
+
+func canRetrySameAuth(err error) bool {
+	var retryer sameAuthBootstrapRetryer
+	return errors.As(err, &retryer) && retryer != nil && retryer.RetrySameAuthOnce()
+}
 
 // defaultStreamingBootstrapRetries is how many times a stream that fails before
 // its first byte may move to another account when streaming.bootstrap-retries
@@ -44,9 +58,11 @@ func StreamingBootstrapRetries(cfg *config.SDKConfig) int {
 // hand over (StreamResult.FailedAuthIDs). Without the latter an account that
 // failed with no cooldown behind it would be picked again by the retry.
 type streamFailover struct {
-	h        *BaseAPIHandler
-	servedBy string
-	failed   []string
+	h                 *BaseAPIHandler
+	servedBy          string
+	failed            []string
+	usedSameAuthRetry bool
+	sameAuthCandidate string
 }
 
 // newStreamFailover starts from the stream the scheduler handed over first.
@@ -64,6 +80,13 @@ func (f *streamFailover) adopt(result *coreexecutor.StreamResult) {
 		return
 	}
 	f.servedBy = strings.TrimSpace(result.AuthID)
+	// If a same-account fresh-transport retry ended up on a different account
+	// (e.g. round-robin without session stickiness), remember the earlier failed
+	// account so a subsequent retry does not bounce back to it.
+	if f.sameAuthCandidate != "" && f.servedBy != f.sameAuthCandidate {
+		f.failed = append(f.failed, f.sameAuthCandidate)
+		f.sameAuthCandidate = ""
+	}
 	f.failed = append(f.failed, result.FailedAuthIDs...)
 }
 
@@ -80,12 +103,22 @@ func (f *streamFailover) retry(
 	retry int,
 	maxRetries int,
 ) (*coreexecutor.StreamResult, error) {
-	if f.servedBy != "" {
+	sameAuth := f.servedBy != "" && canRetrySameAuth(cause) && !f.usedSameAuthRetry
+	if sameAuth {
+		f.usedSameAuthRetry = true
+		f.sameAuthCandidate = f.servedBy
+	} else if f.servedBy != "" {
 		f.failed = append(f.failed, f.servedBy)
+		f.sameAuthCandidate = ""
 	}
-	f.note(ctx, cause, retry, maxRetries)
+	f.note(ctx, cause, retry, maxRetries, sameAuth)
 	retryOpts := opts
 	retryOpts.Metadata = coreauth.ExcludeAuthsForRetry(opts.Metadata, f.failed, cause)
+	if sameAuth {
+		retryOpts.Metadata[coreexecutor.ForceFreshTransportMetadataKey] = true
+	} else {
+		delete(retryOpts.Metadata, coreexecutor.ForceFreshTransportMetadataKey)
+	}
 	result, err := f.h.AuthManager.ExecuteStream(ctx, providers, req, retryOpts)
 	if err != nil {
 		return nil, err
@@ -97,7 +130,7 @@ func (f *streamFailover) retry(
 // note records the abandoned attempt in the request log next to the upstream
 // exchange the executors already captured, so a request that succeeded on its
 // second account still shows why the first one was dropped.
-func (f *streamFailover) note(ctx context.Context, cause error, retry int, maxRetries int) {
+func (f *streamFailover) note(ctx context.Context, cause error, retry int, maxRetries int, sameAuth bool) {
 	if f.h == nil || f.h.Cfg == nil || !f.h.Cfg.RequestLog {
 		return
 	}
@@ -109,8 +142,12 @@ func (f *streamFailover) note(ctx context.Context, cause error, retry int, maxRe
 	if cause != nil {
 		reason = cause.Error()
 	}
+	target := "another account"
+	if sameAuth {
+		target = "fresh transport"
+	}
 	appendAPIResponse(ginContextFrom(ctx), []byte(fmt.Sprintf(
-		"[stream failover] account %s failed before any byte reached the client (status %d: %s); retrying on another account (%d of %d)",
-		account, statusFromError(cause), reason, retry, maxRetries,
+		"[stream failover] account %s failed before any byte reached the client (status %d: %s); retrying on %s (%d of %d)",
+		account, statusFromError(cause), reason, target, retry, maxRetries,
 	)))
 }
