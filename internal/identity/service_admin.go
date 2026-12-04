@@ -249,7 +249,7 @@ type ClearAuditLogsResult struct {
 }
 
 // ClearAuditLogs removes all audit logs visible to the caller.
-// Platform readers clear every tenant; tenant callers only clear their own tenant.
+// Platform audit deleters clear every tenant; tenant callers only clear their own tenant.
 func (s *Service) ClearAuditLogs(ctx context.Context, tenantID string, platform bool) (ClearAuditLogsResult, error) {
 	var (
 		result sql.Result
@@ -574,6 +574,91 @@ func (s *Service) DeleteTenant(ctx context.Context, actor Principal, tenantID st
 	s.InvalidateTenant(tenantID)
 	s.RecordAudit(ctx, AuditEvent{TenantID: tenantID, ActorKind: actor.Kind, ActorUserID: actor.User.ID, ActorSessionID: actor.SessionID, Action: "tenant.disable", ResourceType: "tenant", ResourceID: tenantID, Result: "success"})
 	return s.GetTenant(ctx, tenantID)
+}
+
+func (s *Service) ResetPassword(ctx context.Context, actor Principal, tenantID, userID, password string) error {
+	if !actor.Has("tenant.users.reset_password") && !actor.Has("platform.users.manage") {
+		return ErrPermissionDenied
+	}
+	if userID == actor.User.ID || userID == SystemUserID {
+		return ErrProtectedResource
+	}
+	if err := ensureActorTenantScope(actor, tenantID); err != nil {
+		return err
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = ensureTargetUserResettable(ctx, tx, actor, tenantID, userID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, must_change_password = true, password_changed_at = now(), updated_at = now(), version = version + 1 WHERE id = ? AND tenant_id = ?`, hash, userID, tenantID)
+	if err != nil {
+		return err
+	}
+	count, _ := res.RowsAffected()
+	if count == 0 {
+		return sql.ErrNoRows
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE user_sessions SET revoked_at = now(), revoke_reason = 'password_reset' WHERE user_id = ? AND revoked_at IS NULL`, userID); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.RecordAudit(ctx, AuditEvent{TenantID: tenantID, ActorKind: actor.Kind, ActorUserID: actor.User.ID, ActorSessionID: actor.SessionID, Action: "user.password.reset", ResourceType: "user", ResourceID: userID, Result: "success"})
+	return nil
+}
+
+// ensureTargetUserResettable prevents vertical privilege escalation via password
+// reset: non-platform-admins cannot reset tenant_admin, platform-scoped users,
+// or any user holding a permission the actor itself lacks.
+func ensureTargetUserResettable(ctx context.Context, tx *sql.Tx, actor Principal, tenantID, userID string) error {
+	var userTenant string
+	if err := tx.QueryRowContext(ctx, `SELECT tenant_id FROM users WHERE id=? FOR UPDATE`, userID).Scan(&userTenant); err != nil {
+		return err
+	}
+	if userTenant != tenantID {
+		return ErrTenantScope
+	}
+	if actor.PlatformAdmin {
+		return nil
+	}
+	if err := ensureNotTenantAdmin(ctx, tx, tenantID, userID); err != nil {
+		return err
+	}
+	var hasPlatformRole bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.scope='platform')`, userID).Scan(&hasPlatformRole); err != nil {
+		return err
+	}
+	if hasPlatformRole {
+		return ErrPermissionDenied
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT rp.permission_code FROM user_roles ur JOIN roles r ON r.id=ur.role_id JOIN role_permissions rp ON rp.role_id=r.id WHERE ur.user_id=? AND r.tenant_id=?`, userID, tenantID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var permission string
+		if err = rows.Scan(&permission); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if !actor.Has(permission) {
+			_ = rows.Close()
+			return ErrPermissionDenied
+		}
+	}
+	if err = rows.Close(); err != nil {
+		return err
+	}
+	return rows.Err()
 }
 
 func ensureNotTenantAdmin(ctx context.Context, tx *sql.Tx, tenantID, userID string) error {

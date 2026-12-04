@@ -33,6 +33,48 @@ func isContentModerationTestRoute(relative string) bool {
 	return ok && id != "" && !strings.Contains(id, "/")
 }
 
+// isTopLevelAuthURLRoute matches single-segment "/<provider>-auth-url" routes
+// without ever matching a dynamic ":id" segment on unrelated endpoints.
+func isTopLevelAuthURLRoute(relative string) bool {
+	trimmed := strings.TrimSuffix(relative, "/")
+	return strings.HasPrefix(trimmed, "/") && strings.Count(trimmed, "/") == 1 && strings.HasSuffix(trimmed, "-auth-url")
+}
+
+func isOAuthManagementRoute(relative string) bool {
+	trimmed := strings.TrimSuffix(relative, "/")
+	return trimmed == "/get-auth-status" ||
+		trimmed == "/oauth-callback" ||
+		strings.HasPrefix(trimmed, "/oauth-import/") ||
+		trimmed == "/oauth-excluded-models" ||
+		trimmed == "/oauth-model-alias" ||
+		trimmed == "/codex-oauth-admission" ||
+		isTopLevelAuthURLRoute(trimmed)
+}
+
+func isGenerationTestRoute(method, relative, prefix string) bool {
+	trimmed := strings.TrimSuffix(relative, "/")
+	if trimmed == prefix+"/test" {
+		return method == http.MethodPost
+	}
+	rest, ok := strings.CutPrefix(trimmed, prefix+"/test/")
+	return ok && rest != "" && !strings.Contains(rest, "/") && (method == http.MethodGet || method == http.MethodHead)
+}
+
+func isProviderAPIKeyRoute(relative string) (isKey bool, isUsage bool) {
+	trimmed := strings.TrimPrefix(strings.TrimSuffix(relative, "/"), "/")
+	if trimmed == "" {
+		return false, false
+	}
+	first, rest, hasRest := strings.Cut(trimmed, "/")
+	if !strings.HasSuffix(first, "-api-key") {
+		return false, false
+	}
+	if !hasRest {
+		return true, false
+	}
+	return true, rest == "usage"
+}
+
 func principalHasManagementRequestPermission(principal identity.Principal, method, path, permission string) bool {
 	if permission != "" && principal.Has(permission) {
 		return true
@@ -179,8 +221,8 @@ func permissionForManagementRequest(method, path string) string {
 			return "auth_files.write"
 		}
 		return "auth_files.read"
-	case strings.HasPrefix(relative, "/auth-files"), relative == "/vertex/import", relative == "/get-auth-status", strings.Contains(relative, "auth-url"), strings.Contains(relative, "oauth"):
-		if relative == "/get-auth-status" || strings.Contains(relative, "auth-url") || strings.Contains(relative, "oauth") {
+	case strings.HasPrefix(relative, "/auth-files"), relative == "/vertex/import", isOAuthManagementRoute(relative):
+		if isOAuthManagementRoute(relative) {
 			return "auth_files.oauth"
 		}
 		if write {
@@ -210,7 +252,7 @@ func permissionForManagementRequest(method, path string) string {
 		return "api_keys.read"
 	// Pricing resync jobs recompute request costs after a model price edit: the
 	// same people who price models read their progress.
-	case strings.HasPrefix(relative, "/model"), strings.Contains(relative, "model-"), relative == "/pricing-resync-jobs":
+	case strings.HasPrefix(relative, "/model"), relative == "/auth-group-model-owner-mappings", relative == "/pricing-resync-jobs":
 		if write {
 			return "models.write"
 		}
@@ -235,7 +277,7 @@ func permissionForManagementRequest(method, path string) string {
 		}
 		return "content_moderation.read"
 	case strings.HasPrefix(relative, "/video-generation"):
-		if strings.Contains(relative, "/test") {
+		if isGenerationTestRoute(method, relative, "/video-generation") {
 			return "video_generation.test"
 		}
 		if write {
@@ -243,7 +285,7 @@ func permissionForManagementRequest(method, path string) string {
 		}
 		return "video_generation.read"
 	case strings.HasPrefix(relative, "/image-generation"):
-		if strings.Contains(relative, "/test") {
+		if isGenerationTestRoute(method, relative, "/image-generation") {
 			return "image_generation.test"
 		}
 		if write {
@@ -256,7 +298,7 @@ func permissionForManagementRequest(method, path string) string {
 		}
 		return "routing.read"
 	case strings.HasPrefix(relative, "/proxy-pool"):
-		if strings.Contains(relative, "/check") {
+		if method == http.MethodPost && strings.TrimSuffix(relative, "/") == "/proxy-pool/check" {
 			return "proxies.test"
 		}
 		if write {
@@ -325,9 +367,9 @@ func permissionForManagementRequest(method, path string) string {
 			return "tenant_settings.write"
 		}
 		return "tenant_settings.read"
-	case strings.HasSuffix(relative, "/usage") && strings.Contains(relative, "api-key"):
+	case func() bool { isKey, isUsage := isProviderAPIKeyRoute(relative); return isKey && isUsage && method == http.MethodPost }():
 		return "providers.test"
-	case strings.Contains(relative, "api-key"), strings.HasPrefix(relative, "/openai-compatibility"):
+	case func() bool { isKey, _ := isProviderAPIKeyRoute(relative); return isKey }(), strings.HasPrefix(relative, "/openai-compatibility"):
 		if write {
 			return "providers.write"
 		}

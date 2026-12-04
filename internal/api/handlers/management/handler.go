@@ -293,8 +293,14 @@ func (h *Handler) authenticateSessionToken(c *gin.Context, token string) bool {
 		abortError(c, http.StatusForbidden, "password_change_required", "当前账号首次登录或密码已重置，必须先修改密码后才能继续访问管理接口")
 		return false
 	}
-	permission := permissionForManagementRequest(c.Request.Method, c.Request.URL.Path)
-	if !principalHasManagementRequestPermission(principal, c.Request.Method, c.Request.URL.Path, permission) {
+	// Prefer Gin's matched route template (e.g. /v0/management/proxy-pool/:id)
+	// so caller-controlled path parameter values cannot influence RBAC or scope matching.
+	routePath := c.FullPath()
+	if routePath == "" {
+		routePath = c.Request.URL.Path
+	}
+	permission := permissionForManagementRequest(c.Request.Method, routePath)
+	if !principalHasManagementRequestPermission(principal, c.Request.Method, routePath, permission) {
 		identityError(c, identity.ErrPermissionDenied)
 		h.recordManagementDenial(c, principal, denialPermission)
 		return false
@@ -303,7 +309,7 @@ func (h *Handler) authenticateSessionToken(c *gin.Context, token string) bool {
 	// may only use fully tenant-scoped routes. Platform super-admins keep access
 	// after tenant switch so ops pages like /logs still work under an effective
 	// business tenant.
-	if deniesTenantResourceScope(principal, c.Request.URL.Path) {
+	if deniesTenantResourceScope(principal, routePath) {
 		abortError(c, http.StatusForbidden, "tenant_resource_scope_unavailable", "当前租户工作区未开放该全局/系统级资源接口，请切换至系统管理员或对应权限范围后重试")
 		h.recordManagementDenial(c, principal, denialTenantScope)
 		return false

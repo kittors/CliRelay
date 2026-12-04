@@ -328,6 +328,22 @@ func TestMenuCodeForPermission(t *testing.T) {
 	}
 }
 
+func TestResetPasswordProtectsSystemUserAndSelf(t *testing.T) {
+	service := NewService(nil)
+	actor := Principal{
+		PlatformAdmin:   false,
+		User:            User{ID: "operator-1", TenantID: SystemTenantID},
+		EffectiveTenant: Tenant{ID: SystemTenantID},
+		Permissions:     map[string]bool{"tenant.users.reset_password": true},
+	}
+	if err := service.ResetPassword(context.Background(), actor, SystemTenantID, SystemUserID, "Valid-Pass-1!"); !errors.Is(err, ErrProtectedResource) {
+		t.Fatalf("ResetPassword(SystemUserID) err=%v, want ErrProtectedResource", err)
+	}
+	if err := service.ResetPassword(context.Background(), actor, SystemTenantID, actor.User.ID, "Valid-Pass-1!"); !errors.Is(err, ErrProtectedResource) {
+		t.Fatalf("ResetPassword(self) err=%v, want ErrProtectedResource", err)
+	}
+}
+
 func newSQLiteCreateUserTestService(t *testing.T) (*Service, *sql.DB) {
 	t.Helper()
 	dsn := fmt.Sprintf("file:identity_create_user_%d?mode=memory&cache=shared", time.Now().UnixNano())
