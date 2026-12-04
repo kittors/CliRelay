@@ -14,11 +14,12 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	fhttp2 "github.com/bogdanfinn/fhttp/http2"
 	utls "github.com/refraction-networking/utls"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/egressbreaker"
-	"golang.org/x/net/http2"
 	"golang.org/x/net/proxy"
 )
 
@@ -42,7 +43,13 @@ type Options struct {
 	CACertPath string
 }
 
-const defaultDialTimeout = 30 * time.Second
+const (
+	defaultDialTimeout = 30 * time.Second
+	// defaultSessionCacheCapacity bounds per-RoundTripper TLS 1.3/1.2 session
+	// ticket reuse so one account resumes sessions cleanly across reconnects
+	// without sharing tickets with any other account.
+	defaultSessionCacheCapacity = 32
+)
 
 // Health-check bounds for the pooled HTTP/2 connections.
 //
@@ -80,27 +87,52 @@ var (
 	h2IdleConnTimeout = 90 * time.Second
 )
 
-// RoundTripper performs HTTPS requests over connections whose ClientHello
-// matches a configured client profile.
+type pooledH2Conn struct {
+	conn          *fhttp2.ClientConn
+	activeStreams atomic.Int64
+}
+
+type trackedResponseBody struct {
+	io.ReadCloser
+	once   sync.Once
+	onDone func()
+}
+
+func (b *trackedResponseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.once.Do(func() {
+		if b.onDone != nil {
+			b.onDone()
+		}
+	})
+	return err
+}
+
+// RoundTripper performs HTTPS requests over connections whose ClientHello and
+// HTTP/2 framing match a configured client profile.
 //
 // It manages HTTP/2 connections itself rather than delegating to
 // http.Transport: Go only routes a connection to its HTTP/2 stack when the
-// connection is a *crypto/tls.Conn, and a utls connection never is. Handing a
-// utls connection to http.Transport would therefore speak HTTP/1.1 on a
-// connection where the server already agreed to HTTP/2 via ALPN.
+// connection is a *crypto/tls.Conn, and Go's standard x/net/http2 emits fixed
+// SETTINGS/WINDOW_UPDATE/pseudo-header signatures that identify Go proxies.
 type RoundTripper struct {
 	opts    Options
+	profile string
 	helloID utls.ClientHelloID
+	h2Spec  http2ProfileSpec
 	// rootCAs is resolved once at construction so a missing or malformed bundle
 	// is reported at setup instead of on every handshake.
 	rootCAs *x509.CertPool
+	// sessionCache is owned exclusively by this RoundTripper so per-account
+	// pools resume TLS sessions without ever leaking tickets across accounts.
+	sessionCache utls.ClientSessionCache
 
 	mu sync.Mutex
 	// h2Conns caches one HTTP/2 connection per host:port. HTTP/2 multiplexes,
 	// so a single connection carries concurrent requests. The port is part of
 	// the key because a connection to one port must never carry a request for
 	// another: callers share one RoundTripper across arbitrary target URLs.
-	h2Conns map[string]*http2.ClientConn
+	h2Conns map[string]*pooledH2Conn
 	// dialing serializes connection setup per host:port so a burst of requests
 	// to a cold host opens one connection instead of one per request.
 	dialing map[string]*sync.Cond
@@ -110,7 +142,11 @@ type RoundTripper struct {
 // unknown profile or an unparseable proxy URL so misconfiguration surfaces at
 // setup instead of as a per-request failure.
 func New(opts Options) (*RoundTripper, error) {
-	helloID, ok := ResolveProfile(opts.Profile)
+	profile := NormalizeProfileName(opts.Profile)
+	if profile == "" {
+		profile = DefaultProfile
+	}
+	helloID, ok := ResolveProfile(profile)
 	if !ok {
 		return nil, fmt.Errorf("tlsfingerprint: unknown profile %q, want one of %s",
 			opts.Profile, strings.Join(AvailableProfiles(), ", "))
@@ -143,12 +179,23 @@ func New(opts Options) (*RoundTripper, error) {
 	}
 
 	return &RoundTripper{
-		opts:    opts,
-		helloID: helloID,
-		rootCAs: rootCAs,
-		h2Conns: make(map[string]*http2.ClientConn),
-		dialing: make(map[string]*sync.Cond),
+		opts:         opts,
+		profile:      profile,
+		helloID:      helloID,
+		h2Spec:       http2ProfileFor(profile),
+		rootCAs:      rootCAs,
+		sessionCache: utls.NewLRUClientSessionCache(defaultSessionCacheCapacity),
+		h2Conns:      make(map[string]*pooledH2Conn),
+		dialing:      make(map[string]*sync.Cond),
 	}, nil
+}
+
+// Profile returns the normalized profile name active on this RoundTripper.
+func (t *RoundTripper) Profile() string {
+	if t == nil {
+		return ""
+	}
+	return t.profile
 }
 
 // RoundTrip implements http.RoundTripper.
@@ -165,15 +212,27 @@ func (t *RoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	host := req.URL.Hostname()
 	addr := canonicalAddr(req.URL)
 
-	h2Conn, err := t.h2ConnFor(req.Context(), host, addr)
+	entry, err := t.h2ConnFor(req.Context(), host, addr)
 	if err != nil {
 		return nil, err
 	}
-	if h2Conn != nil {
-		resp, errRT := h2Conn.RoundTrip(req)
+	if entry != nil {
+		entry.activeStreams.Add(1)
+		fReq, autoDecompress := toFHTTPRequest(req, t.h2Spec)
+		fResp, errRT := entry.conn.RoundTrip(fReq)
 		if errRT != nil {
-			t.dropH2Conn(addr, h2Conn)
+			entry.activeStreams.Add(-1)
+			t.dropH2Conn(addr, entry)
 			return nil, errRT
+		}
+		resp := fromFHTTPResponse(fResp, req, autoDecompress)
+		if resp.Body == nil || resp.Body == http.NoBody {
+			entry.activeStreams.Add(-1)
+		} else {
+			resp.Body = &trackedResponseBody{
+				ReadCloser: resp.Body,
+				onDone:     func() { entry.activeStreams.Add(-1) },
+			}
 		}
 		return resp, nil
 	}
@@ -187,13 +246,13 @@ func (t *RoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // h2ConnFor returns a usable HTTP/2 connection to addr, or nil when the
 // handshake settled on HTTP/1.1. host is the TLS server name.
-func (t *RoundTripper) h2ConnFor(ctx context.Context, host, addr string) (*http2.ClientConn, error) {
+func (t *RoundTripper) h2ConnFor(ctx context.Context, host, addr string) (*pooledH2Conn, error) {
 	t.mu.Lock()
 	for {
-		if conn, ok := t.h2Conns[addr]; ok {
-			if conn.CanTakeNewRequest() {
+		if entry, ok := t.h2Conns[addr]; ok {
+			if entry.conn.CanTakeNewRequest() {
 				t.mu.Unlock()
-				return conn, nil
+				return entry, nil
 			}
 			delete(t.h2Conns, addr)
 		}
@@ -209,45 +268,41 @@ func (t *RoundTripper) h2ConnFor(ctx context.Context, host, addr string) (*http2
 	t.dialing[addr] = cond
 	t.mu.Unlock()
 
-	conn, err := t.dialH2(ctx, host, addr)
+	entry, err := t.dialH2(ctx, host, addr)
 
 	t.mu.Lock()
 	delete(t.dialing, addr)
 	cond.Broadcast()
-	if err == nil && conn != nil {
-		t.h2Conns[addr] = conn
+	if err == nil && entry != nil {
+		t.h2Conns[addr] = entry
 	}
 	t.mu.Unlock()
 
-	return conn, err
+	return entry, err
 }
 
 // dialH2 establishes a fingerprinted TLS connection and, when ALPN selected
-// HTTP/2, wraps it in an HTTP/2 client connection. A nil connection with a nil
-// error means the peer chose HTTP/1.1.
-func (t *RoundTripper) dialH2(ctx context.Context, host, addr string) (*http2.ClientConn, error) {
+// HTTP/2, wraps it in a profile-fingerprinted HTTP/2 client connection. A nil
+// entry with a nil error means the peer chose HTTP/1.1.
+func (t *RoundTripper) dialH2(ctx context.Context, host, addr string) (*pooledH2Conn, error) {
 	tlsConn, err := t.dialTLS(ctx, host, addr)
 	if err != nil {
 		return nil, err
 	}
-	if tlsConn.ConnectionState().NegotiatedProtocol != http2.NextProtoTLS {
+	if tlsConn.ConnectionState().NegotiatedProtocol != fhttp2.NextProtoTLS {
 		// Closed here because the HTTP/1.1 path re-dials: reusing this
 		// connection would require threading it back out through the cache,
 		// which is not worth it for a path the target providers never take.
 		_ = tlsConn.Close()
 		return nil, nil
 	}
-	h2Transport := &http2.Transport{
-		ReadIdleTimeout: h2ReadIdleTimeout,
-		PingTimeout:     h2PingTimeout,
-		IdleConnTimeout: h2IdleConnTimeout,
-	}
+	h2Transport := t.h2Spec.newTransport()
 	h2Conn, err := h2Transport.NewClientConn(tlsConn)
 	if err != nil {
 		_ = tlsConn.Close()
 		return nil, err
 	}
-	return h2Conn, nil
+	return &pooledH2Conn{conn: h2Conn}, nil
 }
 
 // DialHTTP1TLSContext opens a fingerprinted TLS connection restricted to
@@ -280,13 +335,22 @@ func (t *RoundTripper) dialTLSWithALPN(ctx context.Context, host, addr string, f
 	}
 
 	utlsCfg := &utls.Config{
-		ServerName:         host,
-		InsecureSkipVerify: t.opts.InsecureSkipVerify,
-		RootCAs:            t.rootCAs,
+		ServerName:                         host,
+		InsecureSkipVerify:                 t.opts.InsecureSkipVerify,
+		RootCAs:                            t.rootCAs,
+		ClientSessionCache:                 t.sessionCache,
+		OmitEmptyPsk:                       true,
+		PreferSkipResumptionOnNilExtension: true,
 	}
 
 	var tlsConn *utls.UConn
-	if forceHTTP1 {
+	if t.profile == ProfileRustls {
+		tlsConn, err = newRustlsFingerprintedConn(rawConn, utlsCfg, forceHTTP1)
+		if err != nil {
+			_ = rawConn.Close()
+			return nil, err
+		}
+	} else if forceHTTP1 {
 		tlsConn, err = newHTTP1FingerprintedConn(rawConn, utlsCfg, t.helloID)
 		if err != nil {
 			_ = rawConn.Close()
@@ -389,21 +453,33 @@ func sanitizeRandomizedHTTP1Spec(spec *utls.ClientHelloSpec) {
 // when one is configured.
 func (t *RoundTripper) dialTCP(ctx context.Context, addr string) (net.Conn, error) {
 	proxyURL := strings.TrimSpace(t.opts.ProxyURL)
+	var (
+		conn net.Conn
+		err  error
+	)
 	if proxyURL == "" {
-		return t.baseDialer().DialContext(ctx, t.network(), addr)
+		conn, err = t.baseDialer().DialContext(ctx, t.network(), addr)
+	} else {
+		parsed, parseErr := url.Parse(proxyURL)
+		if parseErr != nil {
+			return nil, fmt.Errorf("tlsfingerprint: parse proxy URL: %w", parseErr)
+		}
+		switch strings.ToLower(parsed.Scheme) {
+		case "socks5", "socks5h":
+			conn, err = t.dialViaSOCKS5(ctx, parsed, addr)
+		case "http", "https":
+			conn, err = t.dialViaHTTPProxy(ctx, parsed, addr)
+		default:
+			return nil, fmt.Errorf("tlsfingerprint: unsupported proxy scheme %q", parsed.Scheme)
+		}
 	}
-	parsed, err := url.Parse(proxyURL)
 	if err != nil {
-		return nil, fmt.Errorf("tlsfingerprint: parse proxy URL: %w", err)
+		return nil, err
 	}
-	switch strings.ToLower(parsed.Scheme) {
-	case "socks5", "socks5h":
-		return t.dialViaSOCKS5(ctx, parsed, addr)
-	case "http", "https":
-		return t.dialViaHTTPProxy(ctx, parsed, addr)
-	default:
-		return nil, fmt.Errorf("tlsfingerprint: unsupported proxy scheme %q", parsed.Scheme)
+	if tcpConn, ok := conn.(*net.TCPConn); ok {
+		_ = tcpConn.SetNoDelay(true)
 	}
+	return conn, nil
 }
 
 func (t *RoundTripper) baseDialer() *net.Dialer {
@@ -553,28 +629,43 @@ func (b *connClosingBody) Close() error {
 	return err
 }
 
-// dropH2Conn evicts conn from the cache without closing it: other requests may
+// dropH2Conn evicts entry from the cache without closing it: other requests may
 // still be streaming on it. Once they finish it closes after h2IdleConnTimeout.
-func (t *RoundTripper) dropH2Conn(addr string, conn *http2.ClientConn) {
+func (t *RoundTripper) dropH2Conn(addr string, entry *pooledH2Conn) {
 	t.mu.Lock()
-	if cached, ok := t.h2Conns[addr]; ok && cached == conn {
+	if cached, ok := t.h2Conns[addr]; ok && cached == entry {
 		delete(t.h2Conns, addr)
 	}
 	t.mu.Unlock()
 }
 
 // CloseIdleConnections implements the optional http.Transport behaviour used by
-// http.Client.CloseIdleConnections.
+// http.Client.CloseIdleConnections and pool eviction.
+//
+// Connections with zero active streams are closed synchronously; connections
+// that still carry in-flight streams (such as SSE completions) are detached and
+// gracefully shut down via HTTP/2 GOAWAY so active streams are never severed.
 func (t *RoundTripper) CloseIdleConnections() {
 	t.mu.Lock()
-	conns := make([]*http2.ClientConn, 0, len(t.h2Conns))
-	for host, conn := range t.h2Conns {
-		conns = append(conns, conn)
+	entries := make([]*pooledH2Conn, 0, len(t.h2Conns))
+	for host, entry := range t.h2Conns {
+		entries = append(entries, entry)
 		delete(t.h2Conns, host)
 	}
 	t.mu.Unlock()
-	for _, conn := range conns {
-		_ = conn.Close()
+	for _, entry := range entries {
+		if entry == nil || entry.conn == nil {
+			continue
+		}
+		if entry.activeStreams.Load() <= 0 {
+			_ = entry.conn.Close()
+			continue
+		}
+		go func(c *fhttp2.ClientConn) {
+			ctx, cancel := context.WithTimeout(context.Background(), h2IdleConnTimeout)
+			defer cancel()
+			_ = c.Shutdown(ctx)
+		}(entry.conn)
 	}
 }
 

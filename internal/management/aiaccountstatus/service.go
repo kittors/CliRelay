@@ -792,13 +792,7 @@ func (s *Service) ListStatus(tenantID string, authIndexes, authSubjectIDs []stri
 		}
 		row, has := statusBySubject[sid]
 		if !has {
-			items = append(items, AccountStatusView{
-				AuthSubjectID: sid, AuthIndex: auth.Index, Provider: auth.Provider,
-				StatusScope: usage.AIAccountStatusScopeShared, SubjectScope: subject.SubjectScope,
-				ShareEligible: subject.ShareEligible, SubjectSeedKind: subject.SeedKind,
-				CurrentTenantBindingCount: bindingCounts[sid], RefreshState: string(RefreshIdle),
-				HealthStatus: string(auth.Status), Quotas: []QuotaWindowView{}, Usage: summaries[sid],
-			})
+			items = append(items, idleStatusViewFromAuth(sid, auth, summaries[sid], subject, bindingCounts[sid]))
 			continue
 		}
 		items = append(items, statusViewFromSharedRecord(row, auth, summaries[sid], subject, bindingCounts[sid]))

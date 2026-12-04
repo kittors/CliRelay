@@ -13,6 +13,7 @@ import (
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
+	internalusage "github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
@@ -86,7 +87,9 @@ func (e *XAIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req 
 	if err != nil {
 		return resp, err
 	}
-	applyXAIChatHeaders(httpReq, e.cfg, auth, token, true)
+	httpReq = withXAIHeaderOrder(httpReq)
+	sessionSeed := strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String())
+	applyXAIChatHeadersForRequest(httpReq, e.cfg, auth, token, true, execCtx.BaseModel, sessionSeed)
 	recorder := execCtx.Recorder()
 	recorder.RecordRequest(endpoint, http.MethodPost, httpReq.Header.Clone(), body)
 
@@ -192,7 +195,9 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 	if err != nil {
 		return nil, err
 	}
-	applyXAIChatHeaders(httpReq, e.cfg, auth, token, true)
+	httpReq = withXAIHeaderOrder(httpReq)
+	sessionSeed := strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String())
+	applyXAIChatHeadersForRequest(httpReq, e.cfg, auth, token, true, execCtx.BaseModel, sessionSeed)
 	recorder := execCtx.Recorder()
 	recorder.RecordRequest(endpoint, http.MethodPost, httpReq.Header.Clone(), body)
 
@@ -317,7 +322,9 @@ func (e *XAIExecutor) Refresh(ctx context.Context, auth *cliproxyauth.Auth) (*cl
 	if errProxy != nil {
 		return nil, errProxy
 	}
-	svc := xaiauth.NewXAIAuthWithProxyURL(e.cfg, proxyURL)
+	accountKey := internalusage.ResolveAccountTransportIsolationKey(auth)
+	userAgent, _, _, _ := internalusage.ResolveXAIAccountClientIdentity(e.cfg, auth)
+	svc := xaiauth.NewXAIAuthWithOptions(e.cfg, proxyURL, accountKey, userAgent)
 	td, err := svc.RefreshTokens(ctx, refreshToken, tokenEndpoint)
 	if err != nil {
 		return nil, err
@@ -483,7 +490,6 @@ func applyXAIHeaders(r *http.Request, cfg *config.Config, auth *cliproxyauth.Aut
 	} else {
 		r.Header.Set("Accept", "application/json")
 	}
-	r.Header.Set("Connection", "Keep-Alive")
 	var attrs map[string]string
 	if auth != nil {
 		attrs = auth.Attributes
@@ -496,6 +502,10 @@ func applyXAIHeaders(r *http.Request, cfg *config.Config, auth *cliproxyauth.Aut
 }
 
 func applyXAIChatHeaders(r *http.Request, cfg *config.Config, auth *cliproxyauth.Auth, token string, stream bool) {
+	applyXAIChatHeadersForRequest(r, cfg, auth, token, stream, "", "")
+}
+
+func applyXAIChatHeadersForRequest(r *http.Request, cfg *config.Config, auth *cliproxyauth.Auth, token string, stream bool, modelOverride, sessionSeed string) {
 	applyXAIHeaders(r, cfg, auth, token, stream)
 	if xaiUsingAPI(auth) || !xaiIsBaseURL(xaiChatBaseURL(auth), xaiauth.CLIChatProxyBaseURL) {
 		return
@@ -509,6 +519,7 @@ func applyXAIChatHeaders(r *http.Request, cfg *config.Config, auth *cliproxyauth
 	if strings.TrimSpace(r.Header.Get("X-Grok-Client-Version")) == "" {
 		r.Header.Set("X-Grok-Client-Version", config.DefaultXAIFingerprintClientVersion)
 	}
+	applyXAICLIProtocolDefaults(r.Header, auth, modelOverride, sessionSeed)
 }
 
 func xaiMetadataString(meta map[string]any, key string) string {

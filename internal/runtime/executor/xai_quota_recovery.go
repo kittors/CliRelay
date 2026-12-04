@@ -31,6 +31,7 @@ func (e *XAIExecutor) ProbeQuotaRecovery(ctx context.Context, auth *cliproxyauth
 	if err != nil {
 		return nil, err
 	}
+	req = withXAIHeaderOrder(req)
 	applyXAIChatHeaders(req, e.cfg, auth, token, false)
 	if userID := xaiQuotaProbeUserID(auth); userID != "" {
 		req.Header.Set("X-UserID", userID)

@@ -68,6 +68,8 @@ func classifySSOError(err error) error {
 	switch {
 	case errors.Is(err, internalxai.ErrSSOInvalid):
 		return fmt.Errorf("%w: %v", credentialimport.ErrInvalidCredential, err)
+	case errors.Is(err, internalxai.ErrSSOBrowserVerificationRequired):
+		return fmt.Errorf("%w: %v", credentialimport.ErrDenied, err)
 	case errors.Is(err, internalxai.ErrSSODenied):
 		return fmt.Errorf("%w: %v", credentialimport.ErrDenied, err)
 	}

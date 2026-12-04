@@ -464,6 +464,8 @@ func xaiIdentityFingerprintMeaningful(fp config.XAIIdentityFingerprintConfig) bo
 		strings.TrimSpace(clean.ClientIdentifier) != "" ||
 		strings.TrimSpace(clean.ClientVersion) != "" ||
 		strings.TrimSpace(clean.GrokConversationID) != "" ||
+		clean.TLSFingerprint.Enabled ||
+		strings.TrimSpace(clean.TLSFingerprint.Profile) != "" ||
 		len(clean.CustomHeaders) > 0
 }
 
