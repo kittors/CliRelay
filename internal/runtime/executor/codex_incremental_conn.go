@@ -304,10 +304,24 @@ func (c *codexIncrementalConn) send(ctx context.Context, payload []byte) error {
 	return nil
 }
 
+// effectiveMaxAge applies a deterministic 0–10% downward jitter per connection
+// serial when limit >= 10s so concurrent long-lived sessions rotate out of
+// phase without ever exceeding the configured cap.
+func (c *codexIncrementalConn) effectiveMaxAge(limit time.Duration) time.Duration {
+	if limit <= 0 {
+		limit = config.DefaultCodexUpstreamIncrementalConnMaxAge
+	}
+	if c == nil || limit < 10*time.Second {
+		return limit
+	}
+	jitterPct := int64(c.serial % 11)
+	return limit - (limit*time.Duration(jitterPct))/100
+}
+
 // usable reports whether a new turn may go out on this connection.
-func (c *codexIncrementalConn) usable(identity codexIncrementalConnIdentity, now time.Time) bool {
+func (c *codexIncrementalConn) usable(identity codexIncrementalConnIdentity, now time.Time, maxAge time.Duration) bool {
 	return c != nil && !c.isClosed() && c.identity == identity &&
-		now.Sub(c.createdAt) < codexIncrementalConnMaxAge &&
+		now.Sub(c.createdAt) < c.effectiveMaxAge(maxAge) &&
 		now.Sub(time.Unix(0, c.lastSeen.Load())) < codexIncrementalReuseQuiet
 }
 

@@ -204,6 +204,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	}
 	data, err := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
 	if err != nil {
+		err = normalizeCodexIncrementalStreamErr(incremental, err)
 		recorder.RecordResponseError(err)
 		return resp, err
 	}
@@ -561,7 +562,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			}
 		}
 		if errScan := scanner.Err(); errScan != nil {
-			finishRead(errScan)
+			finishRead(normalizeCodexIncrementalStreamErr(incremental, errScan))
 			return
 		}
 		// Do not turn an interrupted, partially buffered event into a completed one.

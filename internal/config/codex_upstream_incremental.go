@@ -39,6 +39,17 @@ const (
 	// websocket after this long without a turn. 98% of the gaps between turns
 	// measured on 2026-11-18 were under 30 seconds.
 	DefaultCodexUpstreamIncrementalIdleTimeout = 5 * time.Minute
+	// DefaultCodexUpstreamIncrementalConnMaxAge retires a reused upstream
+	// websocket between turns before the backend's observed 10–20 minute rolling
+	// restarts/rebalances (close 1012 / close 1000 / close 1006, 2026-12-01..04).
+	DefaultCodexUpstreamIncrementalConnMaxAge = 8 * time.Minute
+	// MaxCodexUpstreamIncrementalConnMaxAge caps operator overrides below the
+	// ChatGPT backend's 60-minute hard websocket connection limit.
+	MaxCodexUpstreamIncrementalConnMaxAge = 55 * time.Minute
+	// DefaultCodexUpstreamIncrementalConnMaxTurns retires a reused upstream
+	// websocket between turns after this many incremental turns so long coding
+	// sessions rotate cleanly instead of riding one socket for 100+ turns.
+	DefaultCodexUpstreamIncrementalConnMaxTurns = 20
 )
 
 // CodexUpstreamIncrementalConfig controls incremental requests to the Codex
@@ -71,6 +82,13 @@ type CodexUpstreamIncrementalConfig struct {
 	// IdleTimeoutSeconds closes a conversation's upstream websocket after this
 	// long without a turn; 0 means the default (300).
 	IdleTimeoutSeconds int `yaml:"idle-timeout-seconds,omitempty" json:"idle-timeout-seconds,omitempty"`
+	// ConnMaxAgeSeconds retires an upstream websocket between turns once it
+	// reaches this age (with slight per-connection jitter to stagger rotations);
+	// 0 means the default (480 / 8m), capped at 3300 (55m).
+	ConnMaxAgeSeconds int `yaml:"conn-max-age-seconds,omitempty" json:"conn-max-age-seconds,omitempty"`
+	// ConnMaxTurns retires an upstream websocket between turns after this many
+	// incremental turns; 0 means the default (20).
+	ConnMaxTurns int `yaml:"conn-max-turns,omitempty" json:"conn-max-turns,omitempty"`
 }
 
 // CodexUpstreamIncrementalMode returns the configured mode, off for anything it
@@ -159,4 +177,26 @@ func (c *Config) CodexUpstreamIncrementalIdleTimeout() time.Duration {
 		return time.Duration(c.CodexUpstreamIncremental.IdleTimeoutSeconds) * time.Second
 	}
 	return DefaultCodexUpstreamIncrementalIdleTimeout
+}
+
+// CodexUpstreamIncrementalConnMaxAge returns the maximum age of an upstream
+// incremental websocket before it is proactively rotated between turns.
+func (c *Config) CodexUpstreamIncrementalConnMaxAge() time.Duration {
+	if c != nil && c.CodexUpstreamIncremental.ConnMaxAgeSeconds > 0 {
+		age := time.Duration(c.CodexUpstreamIncremental.ConnMaxAgeSeconds) * time.Second
+		if age > MaxCodexUpstreamIncrementalConnMaxAge {
+			return MaxCodexUpstreamIncrementalConnMaxAge
+		}
+		return age
+	}
+	return DefaultCodexUpstreamIncrementalConnMaxAge
+}
+
+// CodexUpstreamIncrementalConnMaxTurns returns the maximum incremental turns
+// sent on one upstream websocket before it is proactively rotated between turns.
+func (c *Config) CodexUpstreamIncrementalConnMaxTurns() int {
+	if c != nil && c.CodexUpstreamIncremental.ConnMaxTurns > 0 {
+		return c.CodexUpstreamIncremental.ConnMaxTurns
+	}
+	return DefaultCodexUpstreamIncrementalConnMaxTurns
 }

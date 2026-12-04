@@ -3,6 +3,8 @@ package executor
 import (
 	"sync"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 )
 
 const (
@@ -17,10 +19,12 @@ const (
 	// codexIncrementalMaxShadowChains bounds chains without a connection. Each
 	// holds 16 bytes per input item of its last turn.
 	codexIncrementalMaxShadowChains = 2048
-	// codexIncrementalConnMaxAge retires a connection before the backend's own
-	// 60-minute limit ("Responses websocket connection limit reached"), so the
-	// limit lands between turns rather than in the middle of one.
-	codexIncrementalConnMaxAge = 55 * time.Minute
+	// codexIncrementalConnMaxAge is the default age cap for retiring an upstream
+	// websocket between turns before the backend's 10–20 minute rolling recycles
+	// (close 1012 / close 1000 / close 1006).
+	codexIncrementalConnMaxAge = config.DefaultCodexUpstreamIncrementalConnMaxAge
+	// codexIncrementalConnMaxTurns is the default per-socket incremental turn cap.
+	codexIncrementalConnMaxTurns = config.DefaultCodexUpstreamIncrementalConnMaxTurns
 )
 
 // codexIncrementalChain is one conversation line: the base its next turn is
@@ -45,6 +49,22 @@ type codexIncrementalLimits struct {
 	idleTimeout  time.Duration
 	maxConns     int
 	maxConnsAuth int
+	connMaxAge   time.Duration
+	connMaxTurns int
+}
+
+func (l codexIncrementalLimits) effectiveConnMaxAge() time.Duration {
+	if l.connMaxAge > 0 {
+		return l.connMaxAge
+	}
+	return codexIncrementalConnMaxAge
+}
+
+func (l codexIncrementalLimits) effectiveConnMaxTurns() int {
+	if l.connMaxTurns > 0 {
+		return l.connMaxTurns
+	}
+	return codexIncrementalConnMaxTurns
 }
 
 // codexIncrementalPool keeps the chains of every conversation that takes part.
@@ -249,6 +269,11 @@ func (p *codexIncrementalPool) pruneLocked(key string, now time.Time, limits cod
 			continue
 		}
 		p.dropDeadConnLocked(chain)
+		// Proactively retire idle connections past their age cap so they do not
+		// sit open until the backend closes them with 1012/1000/1006.
+		if chain.conn != nil && now.Sub(chain.conn.createdAt) >= chain.conn.effectiveMaxAge(limits.effectiveConnMaxAge()) {
+			p.forgetConnWithReasonLocked(chain, "conn_aged_out")
+		}
 	}
 	return p.chains[key]
 }
@@ -264,6 +289,10 @@ func (p *codexIncrementalPool) dropDeadConnLocked(chain *codexIncrementalChain) 
 }
 
 func (p *codexIncrementalPool) forgetConnLocked(chain *codexIncrementalChain) {
+	p.forgetConnWithReasonLocked(chain, "chain_dropped")
+}
+
+func (p *codexIncrementalPool) forgetConnWithReasonLocked(chain *codexIncrementalChain, reason string) {
 	conn := chain.conn
 	if conn == nil {
 		return
@@ -277,7 +306,7 @@ func (p *codexIncrementalPool) forgetConnLocked(chain *codexIncrementalChain) {
 	}
 	// The base stays: the next turn still matches it, and is then reported as
 	// upstream_connection_lost rather than as the start of a conversation.
-	conn.close("chain_dropped")
+	conn.close(reason)
 }
 
 func (p *codexIncrementalPool) removeLocked(chain *codexIncrementalChain) {

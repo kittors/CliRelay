@@ -48,6 +48,10 @@ const (
 	// writes the same JSON object under in the request's access metadata; the
 	// handlers copy it to FrozenProvidersMetadataKey.
 	AccessFrozenProvidersKey = "frozen-providers"
+	// ForceFreshTransportMetadataKey (bool) asks the executor to bypass reused
+	// stateful upstream transports (such as an incremental websocket) and send
+	// the retry over a fresh HTTP request on the same attempt.
+	ForceFreshTransportMetadataKey = "force_fresh_transport"
 )
 
 // Request encapsulates the translated payload that will be sent to a provider executor.
