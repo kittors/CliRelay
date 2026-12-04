@@ -131,6 +131,7 @@ func (h *Handler) GetPublicBillingOrder(c *gin.Context) {
 // PostPublicXunhuPayCallback handles XunhuPay's server-to-server async payment notification.
 // XunhuPay expects HTTP 200 with literal plain-text body "success" once handled.
 func (h *Handler) PostPublicXunhuPayCallback(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
 	if err := c.Request.ParseForm(); err != nil {
 		c.String(http.StatusBadRequest, "fail")
 		return

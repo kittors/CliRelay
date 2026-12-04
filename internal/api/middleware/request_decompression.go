@@ -100,7 +100,14 @@ func DecompressRequestMiddleware() gin.HandlerFunc {
 			})
 			clearDecodedHeaders()
 		case "zstd":
-			reader, err := zstd.NewReader(br)
+			// Cap decoder window, memory, and goroutine concurrency so tiny crafted
+			// frames cannot allocate multi-hundred-MiB windows before outputting bytes.
+			reader, err := zstd.NewReader(
+				br,
+				zstd.WithDecoderConcurrency(1),
+				zstd.WithDecoderMaxWindow(8<<20),
+				zstd.WithDecoderMaxMemory(32<<20),
+			)
 			if err != nil {
 				abortInvalidEncoding("invalid zstd request body", http.StatusBadRequest)
 				return

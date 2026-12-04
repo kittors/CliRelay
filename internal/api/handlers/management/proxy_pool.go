@@ -271,6 +271,7 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 	proxyURL := strings.TrimSpace(body.URL)
 	proxyID := config.NormalizeProxyID(body.ID)
 	proxyName := ""
+	sharedFromSystem := false
 	if proxyURL == "" && proxypoolsettings.StoreAvailableForTenant(tenantID) {
 		if entry := proxypoolsettings.GetForTenant(tenantID, body.ID); entry != nil {
 			proxyURL = strings.TrimSpace(entry.URL)
@@ -285,6 +286,7 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 			if config.NormalizeProxyID(entry.ID) == id {
 				proxyURL = strings.TrimSpace(entry.URL)
 				proxyName = strings.TrimSpace(entry.Name)
+				sharedFromSystem = true
 				break
 			}
 		}
@@ -305,6 +307,12 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 		writeURLValidationError(c, urlErr)
 		return
 	}
+	if tenantID != identity.SystemTenantID && !sharedFromSystem {
+		if parsedProxy, parseErr := url.Parse(proxyURL); parseErr == nil && isPrivateOrLocalHost(parsedProxy.Host) {
+			writeError(c, http.StatusBadRequest, "blocked_private_address", "出于安全策略，业务租户禁止探测指向本机或内网私网地址的代理")
+			return
+		}
+	}
 
 	testURL := strings.TrimSpace(body.TestURL)
 	if testURL == "" {
@@ -312,6 +320,10 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 	}
 	if testURLErr := errclassify.ValidateHTTPURL(testURL, "test_url", "探测目标地址（test_url）"); testURLErr != nil {
 		writeURLValidationError(c, testURLErr)
+		return
+	}
+	if parsedTest, parseErr := url.Parse(testURL); parseErr != nil || isPrivateOrLocalHost(parsedTest.Host) {
+		writeError(c, http.StatusBadRequest, "blocked_private_address", "出于安全策略，探测目标地址（test_url）禁止指向本机或内网私网地址")
 		return
 	}
 
@@ -373,8 +385,15 @@ func checkProxyConnectivity(ctx context.Context, proxyURL string, testURL string
 		}
 		return 0, errclassify.ValidateProxyURL(proxyURL)
 	}
+	defer transport.CloseIdleConnections()
 	util.ApplyTLSConfig(transport, sdkCfg)
-	client := &http.Client{Timeout: defaultProxyCheckTimeout, Transport: transport}
+	client := &http.Client{
+		Timeout:   defaultProxyCheckTimeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, testURL, nil)
 	if err != nil {
 		return 0, err
@@ -398,21 +417,15 @@ func defaultProxyCheckURL(r *http.Request) string {
 		return defaultProxyCheckFallbackURL
 	}
 
-	host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
-	if idx := strings.IndexByte(host, ','); idx >= 0 {
-		host = host[:idx]
-	}
+	host := sanitizeForwardedHost(r.Header.Get("X-Forwarded-Host"))
 	if host == "" {
-		host = strings.TrimSpace(r.Host)
+		host = sanitizeForwardedHost(r.Host)
 	}
 	if host == "" || isPrivateOrLocalHost(host) {
 		return defaultProxyCheckFallbackURL
 	}
 
-	scheme := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
-	if idx := strings.IndexByte(scheme, ','); idx >= 0 {
-		scheme = scheme[:idx]
-	}
+	scheme := sanitizeForwardedScheme(r.Header.Get("X-Forwarded-Proto"))
 	if scheme == "" {
 		if r.TLS != nil {
 			scheme = "https"
@@ -422,6 +435,33 @@ func defaultProxyCheckURL(r *http.Request) string {
 	}
 
 	return scheme + "://" + host + defaultProxyCheckPublicPath
+}
+
+func sanitizeForwardedHost(raw string) string {
+	host := strings.TrimSpace(raw)
+	if idx := strings.IndexByte(host, ','); idx >= 0 {
+		host = strings.TrimSpace(host[:idx])
+	}
+	if host == "" || strings.ContainsAny(host, " \t\r\n/?#@\\") {
+		return ""
+	}
+	parsed, err := url.Parse("http://" + host)
+	if err != nil || parsed.Host != host || parsed.Hostname() == "" || parsed.User != nil {
+		return ""
+	}
+	return host
+}
+
+func sanitizeForwardedScheme(raw string) string {
+	scheme := strings.TrimSpace(raw)
+	if idx := strings.IndexByte(scheme, ','); idx >= 0 {
+		scheme = strings.TrimSpace(scheme[:idx])
+	}
+	scheme = strings.ToLower(scheme)
+	if scheme == "http" || scheme == "https" {
+		return scheme
+	}
+	return ""
 }
 
 func isPrivateOrLocalHost(rawHost string) bool {

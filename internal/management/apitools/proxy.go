@@ -1,11 +1,15 @@
 package apitools
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
@@ -186,10 +190,8 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 			return fpTransport
 		}
 	}
-	if sdkCfg != nil && (sdkCfg.PreferIPv4 || sdkCfg.InsecureSkipVerify || strings.TrimSpace(sdkCfg.CACert) != "") {
-		if direct := cachedManagementDirectTransport(sdkCfg); direct != nil {
-			return direct
-		}
+	if direct := cachedManagementDirectTransport(sdkCfg); direct != nil {
+		return direct
 	}
 	return nil
 }
@@ -327,6 +329,20 @@ func cachedManagementProxyTransportWithError(proxyStr string, sdkCfg *config.SDK
 	return transport, nil
 }
 
+func apiCallPublicOnlyControl(_, address string, _ syscall.RawConn) error {
+	addrPort, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return &apiCallURLBlockError{
+			Code:    "blocked_private_address",
+			Message: "出于安全策略，已拦截对无效地址的直连请求",
+		}
+	}
+	if blockErr := validateAPICallAddr(addrPort.Addr().String(), addrPort.Addr(), true); blockErr != nil {
+		return blockErr
+	}
+	return nil
+}
+
 func cachedManagementDirectTransport(sdkCfg *config.SDKConfig) *http.Transport {
 	key := newManagementTransportKey("", sdkCfg)
 	now := time.Now()
@@ -337,6 +353,21 @@ func cachedManagementDirectTransport(sdkCfg *config.SDKConfig) *http.Transport {
 		return entry.transport
 	}
 	transport := util.NewDefaultTransport(key.preferIPv4)
+	// Enforce dial-time IP blocking on direct management probes to close the
+	// DNS-rebinding TOCTOU window between validateAPICallURL and TCP connect.
+	dialer := &net.Dialer{
+		Timeout:   util.DefaultHTTPDialTimeout,
+		KeepAlive: 30 * time.Second,
+		Control:   apiCallPublicOnlyControl,
+	}
+	if key.preferIPv4 {
+		dialer.LocalAddr = &net.TCPAddr{IP: net.IPv4zero}
+		transport.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp4", addr)
+		}
+	} else {
+		transport.DialContext = dialer.DialContext
+	}
 	util.ApplyTLSConfig(transport, sdkCfg)
 	managementTransportCache[key] = &managementTransportEntry{transport: transport, lastUsed: now}
 	return transport

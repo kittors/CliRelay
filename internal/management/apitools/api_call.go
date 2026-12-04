@@ -112,6 +112,7 @@ func (s *Service) APICall(ctx context.Context, body APICallRequest) (int, any) {
 	var token string
 	var tokenResolved bool
 	var tokenErr error
+	tokenHeaderKeys := make(map[string]struct{})
 	for key, value := range reqHeaders {
 		if !strings.Contains(value, "$TOKEN$") {
 			continue
@@ -155,6 +156,7 @@ func (s *Service) APICall(ctx context.Context, body APICallRequest) (int, any) {
 			return http.StatusBadRequest, NewAPIError("auth_token_not_found", "该账号凭据中未包含有效的访问令牌（Token），请检查凭据内容是否完整或重新登录导入")
 		}
 		reqHeaders[key] = strings.ReplaceAll(value, "$TOKEN$", token)
+		tokenHeaderKeys[http.CanonicalHeaderKey(key)] = struct{}{}
 	}
 
 	var requestBody io.Reader
@@ -201,6 +203,13 @@ func (s *Service) APICall(ctx context.Context, body APICallRequest) (int, any) {
 			}
 			logAPICallURLBlocked(redirectBlock, redirectReq.URL, hasExplicitProxy, true)
 			return redirectBlock
+		}
+		// Go's net/http strips Authorization/Cookie across origins, but custom
+		// headers populated with $TOKEN$ (e.g. X-Api-Key) would otherwise leak.
+		if len(tokenHeaderKeys) > 0 && (!strings.EqualFold(redirectReq.URL.Scheme, parsedURL.Scheme) || !strings.EqualFold(redirectReq.URL.Host, parsedURL.Host)) {
+			for k := range tokenHeaderKeys {
+				redirectReq.Header.Del(k)
+			}
 		}
 		return nil
 	}

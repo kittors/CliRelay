@@ -115,14 +115,24 @@ func billingBaseURLFromRequest(c *gin.Context) string {
 	if c == nil || c.Request == nil {
 		return ""
 	}
-	host := strings.TrimSpace(c.GetHeader("X-Forwarded-Host"))
+	// Only trust X-Forwarded-* headers when the immediate peer is a loopback or
+	// private reverse proxy (e.g. local nginx). Direct public requests cannot
+	// forge notify_url/return_url via spoofed X-Forwarded-Host.
+	trustedProxy := isPrivateOrLocalHost(c.Request.RemoteAddr)
+	host := ""
+	if trustedProxy {
+		host = sanitizeForwardedHost(c.GetHeader("X-Forwarded-Host"))
+	}
 	if host == "" {
-		host = strings.TrimSpace(c.Request.Host)
+		host = sanitizeForwardedHost(c.Request.Host)
 	}
 	if host == "" {
 		return ""
 	}
-	scheme := strings.TrimSpace(c.GetHeader("X-Forwarded-Proto"))
+	scheme := ""
+	if trustedProxy {
+		scheme = sanitizeForwardedScheme(c.GetHeader("X-Forwarded-Proto"))
+	}
 	if scheme == "" {
 		if c.Request.TLS != nil {
 			scheme = "https"
