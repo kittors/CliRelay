@@ -22,7 +22,7 @@
       },
       {
         "path": "sdk/api/handlers/handlers.go",
-        "max_lines": 944
+        "max_lines": 941
       }
     ]
   },

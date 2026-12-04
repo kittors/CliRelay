@@ -684,28 +684,25 @@ func (h *BaseAPIHandler) executeCountModel(ctx context.Context, handlerType, mod
 }
 
 func validateSSEDataJSON(chunk []byte) error {
-	for _, line := range bytes.Split(chunk, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
+	for remaining := chunk; len(remaining) > 0; {
+		line := remaining
+		if nl := bytes.IndexByte(remaining, '\n'); nl >= 0 {
+			line = remaining[:nl]
+			remaining = remaining[nl+1:]
+		} else {
+			remaining = nil
 		}
-		if !bytes.HasPrefix(line, []byte("data:")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || !bytes.HasPrefix(line, []byte("data:")) {
 			continue
 		}
 		data := bytes.TrimSpace(line[5:])
-		if len(data) == 0 {
+		if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) || json.Valid(data) {
 			continue
 		}
-		if bytes.Equal(data, []byte("[DONE]")) {
-			continue
-		}
-		if json.Valid(data) {
-			continue
-		}
-		const max = 512
 		preview := data
-		if len(preview) > max {
-			preview = preview[:max]
+		if len(preview) > 512 {
+			preview = preview[:512]
 		}
 		return fmt.Errorf("invalid SSE data JSON (len=%d): %q", len(data), preview)
 	}

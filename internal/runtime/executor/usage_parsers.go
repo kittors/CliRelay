@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/openaicompat"
@@ -8,7 +9,19 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+var (
+	usageFieldHintBytes    = []byte("usage")
+	unicodeEscapeHintBytes = []byte(`\u`)
+)
+
+func mayContainUsageField(data []byte) bool {
+	return bytes.Contains(data, usageFieldHintBytes) || bytes.Contains(data, unicodeEscapeHintBytes)
+}
+
 func parseCodexUsage(data []byte) (usage.Detail, bool) {
+	if !mayContainUsageField(data) {
+		return usage.Detail{}, false
+	}
 	usageNode := gjson.ParseBytes(data).Get("response.usage")
 	if !usageNode.Exists() {
 		return usage.Detail{}, false
@@ -76,7 +89,7 @@ func parseOpenAIStreamModel(line []byte) string {
 
 func parseOpenAIStreamUsage(line []byte) (usage.Detail, bool) {
 	payload := jsonPayload(line)
-	if len(payload) == 0 || !gjson.ValidBytes(payload) {
+	if len(payload) == 0 || !mayContainUsageField(payload) || !gjson.ValidBytes(payload) {
 		return usage.Detail{}, false
 	}
 	usageNode := openaicompat.ParseResponseRoot(payload).Get("usage")
