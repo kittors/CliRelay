@@ -185,7 +185,7 @@ func (s *Service) APICall(ctx context.Context, body APICallRequest) (int, any) {
 	}
 
 	httpClient := util.NewHTTPClient(s.defaultAPICallTimeout())
-	httpClient.Transport = s.APICallTransportForURL(auth, parsedURL)
+	httpClient.Transport = s.guardedAPICallTransportForURL(auth, parsedURL)
 	httpClient.CheckRedirect = func(redirectReq *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return http.ErrUseLastResponse

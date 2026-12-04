@@ -21,7 +21,7 @@ func TestDirectAPICallTransportBlocksLoopbackAtDialTime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse server url: %v", err)
 	}
-	tr := svc.APICallTransportForURL(nil, targetURL)
+	tr := svc.guardedAPICallTransportForURL(nil, targetURL)
 	if tr == nil {
 		t.Fatal("expected guarded direct transport, got nil")
 	}

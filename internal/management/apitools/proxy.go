@@ -190,10 +190,37 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 			return fpTransport
 		}
 	}
-	if direct := cachedManagementDirectTransport(sdkCfg); direct != nil {
-		return direct
+	if sdkCfg != nil && (sdkCfg.PreferIPv4 || sdkCfg.InsecureSkipVerify || strings.TrimSpace(sdkCfg.CACert) != "") {
+		if direct := cachedManagementDirectTransport(sdkCfg); direct != nil {
+			return direct
+		}
 	}
 	return nil
+}
+
+// guardedAPICallTransportForURL enforces dial-time public-IP checks on direct
+// connections for caller-supplied /api-call URLs to close DNS-rebinding TOCTOU,
+// without breaking fixed-upstream probes or local httptest servers on APICallTransportForURL.
+func (s *Service) guardedAPICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL) http.RoundTripper {
+	proxyStr, errProxy := s.resolveProxyURLStrict(auth)
+	if errProxy != nil {
+		return failClosedManagementTransport{err: errProxy}
+	}
+	if proxyStr != "" {
+		return s.APICallTransportForURL(auth, targetURL)
+	}
+	var sdkCfg *config.SDKConfig
+	if s != nil && s.cfg != nil {
+		sdkCfg = &s.cfg.SDKConfig
+	}
+	fpProfile, useTLSFingerprint := s.providerTLSFingerprintProfile(auth, targetURL)
+	if useTLSFingerprint {
+		accountKey := usage.ResolveAccountTransportIsolationKey(auth)
+		if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, "", accountKey, sdkCfg); fpTransport != nil {
+			return fpTransport
+		}
+	}
+	return cachedGuardedDirectTransport(sdkCfg)
 }
 
 // providerTLSFingerprintProfile reports whether management requests to targetURL
@@ -353,7 +380,23 @@ func cachedManagementDirectTransport(sdkCfg *config.SDKConfig) *http.Transport {
 		return entry.transport
 	}
 	transport := util.NewDefaultTransport(key.preferIPv4)
-	// Enforce dial-time IP blocking on direct management probes to close the
+	util.ApplyTLSConfig(transport, sdkCfg)
+	managementTransportCache[key] = &managementTransportEntry{transport: transport, lastUsed: now}
+	return transport
+}
+
+func cachedGuardedDirectTransport(sdkCfg *config.SDKConfig) *http.Transport {
+	key := newManagementTransportKey("", sdkCfg)
+	key.profile = "direct-ssrf-guarded"
+	now := time.Now()
+	managementTransportMu.Lock()
+	defer managementTransportMu.Unlock()
+	if entry := managementTransportCache[key]; entry != nil {
+		entry.lastUsed = now
+		return entry.transport
+	}
+	transport := util.NewDefaultTransport(key.preferIPv4)
+	// Enforce dial-time IP blocking on direct management /api-call probes to close the
 	// DNS-rebinding TOCTOU window between validateAPICallURL and TCP connect.
 	dialer := &net.Dialer{
 		Timeout:   util.DefaultHTTPDialTimeout,
