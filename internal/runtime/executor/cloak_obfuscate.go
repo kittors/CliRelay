@@ -1,8 +1,6 @@
 package executor
 
 import (
-	"bytes"
-	"encoding/json"
 	"regexp"
 	"sort"
 	"strings"
@@ -28,8 +26,16 @@ var (
 type SensitiveWordMatcher struct {
 	regex      *regexp.Regexp
 	asciiFast  bool
-	byFirst    [256][]string // lowercase words grouped by first lowercase byte, longest first
+	hasWords   bool
+	byFirst    [256][]string // deduplicated lowercase words grouped by first lowercase byte, longest first
 	firstBytes [256]bool
+}
+
+func (m *SensitiveWordMatcher) isEmpty() bool {
+	if m == nil || !m.hasWords {
+		return true
+	}
+	return !m.asciiFast && m.regex == nil
 }
 
 // buildSensitiveWordMatcher compiles (or returns a cached) matcher from the word list.
@@ -68,29 +74,30 @@ func buildSensitiveWordMatcher(words []string) *SensitiveWordMatcher {
 	}
 	sensitiveWordMatcherMu.RUnlock()
 
-	// Escape and join
-	escaped := make([]string, len(validWords))
 	asciiFast := true
-	for i, w := range validWords {
-		escaped[i] = regexp.QuoteMeta(w)
+	for _, w := range validWords {
 		for j := 0; j < len(w); j++ {
 			if w[j] >= utf8.RuneSelf {
 				asciiFast = false
 				break
 			}
 		}
+		if !asciiFast {
+			break
+		}
 	}
 
-	pattern := "(?i)" + strings.Join(escaped, "|")
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return nil
-	}
-
-	matcher := &SensitiveWordMatcher{regex: re, asciiFast: asciiFast}
+	matcher := &SensitiveWordMatcher{asciiFast: asciiFast, hasWords: true}
 	if asciiFast {
+		// Skip regexp.Compile completely for all-ASCII word lists; deduplicate
+		// case-folded entries while preserving longest-first match priority.
+		seenLower := make(map[string]struct{}, len(validWords))
 		for _, w := range validWords {
 			lw := strings.ToLower(w)
+			if _, dup := seenLower[lw]; dup {
+				continue
+			}
+			seenLower[lw] = struct{}{}
 			b := lw[0]
 			matcher.byFirst[b] = append(matcher.byFirst[b], lw)
 			matcher.firstBytes[b] = true
@@ -98,6 +105,17 @@ func buildSensitiveWordMatcher(words []string) *SensitiveWordMatcher {
 				matcher.firstBytes[b-('a'-'A')] = true
 			}
 		}
+	} else {
+		escaped := make([]string, len(validWords))
+		for i, w := range validWords {
+			escaped[i] = regexp.QuoteMeta(w)
+		}
+		pattern := "(?i)" + strings.Join(escaped, "|")
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return nil
+		}
+		matcher.regex = re
 	}
 	sensitiveWordMatcherMu.Lock()
 	if len(sensitiveWordMatcherCache) >= maxSensitiveWordMatcherCache {
@@ -141,7 +159,7 @@ func obfuscateWord(word string) string {
 
 // obfuscateText replaces all sensitive words in the text.
 func (m *SensitiveWordMatcher) obfuscateText(text string) string {
-	if m == nil || m.regex == nil || len(text) < 2 {
+	if m.isEmpty() || len(text) < 2 {
 		return text
 	}
 	if !m.asciiFast {
@@ -190,7 +208,7 @@ func (m *SensitiveWordMatcher) obfuscateText(text string) string {
 // obfuscateSensitiveWords processes the payload and obfuscates sensitive words
 // in system blocks and message content.
 func obfuscateSensitiveWords(payload []byte, matcher *SensitiveWordMatcher) []byte {
-	if matcher == nil || matcher.regex == nil {
+	if matcher.isEmpty() {
 		return payload
 	}
 
@@ -205,7 +223,7 @@ func obfuscateSensitiveWords(payload []byte, matcher *SensitiveWordMatcher) []by
 
 // obfuscateSensitiveWordsInSystemInstruction obfuscates sensitive words in an Antigravity system instruction.
 func obfuscateSensitiveWordsInSystemInstruction(payload []byte, matcher *SensitiveWordMatcher) []byte {
-	if matcher == nil || matcher.regex == nil {
+	if matcher.isEmpty() {
 		return payload
 	}
 
@@ -217,7 +235,7 @@ func obfuscateSensitiveWordsInSystemInstruction(payload []byte, matcher *Sensiti
 		if instruction.Type == gjson.String {
 			text := instruction.String()
 			if obfuscated := matcher.obfuscateText(text); obfuscated != text {
-				payload, _ = sjson.SetBytes(payload, path, obfuscated)
+				payload, _ = sjson.SetRawBytes(payload, path, appendJSONStringNoEscape(nil, obfuscated))
 			}
 			continue
 		}
@@ -232,7 +250,7 @@ func obfuscateSensitiveWordsInSystemInstruction(payload []byte, matcher *Sensiti
 			}
 			text := part.Get("text").String()
 			if obfuscated := matcher.obfuscateText(text); obfuscated != text {
-				payload, _ = sjson.SetBytes(payload, path+".parts."+key.String()+".text", obfuscated)
+				payload, _ = sjson.SetRawBytes(payload, path+".parts."+key.String()+".text", appendJSONStringNoEscape(nil, obfuscated))
 			}
 			return true
 		})
@@ -256,7 +274,7 @@ func obfuscateSystemBlocks(payload []byte, matcher *SensitiveWordMatcher) []byte
 				obfuscated := matcher.obfuscateText(text)
 				if obfuscated != text {
 					path := "system." + key.String() + ".text"
-					payload, _ = sjson.SetBytes(payload, path, obfuscated)
+					payload, _ = sjson.SetRawBytes(payload, path, appendJSONStringNoEscape(nil, obfuscated))
 					modified = true
 				}
 			}
@@ -269,42 +287,109 @@ func obfuscateSystemBlocks(payload []byte, matcher *SensitiveWordMatcher) []byte
 		text := system.String()
 		obfuscated := matcher.obfuscateText(text)
 		if obfuscated != text {
-			payload, _ = sjson.SetBytes(payload, "system", obfuscated)
+			payload, _ = sjson.SetRawBytes(payload, "system", appendJSONStringNoEscape(nil, obfuscated))
 		}
 	}
 
 	return payload
 }
 
-type jsonBytePatch struct {
-	start       int
-	end         int
-	replacement []byte
+const hexDigits = "0123456789abcdef"
+
+// appendJSONStringNoEscape appends s as a RFC 8259 JSON string literal matching
+// encoding/json with SetEscapeHTML(false): '<', '>', and '&' stay literal while
+// quotes, backslashes, control chars, U+2028/U+2029, and invalid UTF-8 bytes
+// are escaped identically to the standard library.
+func appendJSONStringNoEscape(dst []byte, s string) []byte {
+	dst = append(dst, '"')
+	start := 0
+	for i := 0; i < len(s); {
+		if b := s[i]; b < utf8.RuneSelf {
+			if b >= 0x20 && b != '\\' && b != '"' {
+				i++
+				continue
+			}
+			if start < i {
+				dst = append(dst, s[start:i]...)
+			}
+			switch b {
+			case '\\', '"':
+				dst = append(dst, '\\', b)
+			case '\b':
+				dst = append(dst, '\\', 'b')
+			case '\f':
+				dst = append(dst, '\\', 'f')
+			case '\n':
+				dst = append(dst, '\\', 'n')
+			case '\r':
+				dst = append(dst, '\\', 'r')
+			case '\t':
+				dst = append(dst, '\\', 't')
+			default:
+				dst = append(dst, '\\', 'u', '0', '0', hexDigits[b>>4], hexDigits[b&0x0f])
+			}
+			i++
+			start = i
+			continue
+		}
+		c, size := utf8.DecodeRuneInString(s[i:])
+		if c == utf8.RuneError && size == 1 {
+			if start < i {
+				dst = append(dst, s[start:i]...)
+			}
+			dst = append(dst, `\ufffd`...)
+			i += size
+			start = i
+			continue
+		}
+		if c == '\u2028' || c == '\u2029' {
+			if start < i {
+				dst = append(dst, s[start:i]...)
+			}
+			dst = append(dst, '\\', 'u', '2', '0', '2', hexDigits[c&0x0f])
+			i += size
+			start = i
+			continue
+		}
+		i += size
+	}
+	if start < len(s) {
+		dst = append(dst, s[start:]...)
+	}
+	return append(dst, '"')
 }
 
-// applyJSONBytePatches splices sorted non-overlapping raw JSON string replacements
-// in one O(len(payload)) pass, avoiding O(N*len(payload)) repeated sjson.SetBytes copies.
-func applyJSONBytePatches(payload []byte, patches []jsonBytePatch) []byte {
+type jsonStringPatch struct {
+	start int
+	end   int
+	value string
+}
+
+// applyJSONStringPatches splices sorted non-overlapping JSON string
+// replacements in a single O(len(payload)) pass without intermediate encoding
+// buffers or HTML escaping drift.
+func applyJSONStringPatches(payload []byte, patches []jsonStringPatch) []byte {
 	if len(patches) == 0 {
 		return payload
 	}
-	delta := 0
+	extra := 0
 	for _, p := range patches {
-		delta += len(p.replacement) - (p.end - p.start)
+		if d := len(p.value) + 2 - (p.end - p.start); d > 0 {
+			extra += d
+		}
 	}
-	var out bytes.Buffer
-	out.Grow(len(payload) + max(delta, 0))
+	out := make([]byte, 0, len(payload)+extra)
 	cursor := 0
 	for _, p := range patches {
 		if p.start < cursor || p.end > len(payload) {
-			return nil
+			return payload
 		}
-		out.Write(payload[cursor:p.start])
-		out.Write(p.replacement)
+		out = append(out, payload[cursor:p.start]...)
+		out = appendJSONStringNoEscape(out, p.value)
 		cursor = p.end
 	}
-	out.Write(payload[cursor:])
-	return out.Bytes()
+	out = append(out, payload[cursor:]...)
+	return out
 }
 
 // obfuscateMessages obfuscates sensitive words in message content.
@@ -314,30 +399,19 @@ func obfuscateMessages(payload []byte, matcher *SensitiveWordMatcher) []byte {
 		return payload
 	}
 
-	var patches []jsonBytePatch
-	canSplice := true
-
+	var patches []jsonStringPatch
 	recordPatch := func(node gjson.Result, obfuscated string) {
-		if !canSplice {
-			return
-		}
 		if node.Index <= 0 || node.Index+len(node.Raw) > len(payload) {
-			canSplice = false
 			return
 		}
-		encoded, err := json.Marshal(obfuscated)
-		if err != nil {
-			canSplice = false
-			return
-		}
-		patches = append(patches, jsonBytePatch{
-			start:       node.Index,
-			end:         node.Index + len(node.Raw),
-			replacement: encoded,
+		patches = append(patches, jsonStringPatch{
+			start: node.Index,
+			end:   node.Index + len(node.Raw),
+			value: obfuscated,
 		})
 	}
 
-	messages.ForEach(func(msgKey, msg gjson.Result) bool {
+	messages.ForEach(func(_, msg gjson.Result) bool {
 		content := msg.Get("content")
 		if !content.Exists() {
 			return true
@@ -352,6 +426,9 @@ func obfuscateMessages(payload []byte, matcher *SensitiveWordMatcher) []byte {
 			content.ForEach(func(_, block gjson.Result) bool {
 				if block.Get("type").String() == "text" {
 					textNode := block.Get("text")
+					if textNode.Type != gjson.String {
+						return true
+					}
 					text := textNode.String()
 					if obfuscated := matcher.obfuscateText(text); obfuscated != text {
 						recordPatch(textNode, obfuscated)
@@ -363,40 +440,5 @@ func obfuscateMessages(payload []byte, matcher *SensitiveWordMatcher) []byte {
 		return true
 	})
 
-	if len(patches) == 0 && canSplice {
-		return payload
-	}
-	if canSplice {
-		if spliced := applyJSONBytePatches(payload, patches); spliced != nil {
-			return spliced
-		}
-	}
-
-	// Fallback to path-based sjson updates if byte offsets were unavailable.
-	messages.ForEach(func(msgKey, msg gjson.Result) bool {
-		content := msg.Get("content")
-		if !content.Exists() {
-			return true
-		}
-		msgPath := "messages." + msgKey.String()
-		if content.Type == gjson.String {
-			text := content.String()
-			if obfuscated := matcher.obfuscateText(text); obfuscated != text {
-				payload, _ = sjson.SetBytes(payload, msgPath+".content", obfuscated)
-			}
-		} else if content.IsArray() {
-			content.ForEach(func(blockKey, block gjson.Result) bool {
-				if block.Get("type").String() == "text" {
-					text := block.Get("text").String()
-					if obfuscated := matcher.obfuscateText(text); obfuscated != text {
-						payload, _ = sjson.SetBytes(payload, msgPath+".content."+blockKey.String()+".text", obfuscated)
-					}
-				}
-				return true
-			})
-		}
-		return true
-	})
-
-	return payload
+	return applyJSONStringPatches(payload, patches)
 }

@@ -22,11 +22,34 @@ const (
 	quotaWindowShrinkMinCap = 64
 )
 
+// compactWindowSlice drops the expired prefix [0:start) from a sliding-window
+// slice. Small slices compact in place; slices whose capacity outgrew active
+// traffic by >4x reallocate so traffic spikes never pin huge backing arrays.
+func compactWindowSlice[T any](s []T, start int) []T {
+	if start <= 0 {
+		return s
+	}
+	rem := len(s) - start
+	if rem <= 0 {
+		return nil
+	}
+	if cap(s) > quotaWindowShrinkMinCap && rem <= cap(s)/4 {
+		compacted := make([]T, rem)
+		copy(compacted, s[start:])
+		return compacted
+	}
+	copy(s, s[start:])
+	var zero T
+	for k := rem; k < len(s); k++ {
+		s[k] = zero
+	}
+	return s[:rem]
+}
+
 // slidingWindow tracks timestamped events within the last 60 seconds.
 type slidingWindow struct {
-	mu             sync.Mutex
-	events         []time.Time
-	lastActiveUnix atomic.Int64
+	mu     sync.Mutex
+	events []time.Time
 }
 
 func (w *slidingWindow) pruneLocked(cutoff time.Time) {
@@ -34,24 +57,17 @@ func (w *slidingWindow) pruneLocked(cutoff time.Time) {
 	for i < len(w.events) && w.events[i].Before(cutoff) {
 		i++
 	}
-	if i == 0 {
-		return
-	}
-	rem := len(w.events) - i
-	if rem == 0 {
-		w.events = nil
-		return
-	}
-	// Compact in place for small buffers; reallocate when capacity outgrew active
-	// traffic by >4x so traffic spikes do not pin large backing arrays forever.
-	if cap(w.events) > quotaWindowShrinkMinCap && rem <= cap(w.events)/4 {
-		compacted := make([]time.Time, rem)
-		copy(compacted, w.events[i:])
-		w.events = compacted
-		return
-	}
-	copy(w.events, w.events[i:])
-	w.events = w.events[:rem]
+	w.events = compactWindowSlice(w.events, i)
+}
+
+func (w *slidingWindow) addAtLocked(now time.Time) {
+	w.pruneLocked(now.Add(-windowDuration))
+	w.events = append(w.events, now)
+}
+
+func (w *slidingWindow) countAtLocked(now time.Time) int {
+	w.pruneLocked(now.Add(-windowDuration))
+	return len(w.events)
 }
 
 func (w *slidingWindow) add() {
@@ -59,12 +75,9 @@ func (w *slidingWindow) add() {
 }
 
 func (w *slidingWindow) addAt(now time.Time) {
-	cutoff := now.Add(-windowDuration)
 	w.mu.Lock()
-	w.pruneLocked(cutoff)
-	w.events = append(w.events, now)
+	w.addAtLocked(now)
 	w.mu.Unlock()
-	w.lastActiveUnix.Store(now.UnixNano())
 }
 
 func (w *slidingWindow) count() int {
@@ -72,33 +85,17 @@ func (w *slidingWindow) count() int {
 }
 
 func (w *slidingWindow) countAt(now time.Time) int {
-	cutoff := now.Add(-windowDuration)
 	w.mu.Lock()
-	w.pruneLocked(cutoff)
-	n := len(w.events)
+	n := w.countAtLocked(now)
 	w.mu.Unlock()
 	return n
 }
 
-func (w *slidingWindow) isStaleEmpty(now time.Time) bool {
-	last := w.lastActiveUnix.Load()
-	if last == 0 || now.Sub(time.Unix(0, last)) < quotaTrackerIdleTTL {
-		return false
-	}
-	cutoff := now.Add(-windowDuration)
-	w.mu.Lock()
-	w.pruneLocked(cutoff)
-	empty := len(w.events) == 0 && now.Sub(time.Unix(0, w.lastActiveUnix.Load())) >= quotaTrackerIdleTTL
-	w.mu.Unlock()
-	return empty
-}
-
 // tokenWindow tracks timestamped token counts within the last 60 seconds.
 type tokenWindow struct {
-	mu             sync.Mutex
-	entries        []tokenEntry
-	total          atomic.Int64 // cached total for fast reads
-	lastActiveUnix atomic.Int64
+	mu      sync.Mutex
+	entries []tokenEntry
+	total   atomic.Int64 // cached total for fast reads
 }
 
 type tokenEntry struct {
@@ -117,19 +114,18 @@ func (w *tokenWindow) pruneLocked(cutoff time.Time) {
 		return
 	}
 	w.total.Add(-expired)
-	rem := len(w.entries) - i
-	if rem == 0 {
-		w.entries = nil
-		return
-	}
-	if cap(w.entries) > quotaWindowShrinkMinCap && rem <= cap(w.entries)/4 {
-		compacted := make([]tokenEntry, rem)
-		copy(compacted, w.entries[i:])
-		w.entries = compacted
-		return
-	}
-	copy(w.entries, w.entries[i:])
-	w.entries = w.entries[:rem]
+	w.entries = compactWindowSlice(w.entries, i)
+}
+
+func (w *tokenWindow) addAtLocked(now time.Time, tokens int64) {
+	w.pruneLocked(now.Add(-windowDuration))
+	w.entries = append(w.entries, tokenEntry{ts: now, tokens: tokens})
+	w.total.Add(tokens)
+}
+
+func (w *tokenWindow) sumAtLocked(now time.Time) int64 {
+	w.pruneLocked(now.Add(-windowDuration))
+	return w.total.Load()
 }
 
 func (w *tokenWindow) add(tokens int64) {
@@ -137,13 +133,9 @@ func (w *tokenWindow) add(tokens int64) {
 }
 
 func (w *tokenWindow) addAt(now time.Time, tokens int64) {
-	cutoff := now.Add(-windowDuration)
 	w.mu.Lock()
-	w.pruneLocked(cutoff)
-	w.entries = append(w.entries, tokenEntry{ts: now, tokens: tokens})
-	w.total.Add(tokens)
+	w.addAtLocked(now, tokens)
 	w.mu.Unlock()
-	w.lastActiveUnix.Store(now.UnixNano())
 }
 
 func (w *tokenWindow) sum() int64 {
@@ -151,28 +143,60 @@ func (w *tokenWindow) sum() int64 {
 }
 
 func (w *tokenWindow) sumAt(now time.Time) int64 {
-	cutoff := now.Add(-windowDuration)
 	w.mu.Lock()
-	w.pruneLocked(cutoff)
-	total := w.total.Load()
+	total := w.sumAtLocked(now)
 	w.mu.Unlock()
 	return total
 }
 
-func (w *tokenWindow) isStaleEmpty(now time.Time) bool {
-	last := w.lastActiveUnix.Load()
-	if last == 0 || now.Sub(time.Unix(0, last)) < quotaTrackerIdleTTL {
-		return false
-	}
-	cutoff := now.Add(-windowDuration)
-	w.mu.Lock()
-	w.pruneLocked(cutoff)
-	empty := len(w.entries) == 0 && now.Sub(time.Unix(0, w.lastActiveUnix.Load())) >= quotaTrackerIdleTTL
-	w.mu.Unlock()
-	return empty
+// subjectQuotaEntry unifies RPM, TPM, and dashboard limit snapshots for one
+// subject under a single mutex so idle eviction cannot race across maps or
+// drop concurrent writes/limit updates.
+type subjectQuotaEntry struct {
+	mu             sync.Mutex
+	rpm            slidingWindow
+	tpm            tokenWindow
+	limits         [2]int // {rpmLimit, tpmLimit}
+	hasLimits      bool
+	lastActiveUnix int64
+	evicted        bool
 }
 
-var lastQuotaSweepUnix atomic.Int64
+var (
+	quotaEntries       sync.Map // map[string]*subjectQuotaEntry
+	lastQuotaSweepUnix atomic.Int64
+	quotaSweepRunning  atomic.Bool
+
+	inFlightMu    sync.Mutex
+	inFlightByKey = map[string]int{}
+)
+
+func loadOrCreateQuotaEntry(subject string) *subjectQuotaEntry {
+	if v, ok := quotaEntries.Load(subject); ok {
+		return v.(*subjectQuotaEntry)
+	}
+	entry := &subjectQuotaEntry{}
+	actual, _ := quotaEntries.LoadOrStore(subject, entry)
+	return actual.(*subjectQuotaEntry)
+}
+
+// withQuotaEntry acquires subject's active entry under e.mu. If a concurrent
+// idle sweep marked the loaded entry evicted before we acquired its lock, we
+// loop and create/load a fresh entry so writes are never lost to an orphan.
+func withQuotaEntry(subject string, fn func(e *subjectQuotaEntry)) {
+	maybeSweepIdleQuotaTrackers(time.Now())
+	for {
+		entry := loadOrCreateQuotaEntry(subject)
+		entry.mu.Lock()
+		if entry.evicted {
+			entry.mu.Unlock()
+			continue
+		}
+		fn(entry)
+		entry.mu.Unlock()
+		return
+	}
+}
 
 func maybeSweepIdleQuotaTrackers(now time.Time) {
 	nowUnix := now.UnixNano()
@@ -180,41 +204,39 @@ func maybeSweepIdleQuotaTrackers(now time.Time) {
 	if prev != 0 && nowUnix-prev < int64(quotaSweepInterval) {
 		return
 	}
-	if !lastQuotaSweepUnix.CompareAndSwap(prev, nowUnix) {
+	if !quotaSweepRunning.CompareAndSwap(false, true) {
 		return
 	}
-	sweepIdleQuotaTrackers(now)
+	if !lastQuotaSweepUnix.CompareAndSwap(prev, nowUnix) {
+		quotaSweepRunning.Store(false)
+		return
+	}
+	go func(sweepAt time.Time) {
+		defer quotaSweepRunning.Store(false)
+		sweepIdleQuotaTrackersSync(sweepAt)
+	}(now)
 }
 
-func sweepIdleQuotaTrackers(now time.Time) {
-	rpmTrackers.Range(func(key, value any) bool {
-		w := value.(*slidingWindow)
-		if !w.isStaleEmpty(now) {
+func sweepIdleQuotaTrackersSync(now time.Time) {
+	cutoff := now.Add(-windowDuration)
+	quotaEntries.Range(func(key, value any) bool {
+		entry := value.(*subjectQuotaEntry)
+		entry.mu.Lock()
+		if entry.evicted {
+			entry.mu.Unlock()
 			return true
 		}
-		if tv, ok := tpmTrackers.Load(key); ok {
-			tw := tv.(*tokenWindow)
-			if !tw.isStaleEmpty(now) {
-				return true
-			}
-			tpmTrackers.CompareAndDelete(key, tv)
+		entry.rpm.pruneLocked(cutoff)
+		entry.tpm.pruneLocked(cutoff)
+		stale := entry.lastActiveUnix != 0 &&
+			now.Sub(time.Unix(0, entry.lastActiveUnix)) >= quotaTrackerIdleTTL &&
+			len(entry.rpm.events) == 0 &&
+			len(entry.tpm.entries) == 0
+		if stale {
+			entry.evicted = true
+			quotaEntries.CompareAndDelete(key, entry)
 		}
-		if rpmTrackers.CompareAndDelete(key, value) {
-			snapshotLimits.Delete(key)
-		}
-		return true
-	})
-	tpmTrackers.Range(func(key, value any) bool {
-		tw := value.(*tokenWindow)
-		if !tw.isStaleEmpty(now) {
-			return true
-		}
-		if _, hasRPM := rpmTrackers.Load(key); hasRPM {
-			return true
-		}
-		if tpmTrackers.CompareAndDelete(key, value) {
-			snapshotLimits.Delete(key)
-		}
+		entry.mu.Unlock()
 		return true
 	})
 }
@@ -222,14 +244,6 @@ func sweepIdleQuotaTrackers(now time.Time) {
 // ─── Per-subject tracker registry ───────────────────────────────────────────
 // Tracker keys are end-user ids when present, else the API key secret.
 // Owned keys therefore share one RPM/TPM/concurrency pool per account.
-
-var (
-	rpmTrackers sync.Map // map[string]*slidingWindow
-	tpmTrackers sync.Map // map[string]*tokenWindow
-
-	inFlightMu    sync.Mutex
-	inFlightByKey = map[string]int{}
-)
 
 func quotaSubjectKey(apiKey string, metadata map[string]string) string {
 	if metadata != nil {
@@ -240,24 +254,88 @@ func quotaSubjectKey(apiKey string, metadata map[string]string) string {
 	return apiKey
 }
 
-func getRPMTracker(subject string) *slidingWindow {
-	maybeSweepIdleQuotaTrackers(time.Now())
-	if v, ok := rpmTrackers.Load(subject); ok {
-		return v.(*slidingWindow)
-	}
-	w := &slidingWindow{}
-	actual, _ := rpmTrackers.LoadOrStore(subject, w)
-	return actual.(*slidingWindow)
+type subjectRPMHandle struct {
+	subject string
 }
 
-func getTPMTracker(subject string) *tokenWindow {
-	maybeSweepIdleQuotaTrackers(time.Now())
-	if v, ok := tpmTrackers.Load(subject); ok {
-		return v.(*tokenWindow)
-	}
-	w := &tokenWindow{}
-	actual, _ := tpmTrackers.LoadOrStore(subject, w)
-	return actual.(*tokenWindow)
+func (h subjectRPMHandle) add() {
+	h.addAt(time.Now())
+}
+
+func (h subjectRPMHandle) addAt(now time.Time) {
+	withQuotaEntry(h.subject, func(e *subjectQuotaEntry) {
+		e.rpm.addAtLocked(now)
+		e.lastActiveUnix = now.UnixNano()
+	})
+}
+
+func (h subjectRPMHandle) count() int {
+	return h.countAt(time.Now())
+}
+
+func (h subjectRPMHandle) countAt(now time.Time) int {
+	var n int
+	withQuotaEntry(h.subject, func(e *subjectQuotaEntry) {
+		n = e.rpm.countAtLocked(now)
+	})
+	return n
+}
+
+func (h subjectRPMHandle) retryAfter(limit int, now time.Time) (time.Duration, bool) {
+	var (
+		wait time.Duration
+		ok   bool
+	)
+	withQuotaEntry(h.subject, func(e *subjectQuotaEntry) {
+		wait, ok = e.rpm.retryAfterLocked(limit, now)
+	})
+	return wait, ok
+}
+
+type subjectTPMHandle struct {
+	subject string
+}
+
+func (h subjectTPMHandle) add(tokens int64) {
+	h.addAt(time.Now(), tokens)
+}
+
+func (h subjectTPMHandle) addAt(now time.Time, tokens int64) {
+	withQuotaEntry(h.subject, func(e *subjectQuotaEntry) {
+		e.tpm.addAtLocked(now, tokens)
+		e.lastActiveUnix = now.UnixNano()
+	})
+}
+
+func (h subjectTPMHandle) sum() int64 {
+	return h.sumAt(time.Now())
+}
+
+func (h subjectTPMHandle) sumAt(now time.Time) int64 {
+	var total int64
+	withQuotaEntry(h.subject, func(e *subjectQuotaEntry) {
+		total = e.tpm.sumAtLocked(now)
+	})
+	return total
+}
+
+func (h subjectTPMHandle) retryAfter(limit int64, now time.Time) (time.Duration, bool) {
+	var (
+		wait time.Duration
+		ok   bool
+	)
+	withQuotaEntry(h.subject, func(e *subjectQuotaEntry) {
+		wait, ok = e.tpm.retryAfterLocked(limit, now)
+	})
+	return wait, ok
+}
+
+func getRPMTracker(subject string) subjectRPMHandle {
+	return subjectRPMHandle{subject: subject}
+}
+
+func getTPMTracker(subject string) subjectTPMHandle {
+	return subjectTPMHandle{subject: subject}
 }
 
 // RecordTokenUsage records token consumption for TPM tracking.
@@ -588,16 +666,20 @@ type ConcurrencySnapshot struct {
 	TPMLimit int    `json:"tpm_limit"` // configured limit (0 = unlimited)
 }
 
-// snapshotLimits stores the configured limits per key for dashboard display.
-var snapshotLimits sync.Map // map[string][2]int  {rpmLimit, tpmLimit}
-
 // UpdateKeyLimits stores the configured RPM/TPM limits for a key so the
 // dashboard snapshot can display them. Called during auth.
 func UpdateKeyLimits(apiKey string, rpmLimit, tpmLimit int) {
 	if apiKey == "" {
 		return
 	}
-	snapshotLimits.Store(apiKey, [2]int{rpmLimit, tpmLimit})
+	nowUnix := time.Now().UnixNano()
+	withQuotaEntry(apiKey, func(e *subjectQuotaEntry) {
+		e.limits = [2]int{rpmLimit, tpmLimit}
+		e.hasLimits = true
+		if e.lastActiveUnix == 0 {
+			e.lastActiveUnix = nowUnix
+		}
+	})
 }
 
 // GetConcurrencySnapshot returns a list of API keys with active RPM/TPM usage
@@ -605,16 +687,22 @@ func UpdateKeyLimits(apiKey string, rpmLimit, tpmLimit int) {
 func GetConcurrencySnapshot() ([]ConcurrencySnapshot, int64) {
 	var snapshots []ConcurrencySnapshot
 	var totalInFlight int64
+	now := time.Now()
 
-	rpmTrackers.Range(func(key, value any) bool {
+	quotaEntries.Range(func(key, value any) bool {
 		apiKey := key.(string)
-		w := value.(*slidingWindow)
-		rpm := w.count()
+		entry := value.(*subjectQuotaEntry)
 
-		var tpm int64
-		if tv, ok := tpmTrackers.Load(apiKey); ok {
-			tpm = tv.(*tokenWindow).sum()
+		entry.mu.Lock()
+		if entry.evicted {
+			entry.mu.Unlock()
+			return true
 		}
+		rpm := entry.rpm.countAtLocked(now)
+		tpm := entry.tpm.sumAtLocked(now)
+		limits := entry.limits
+		hasLimits := entry.hasLimits
+		entry.mu.Unlock()
 
 		if rpm > 0 || tpm > 0 {
 			snap := ConcurrencySnapshot{
@@ -622,10 +710,9 @@ func GetConcurrencySnapshot() ([]ConcurrencySnapshot, int64) {
 				RPM:    rpm,
 				TPM:    tpm,
 			}
-			if limits, ok := snapshotLimits.Load(apiKey); ok {
-				l := limits.([2]int)
-				snap.RPMLimit = l[0]
-				snap.TPMLimit = l[1]
+			if hasLimits {
+				snap.RPMLimit = limits[0]
+				snap.TPMLimit = limits[1]
 			}
 			snapshots = append(snapshots, snap)
 			totalInFlight += int64(rpm)

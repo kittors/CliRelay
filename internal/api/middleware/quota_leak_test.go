@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -45,40 +47,96 @@ func TestSweepIdleQuotaTrackersEvictsStaleAndKeepsActive(t *testing.T) {
 	staleKey := "sk-stale-sweep-XXXX"
 	activeKey := "sk-active-sweep-XXXX"
 	t.Cleanup(func() {
-		rpmTrackers.Delete(staleKey)
-		tpmTrackers.Delete(staleKey)
-		snapshotLimits.Delete(staleKey)
-		rpmTrackers.Delete(activeKey)
-		tpmTrackers.Delete(activeKey)
-		snapshotLimits.Delete(activeKey)
+		quotaEntries.Delete(staleKey)
+		quotaEntries.Delete(activeKey)
 	})
 
 	base := time.Now().Add(-quotaTrackerIdleTTL - time.Minute)
-	staleRPM := &slidingWindow{}
-	staleRPM.addAt(base)
-	staleTPM := &tokenWindow{}
-	staleTPM.addAt(base, 100)
-	rpmTrackers.Store(staleKey, staleRPM)
-	tpmTrackers.Store(staleKey, staleTPM)
+	getRPMTracker(staleKey).addAt(base)
+	getTPMTracker(staleKey).addAt(base, 100)
 	UpdateKeyLimits(staleKey, 60, 10000)
 
-	activeRPM := &slidingWindow{}
-	activeRPM.addAt(time.Now())
-	rpmTrackers.Store(activeKey, activeRPM)
+	getRPMTracker(activeKey).addAt(time.Now())
 	UpdateKeyLimits(activeKey, 60, 10000)
 
-	sweepIdleQuotaTrackers(time.Now())
+	sweepIdleQuotaTrackersSync(time.Now())
 
-	if _, ok := rpmTrackers.Load(staleKey); ok {
-		t.Fatal("stale RPM tracker was not evicted")
+	if _, ok := quotaEntries.Load(staleKey); ok {
+		t.Fatal("stale quota entry was not evicted")
 	}
-	if _, ok := tpmTrackers.Load(staleKey); ok {
-		t.Fatal("stale TPM tracker was not evicted")
+	v, ok := quotaEntries.Load(activeKey)
+	if !ok {
+		t.Fatal("active quota entry was unexpectedly evicted")
 	}
-	if _, ok := snapshotLimits.Load(staleKey); ok {
-		t.Fatal("stale snapshotLimits entry was not evicted")
+	activeEntry := v.(*subjectQuotaEntry)
+	activeEntry.mu.Lock()
+	hasLimits := activeEntry.hasLimits
+	limits := activeEntry.limits
+	activeEntry.mu.Unlock()
+	if !hasLimits || limits != [2]int{60, 10000} {
+		t.Fatalf("active entry limits = %v (has=%v), want [60 10000]", limits, hasLimits)
 	}
-	if _, ok := rpmTrackers.Load(activeKey); !ok {
-		t.Fatal("active RPM tracker was unexpectedly evicted")
+}
+
+func TestQuotaEntriesConcurrentEvictionAndActiveWritesNoLostUpdates(t *testing.T) {
+	const subjects = 12
+	const writersPerSubject = 4
+	const opsPerWriter = 100
+
+	keys := make([]string, subjects)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("sk-race-evict-%d", i)
+	}
+	t.Cleanup(func() {
+		for _, k := range keys {
+			quotaEntries.Delete(k)
+		}
+	})
+
+	now := time.Now()
+	staleBase := now.Add(-quotaTrackerIdleTTL - time.Minute)
+	// Seed every subject as stale so sweep immediately races with incoming writes.
+	for _, k := range keys {
+		getRPMTracker(k).addAt(staleBase)
+	}
+
+	var wg sync.WaitGroup
+	// Sweeper goroutines aggressively evicting idle entries.
+	for s := 0; s < 3; s++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 150; i++ {
+				sweepIdleQuotaTrackersSync(now)
+			}
+		}()
+	}
+
+	// Concurrent writers recording RPM, TPM, and limit snapshots.
+	for _, k := range keys {
+		k := k
+		for w := 0; w < writersPerSubject; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < opsPerWriter; i++ {
+					getRPMTracker(k).addAt(now)
+					getTPMTracker(k).addAt(now, 10)
+					UpdateKeyLimits(k, 1000, 50000)
+				}
+			}()
+		}
+	}
+	wg.Wait()
+
+	wantRPM := writersPerSubject * opsPerWriter
+	wantTPM := int64(writersPerSubject * opsPerWriter * 10)
+	for _, k := range keys {
+		if got := getRPMTracker(k).countAt(now); got != wantRPM {
+			t.Fatalf("subject %s rpm = %d, want %d (lost update during concurrent sweep)", k, got, wantRPM)
+		}
+		if got := getTPMTracker(k).sumAt(now); got != wantTPM {
+			t.Fatalf("subject %s tpm = %d, want %d (lost update during concurrent sweep)", k, got, wantTPM)
+		}
 	}
 }

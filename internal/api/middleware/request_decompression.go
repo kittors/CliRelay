@@ -88,14 +88,20 @@ func releaseZstdDecoder(dec *zstd.Decoder) {
 type decompressedReadCloser struct {
 	io.Reader
 	once    sync.Once
-	closeFn func() error
+	br      *bufio.Reader
+	rawBody io.ReadCloser
+	release func()
 }
 
 func (r *decompressedReadCloser) Close() error {
 	var err error
 	r.once.Do(func() {
-		if r.closeFn != nil {
-			err = r.closeFn()
+		if r.release != nil {
+			r.release()
+		}
+		releaseBufioReader(r.br)
+		if r.rawBody != nil {
+			err = r.rawBody.Close()
 		}
 	})
 	return err
@@ -126,14 +132,6 @@ func DecompressRequestMiddleware() gin.HandlerFunc {
 			}
 		}
 
-		wrapDecoded := func(body io.ReadCloser) io.ReadCloser {
-			return http.MaxBytesReader(c.Writer, body, limit)
-		}
-		clearDecodedHeaders := func() {
-			c.Request.Header.Del("Content-Encoding")
-			c.Request.Header.Del("Content-Length")
-			c.Request.ContentLength = -1
-		}
 		abortInvalidEncoding := func(message string, status int) {
 			releaseBufioReader(br)
 			_ = rawBody.Close()
@@ -145,72 +143,67 @@ func DecompressRequestMiddleware() gin.HandlerFunc {
 			})
 		}
 
+		var (
+			decoded    io.Reader
+			release    func()
+			compressed bool
+		)
 		switch encoding {
 		case "", "identity":
-			c.Request.Body = &decompressedReadCloser{
-				Reader: br,
-				closeFn: func() error {
-					releaseBufioReader(br)
-					return rawBody.Close()
-				},
-			}
+			decoded = br
 		case "gzip", "x-gzip":
 			reader, err := acquireGzipReader(br)
 			if err != nil {
 				abortInvalidEncoding("invalid gzip request body", http.StatusBadRequest)
 				return
 			}
-			c.Request.Body = wrapDecoded(&decompressedReadCloser{
-				Reader: reader,
-				closeFn: func() error {
-					releaseGzipReader(reader)
-					releaseBufioReader(br)
-					return rawBody.Close()
-				},
-			})
-			clearDecodedHeaders()
+			decoded = reader
+			release = func() { releaseGzipReader(reader) }
+			compressed = true
 		case "br":
-			c.Request.Body = wrapDecoded(&decompressedReadCloser{
-				Reader: brotli.NewReader(br),
-				closeFn: func() error {
-					releaseBufioReader(br)
-					return rawBody.Close()
-				},
-			})
-			clearDecodedHeaders()
+			decoded = brotli.NewReader(br)
+			compressed = true
 		case "zstd":
 			reader, err := acquireZstdDecoder(br)
 			if err != nil {
 				abortInvalidEncoding("invalid zstd request body", http.StatusBadRequest)
 				return
 			}
-			c.Request.Body = wrapDecoded(&decompressedReadCloser{
-				Reader: reader,
-				closeFn: func() error {
-					releaseZstdDecoder(reader)
-					releaseBufioReader(br)
-					return rawBody.Close()
-				},
-			})
-			clearDecodedHeaders()
+			decoded = reader
+			release = func() { releaseZstdDecoder(reader) }
+			compressed = true
 		case "deflate":
 			reader, err := zlib.NewReader(br)
 			if err != nil {
 				abortInvalidEncoding("invalid deflate request body", http.StatusBadRequest)
 				return
 			}
-			c.Request.Body = wrapDecoded(&decompressedReadCloser{
-				Reader: reader,
-				closeFn: func() error {
-					_ = reader.Close()
-					releaseBufioReader(br)
-					return rawBody.Close()
-				},
-			})
-			clearDecodedHeaders()
+			decoded = reader
+			release = func() { _ = reader.Close() }
+			compressed = true
 		default:
 			abortInvalidEncoding("unsupported content encoding: "+encoding, http.StatusUnsupportedMediaType)
 			return
+		}
+
+		drc := &decompressedReadCloser{
+			Reader:  decoded,
+			br:      br,
+			rawBody: rawBody,
+			release: release,
+		}
+		// Guarantee pooled readers and the underlying request body are always
+		// released when a downstream middleware aborts early (e.g. 401/403/429)
+		// without reading or closing c.Request.Body.
+		defer func() { _ = drc.Close() }()
+
+		if compressed {
+			c.Request.Body = http.MaxBytesReader(c.Writer, drc, limit)
+			c.Request.Header.Del("Content-Encoding")
+			c.Request.Header.Del("Content-Length")
+			c.Request.ContentLength = -1
+		} else {
+			c.Request.Body = drc
 		}
 
 		c.Next()

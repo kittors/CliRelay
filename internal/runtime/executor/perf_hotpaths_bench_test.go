@@ -3,6 +3,8 @@ package executor
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -34,11 +36,19 @@ func BenchmarkParseOpenAIStreamUsageDeltaStream(b *testing.B) {
 }
 
 func TestCloakASCIIFastPathMatchesRegexSemantics(t *testing.T) {
-	words := []string{"Claude", "ClaudeCode", "CursorIDE"}
+	words := []string{"Claude", "claude", "ClaudeCode", "CursorIDE"}
 	matcher := buildSensitiveWordMatcher(words)
 	if matcher == nil || !matcher.asciiFast {
 		t.Fatalf("expected asciiFast matcher, got %+v", matcher)
 	}
+	if matcher.regex != nil {
+		t.Fatal("asciiFast matcher must not compile unused regexp")
+	}
+	// Deduplicated lowercase entries for 'c': claudecode, cursoride, claude (3, not 4).
+	if got := len(matcher.byFirst['c']); got != 3 {
+		t.Fatalf("byFirst['c'] len = %d (%v), want 3 deduplicated entries", got, matcher.byFirst['c'])
+	}
+	refRe := regexp.MustCompile(`(?i)ClaudeCode|CursorIDE|Claude`)
 	cases := []string{
 		"plain text without hits",
 		"Using claudecode and CLAUDE with cursoride!",
@@ -47,7 +57,7 @@ func TestCloakASCIIFastPathMatchesRegexSemantics(t *testing.T) {
 	}
 	for _, tc := range cases {
 		got := matcher.obfuscateText(tc)
-		want := matcher.regex.ReplaceAllStringFunc(tc, obfuscateWord)
+		want := refRe.ReplaceAllStringFunc(tc, obfuscateWord)
 		if got != want {
 			t.Fatalf("obfuscateText(%q) = %q, want %q", tc, got, want)
 		}
@@ -55,11 +65,57 @@ func TestCloakASCIIFastPathMatchesRegexSemantics(t *testing.T) {
 
 	// Non-ASCII sensitive word must cleanly fall back to regex path.
 	unicodeMatcher := buildSensitiveWordMatcher([]string{"测试词", "Claude"})
-	if unicodeMatcher == nil || unicodeMatcher.asciiFast {
+	if unicodeMatcher == nil || unicodeMatcher.asciiFast || unicodeMatcher.regex == nil {
 		t.Fatalf("expected non-ascii matcher fallback, got %+v", unicodeMatcher)
 	}
 	if got, want := unicodeMatcher.obfuscateText("这是测试词和Claude"), unicodeMatcher.regex.ReplaceAllStringFunc("这是测试词和Claude", obfuscateWord); got != want {
 		t.Fatalf("unicode obfuscateText = %q, want %q", got, want)
+	}
+}
+
+func TestObfuscateMessagesPreservesHTMLCharacters(t *testing.T) {
+	matcher := buildSensitiveWordMatcher([]string{"ClaudeCode"})
+	payload := []byte(`{"system":"Use ClaudeCode & <tag>","messages":[{"role":"user","content":"Check <script>alert(1)</script> & ClaudeCode > 0"},{"role":"assistant","content":[{"type":"text","text":"Reply <b>ClaudeCode</b> & a < b"}]}]}`)
+
+	out := obfuscateSensitiveWords(payload, matcher)
+	for _, escaped := range []string{`\u003c`, `\u003e`, `\u0026`} {
+		if bytes.Contains(out, []byte(escaped)) {
+			t.Fatalf("obfuscated JSON unexpectedly HTML-escaped characters (%s): %s", escaped, string(out))
+		}
+	}
+	if !bytes.Contains(out, []byte(`<script>alert(1)</script> & C`+zeroWidthSpace+`laudeCode > 0`)) {
+		t.Fatalf("string message missing expected obfuscated literal content: %s", string(out))
+	}
+	if !bytes.Contains(out, []byte(`<b>C`+zeroWidthSpace+`laudeCode</b> & a < b`)) {
+		t.Fatalf("block message missing expected obfuscated literal content: %s", string(out))
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("obfuscated output is not valid JSON: %v\n%s", err, string(out))
+	}
+	if !strings.Contains(string(out), zeroWidthSpace) {
+		t.Fatal("expected zero-width space obfuscation in output")
+	}
+
+	// Verify appendJSONStringNoEscape matches encoding/json with SetEscapeHTML(false) byte-for-byte.
+	samples := []string{
+		`plain <script> & "quotes" \ backslash`,
+		"controls:\x00\x08\x0c\n\r\t\x1f",
+		"unicode: 中文 🚀 \u2028 \u2029",
+		string([]byte{'b', 'a', 'd', 0xff, 'x'}),
+	}
+	for _, s := range samples {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(s); err != nil {
+			t.Fatalf("json.Encoder.Encode(%q): %v", s, err)
+		}
+		want := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+		got := appendJSONStringNoEscape(nil, s)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("appendJSONStringNoEscape(%q) = %s, want %s", s, got, want)
+		}
 	}
 }
 

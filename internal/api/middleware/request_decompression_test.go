@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"compress/zlib"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime/debug"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/andybalholm/brotli"
@@ -165,5 +169,113 @@ func TestDecompressRequestMiddlewareRejectsUnsupportedEncoding(t *testing.T) {
 
 	if w.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusUnsupportedMediaType, w.Body.String())
+	}
+}
+
+type trackingReadCloser struct {
+	io.Reader
+	closes atomic.Int32
+}
+
+func (t *trackingReadCloser) Close() error {
+	t.closes.Add(1)
+	return nil
+}
+
+func TestDecompressRequestMiddlewareReleasesBodyAndPoolsOnEarly401Abort(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previousLimit := bodyutil.ModelRequestBodyLimit()
+	t.Cleanup(func() { bodyutil.SetModelRequestBodyLimit(previousLimit) })
+	bodyutil.SetModelRequestBodyLimit(1 << 20)
+
+	// Disable GC briefly so sync.Pool items returned on middleware exit are not
+	// swept before the assertion checks that each pool received its reader back.
+	prevGC := debug.SetGCPercent(-1)
+	t.Cleanup(func() { debug.SetGCPercent(prevGC) })
+
+	raw := []byte(`{"model":"gpt-5.5","input":"unauthorized"}`)
+	cases := []struct {
+		name     string
+		encoding string
+		body     []byte
+		pool     *sync.Pool
+	}{
+		{name: "identity", encoding: "", body: raw, pool: &decompressBufioPool},
+		{name: "gzip", encoding: "gzip", body: gzipRequestBody(t, raw), pool: &decompressGzipPool},
+		{name: "zstd", encoding: "zstd", body: zstdRequestBody(t, raw), pool: &decompressZstdPool},
+		{name: "br", encoding: "br", body: brotliRequestBody(t, raw), pool: &decompressBufioPool},
+		{name: "deflate", encoding: "deflate", body: deflateRequestBody(t, raw), pool: &decompressBufioPool},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Count bufio allocations from decompressBufioPool; after the first
+			// early-401 request releases its reader, a second request must reuse it.
+			var bufioCreated atomic.Int32
+			origBufioNew := decompressBufioPool.New
+			decompressBufioPool.New = func() any {
+				bufioCreated.Add(1)
+				return origBufioNew()
+			}
+			t.Cleanup(func() { decompressBufioPool.New = origBufioNew })
+
+			// Drain pools without a New func so we can assert deterministic return.
+			if tc.pool != &decompressBufioPool {
+				for tc.pool.Get() != nil {
+				}
+			}
+
+			r := gin.New()
+			r.Use(DecompressRequestMiddleware())
+			// Downstream auth middleware aborts 401 without reading or closing c.Request.Body.
+			r.POST("/v1/responses", func(c *gin.Context) {
+				c.AbortWithStatus(http.StatusUnauthorized)
+			})
+
+			runAbortReq := func() {
+				body := &trackingReadCloser{Reader: bytes.NewReader(tc.body)}
+				req := httptest.NewRequest(http.MethodPost, "/v1/responses", body)
+				req.Header.Set("Content-Type", "application/json")
+				if tc.encoding != "" {
+					req.Header.Set("Content-Encoding", tc.encoding)
+				}
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+
+				if w.Code != http.StatusUnauthorized {
+					t.Fatalf("status = %d, want 401", w.Code)
+				}
+				if got := body.closes.Load(); got != 1 {
+					t.Fatalf("underlying rawBody.Close() called %d times, want 1", got)
+				}
+				// Calling Close() again on c.Request.Body must remain idempotent.
+				_ = req.Body.Close()
+				if got := body.closes.Load(); got != 1 {
+					t.Fatalf("underlying rawBody.Close() called %d times after second Close, want 1", got)
+				}
+			}
+
+			// Go's -race detector intentionally drops ~25% of sync.Pool.Put calls,
+			// so run a small batch and assert both deterministic rawBody.Close() on
+			// every abort and actual pool reuse across the batch.
+			const attempts = 16
+			poolReturnedHits := 0
+			beforeBatch := bufioCreated.Load()
+			for i := 0; i < attempts; i++ {
+				runAbortReq()
+				if tc.pool != &decompressBufioPool {
+					if returned := tc.pool.Get(); returned != nil {
+						poolReturnedHits++
+						tc.pool.Put(returned)
+					}
+				}
+			}
+			if tc.pool != &decompressBufioPool && poolReturnedHits == 0 {
+				t.Fatalf("expected pooled %s reader to be returned on early 401 abort across %d requests", tc.name, attempts)
+			}
+			if allocated := bufioCreated.Load() - beforeBatch; allocated >= attempts {
+				t.Fatalf("all %d early-401 requests allocated fresh bufio.Readers (%d); pool reader was not returned", attempts, allocated)
+			}
+		})
 	}
 }
