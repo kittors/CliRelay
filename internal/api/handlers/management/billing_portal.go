@@ -49,7 +49,7 @@ func (h *Handler) PostPortalBillingOrder(c *gin.Context) {
 		user.TenantID,
 		user.ID,
 		user.Username,
-		billingBaseURLFromRequest(c),
+		h.billingBaseURLFromRequest(c),
 		input,
 	)
 	if err != nil {
@@ -110,7 +110,7 @@ func (h *Handler) PostPublicBillingOrder(c *gin.Context) {
 		writeInvalidBillingBodyError(c, err)
 		return
 	}
-	order, err := h.billingService().CreatePublicOrder(c.Request.Context(), c.Param("code"), billingBaseURLFromRequest(c), input)
+	order, err := h.billingService().CreatePublicOrder(c.Request.Context(), c.Param("code"), h.billingBaseURLFromRequest(c), input)
 	if err != nil {
 		respondBillingError(c, err)
 		return
@@ -225,7 +225,7 @@ func (h *Handler) PostPublicKeyBillingOrder(c *gin.Context) {
 		c.Request.Context(),
 		strings.TrimSpace(row.TenantID),
 		strings.TrimSpace(row.ID),
-		billingBaseURLFromRequest(c),
+		h.billingBaseURLFromRequest(c),
 		billing.CreateOrderInput{
 			PlanID:            body.PlanID,
 			PayChannel:        body.PayChannel,

@@ -2,8 +2,10 @@ package tlsfingerprint
 
 import (
 	"container/list"
+	"errors"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -23,6 +25,10 @@ type PoolKey struct {
 	InsecureSkipVerify bool
 	CACertPath         string
 	CACertStat         string
+	// PublicOnly separates dial-time SSRF-guarded transports (used by
+	// caller-controlled endpoints such as /api-call) from unguarded transports
+	// so pooled HTTP/2 connections are never shared across trust boundaries.
+	PublicOnly bool
 }
 
 type poolEntry struct {
@@ -73,6 +79,20 @@ func DefaultPool() *Pool {
 // Construction failures are not cached permanently except via caller logging,
 // allowing transient CA file fixes to recover cleanly.
 func (p *Pool) Get(key PoolKey, dialTimeout time.Duration) (*RoundTripper, error) {
+	return p.GetWithDialControl(key, dialTimeout, nil)
+}
+
+// GetWithDialControl returns the cached RoundTripper for key, applying
+// dialControl when PublicOnly is set. PublicOnly and dialControl must match so
+// guarded and unguarded transports never share a cache slot and a PublicOnly
+// request fails closed if no DialControl is provided.
+func (p *Pool) GetWithDialControl(key PoolKey, dialTimeout time.Duration, dialControl func(network, address string, c syscall.RawConn) error) (*RoundTripper, error) {
+	if key.PublicOnly && dialControl == nil {
+		return nil, errors.New("tlsfingerprint: PublicOnly requires a non-nil DialControl")
+	}
+	if !key.PublicOnly && dialControl != nil {
+		return nil, errors.New("tlsfingerprint: DialControl requires PoolKey.PublicOnly")
+	}
 	key.Profile = NormalizeProfileName(key.Profile)
 	if key.Profile == "" {
 		key.Profile = DefaultProfile
@@ -97,6 +117,7 @@ func (p *Pool) Get(key PoolKey, dialTimeout time.Duration) (*RoundTripper, error
 		DialTimeout:        dialTimeout,
 		InsecureSkipVerify: key.InsecureSkipVerify,
 		CACertPath:         key.CACertPath,
+		DialControl:        dialControl,
 	})
 	if err != nil {
 		return nil, err

@@ -18,8 +18,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
+	"sync"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 )
 
 // flexString unmarshals JSON strings, numbers, booleans, or null into a string without losing
@@ -103,69 +105,50 @@ type XunhuClient struct {
 	HTTPClient *http.Client
 }
 
-var xunhuBlockedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("10.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("127.0.0.0/8"),
-	netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.168.0.0/16"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("224.0.0.0/4"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("::/128"),
-	netip.MustParsePrefix("::1/128"),
-	netip.MustParsePrefix("fc00::/7"),
-	netip.MustParsePrefix("fe80::/10"),
-	netip.MustParsePrefix("ff00::/8"),
-}
-
-func xunhuPublicOnlyControl(_, address string, _ syscall.RawConn) error {
-	addrPort, err := netip.ParseAddrPort(address)
-	if err != nil {
+var xunhuPublicOnlyControl = util.PublicOnlyDialControlWithError(func(_ netip.Addr, parseErr error) error {
+	if parseErr != nil {
 		return fmt.Errorf("payment gateway address is private or invalid")
 	}
-	addr := addrPort.Addr().Unmap()
-	if !addr.IsValid() || addr.IsUnspecified() || addr.IsLoopback() || addr.IsPrivate() ||
-		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() {
-		return fmt.Errorf("payment gateway address is private or internal")
-	}
-	for _, prefix := range xunhuBlockedPrefixes {
-		if prefix.Contains(addr) {
-			return fmt.Errorf("payment gateway address is private or internal")
-		}
-	}
-	return nil
-}
+	return fmt.Errorf("payment gateway address is private or internal")
+})
 
-func newDefaultXunhuHTTPClient() *http.Client {
-	dialer := &net.Dialer{
-		Timeout:   10 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Control:   xunhuPublicOnlyControl,
-	}
-	transport := &http.Transport{
-		DialContext:           dialer.DialContext,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          16,
-		IdleConnTimeout:       60 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: time.Second,
-	}
-	return &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+var (
+	defaultXunhuHTTPClientOnce sync.Once
+	defaultXunhuHTTPClient     *http.Client
+)
+
+// sharedDefaultXunhuHTTPClient returns a package-wide reusable HTTP client so
+// callers that leave HTTPClient nil share one guarded connection pool instead
+// of leaking an http.Transport on every postForm call.
+func sharedDefaultXunhuHTTPClient() *http.Client {
+	defaultXunhuHTTPClientOnce.Do(func() {
+		dialer := &net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+			Control:   xunhuPublicOnlyControl,
+		}
+		transport := &http.Transport{
+			DialContext:           dialer.DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          16,
+			IdleConnTimeout:       60 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		}
+		defaultXunhuHTTPClient = &http.Client{
+			Timeout:   15 * time.Second,
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	})
+	return defaultXunhuHTTPClient
 }
 
 func NewXunhuClient(httpClient *http.Client) *XunhuClient {
 	if httpClient == nil {
-		httpClient = newDefaultXunhuHTTPClient()
+		httpClient = sharedDefaultXunhuHTTPClient()
 	}
 	return &XunhuClient{HTTPClient: httpClient}
 }
@@ -450,7 +433,7 @@ func (c *XunhuClient) postForm(ctx context.Context, endpoint string, params map[
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := c.HTTPClient
 	if client == nil {
-		client = newDefaultXunhuHTTPClient()
+		client = sharedDefaultXunhuHTTPClient()
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -493,7 +476,7 @@ func validateHTTPURL(field, raw string) error {
 		}
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" || u.User != nil {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Hostname()) == "" || u.User != nil {
 		return fieldErr(field, "must be a valid http or https URL")
 	}
 	return nil

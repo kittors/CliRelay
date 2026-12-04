@@ -33,24 +33,6 @@ var (
 	}
 )
 
-var blockedAPICallPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("10.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("127.0.0.0/8"),
-	netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.168.0.0/16"),
-	fakeIPPrefix,
-	netip.MustParsePrefix("224.0.0.0/4"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("::/128"),
-	netip.MustParsePrefix("::1/128"),
-	netip.MustParsePrefix("fc00::/7"),
-	netip.MustParsePrefix("fe80::/10"),
-	netip.MustParsePrefix("ff00::/8"),
-}
-
 type apiCallURLBlockError struct {
 	Code    string
 	Message string
@@ -314,11 +296,14 @@ func validateAPICallURL(ctx context.Context, parsedURL *url.URL, hasExplicitProx
 	if addr, err := netip.ParseAddr(host); err == nil {
 		return validateAPICallAddr(host, addr, true)
 	}
-	lowerHost := strings.ToLower(strings.TrimSuffix(host, "."))
-	if lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost") {
+	trimmedHost := strings.TrimRight(host, ".")
+	if addr, err := netip.ParseAddr(trimmedHost); err == nil {
+		return validateAPICallAddr(host, addr, true)
+	}
+	if util.IsBlockedPrivateHost(host) {
 		return &apiCallURLBlockError{
 			Code:    "blocked_private_address",
-			Message: fmt.Sprintf("出于安全策略，已拦截对本机或内网/保留网段地址 %q（localhost）的请求", host),
+			Message: fmt.Sprintf("出于安全策略，已拦截对本机或内网/保留网段地址 %q 的请求", host),
 			Host:    host,
 			Details: map[string]any{"host": host},
 		}
@@ -380,7 +365,7 @@ func validateAPICallAddr(host string, addr netip.Addr, isLiteralIP bool) *apiCal
 			Details: map[string]any{"host": host, "ip": unmapped.String()},
 		}
 	}
-	if apiCallAddrBlocked(unmapped) {
+	if util.IsBlockedPrivateAddr(unmapped) {
 		return &apiCallURLBlockError{
 			Code:    "blocked_private_address",
 			Message: fmt.Sprintf("出于安全策略，已拦截对本机或内网/保留网段地址 %q（%s）的请求", host, unmapped.String()),
@@ -390,22 +375,6 @@ func validateAPICallAddr(host string, addr netip.Addr, isLiteralIP bool) *apiCal
 		}
 	}
 	return nil
-}
-
-func apiCallAddrBlocked(addr netip.Addr) bool {
-	if !addr.IsValid() {
-		return true
-	}
-	addr = addr.Unmap()
-	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() {
-		return true
-	}
-	for _, prefix := range blockedAPICallPrefixes {
-		if prefix.Contains(addr) {
-			return true
-		}
-	}
-	return false
 }
 
 func formatAPICallByteLimit(limitBytes int64) string {

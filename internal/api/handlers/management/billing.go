@@ -111,38 +111,6 @@ func billingLifetimeUsageLookup(_ string, kind billing.TargetKind, targetID stri
 	return 0
 }
 
-func billingBaseURLFromRequest(c *gin.Context) string {
-	if c == nil || c.Request == nil {
-		return ""
-	}
-	// Only trust X-Forwarded-* headers when the immediate peer is a loopback or
-	// private reverse proxy (e.g. local nginx). Direct public requests cannot
-	// forge notify_url/return_url via spoofed X-Forwarded-Host.
-	trustedProxy := isPrivateOrLocalHost(c.Request.RemoteAddr)
-	host := ""
-	if trustedProxy {
-		host = sanitizeForwardedHost(c.GetHeader("X-Forwarded-Host"))
-	}
-	if host == "" {
-		host = sanitizeForwardedHost(c.Request.Host)
-	}
-	if host == "" {
-		return ""
-	}
-	scheme := ""
-	if trustedProxy {
-		scheme = sanitizeForwardedScheme(c.GetHeader("X-Forwarded-Proto"))
-	}
-	if scheme == "" {
-		if c.Request.TLS != nil {
-			scheme = "https"
-		} else {
-			scheme = "http"
-		}
-	}
-	return scheme + "://" + host
-}
-
 func respondBillingError(c *gin.Context, err error) {
 	var fieldErr *billing.FieldError
 	switch {
@@ -192,7 +160,7 @@ func writeInvalidBillingBodyError(c *gin.Context, err error) {
 }
 
 func (h *Handler) GetBillingSettings(c *gin.Context) {
-	view, err := h.billingService().GetSettingsView(c.Request.Context(), effectiveTenantID(c), billingBaseURLFromRequest(c))
+	view, err := h.billingService().GetSettingsView(c.Request.Context(), effectiveTenantID(c), h.billingBaseURLFromRequest(c))
 	if err != nil {
 		respondBillingError(c, err)
 		return
@@ -208,7 +176,7 @@ func (h *Handler) PutBillingSettings(c *gin.Context) {
 		return
 	}
 	principal, _ := principalFromContext(c)
-	view, err := h.billingService().UpdateSettings(c.Request.Context(), effectiveTenantID(c), principal.User.Username, billingBaseURLFromRequest(c), patch)
+	view, err := h.billingService().UpdateSettings(c.Request.Context(), effectiveTenantID(c), principal.User.Username, h.billingBaseURLFromRequest(c), patch)
 	if err != nil {
 		respondBillingError(c, err)
 		return
@@ -277,7 +245,7 @@ func (h *Handler) DeleteBillingPlan(c *gin.Context) {
 }
 
 func (h *Handler) GetBillingBindings(c *gin.Context) {
-	items, err := h.billingService().ListBindingViews(c.Request.Context(), effectiveTenantID(c), billingBaseURLFromRequest(c))
+	items, err := h.billingService().ListBindingViews(c.Request.Context(), effectiveTenantID(c), h.billingBaseURLFromRequest(c))
 	if err != nil {
 		respondBillingError(c, err)
 		return
@@ -308,7 +276,7 @@ func (h *Handler) PutBillingBinding(c *gin.Context) {
 		writeInvalidBillingBodyError(c, err)
 		return
 	}
-	view, err := h.billingService().UpsertBinding(c.Request.Context(), effectiveTenantID(c), billingBaseURLFromRequest(c), input)
+	view, err := h.billingService().UpsertBinding(c.Request.Context(), effectiveTenantID(c), h.billingBaseURLFromRequest(c), input)
 	if err != nil {
 		respondBillingError(c, err)
 		return
@@ -317,7 +285,7 @@ func (h *Handler) PutBillingBinding(c *gin.Context) {
 }
 
 func (h *Handler) PostBillingBindingRotateCode(c *gin.Context) {
-	view, err := h.billingService().RotateBindingPublicCode(c.Request.Context(), effectiveTenantID(c), c.Param("id"), billingBaseURLFromRequest(c))
+	view, err := h.billingService().RotateBindingPublicCode(c.Request.Context(), effectiveTenantID(c), c.Param("id"), h.billingBaseURLFromRequest(c))
 	if err != nil {
 		respondBillingError(c, err)
 		return

@@ -25,3 +25,17 @@ func TestDefaultXunhuClientBlocksLoopbackSSRF(t *testing.T) {
 		t.Fatalf("loopback server received %d request(s), want 0", hits.Load())
 	}
 }
+
+func TestDefaultXunhuClientReusesSingletonAndValidateHTTPURLRejectsPortOnly(t *testing.T) {
+	c1 := NewXunhuClient(nil)
+	c2 := NewXunhuClient(nil)
+	if c1.HTTPClient == nil || c1.HTTPClient != c2.HTTPClient {
+		t.Fatalf("NewXunhuClient(nil) did not reuse shared singleton HTTPClient")
+	}
+	if err := validateHTTPURL("xunhu_gateway_url", "http://:8080"); err == nil {
+		t.Fatal("validateHTTPURL(\"http://:8080\") = nil, want error for missing hostname")
+	}
+	if err := validateHTTPURL("xunhu_gateway_url", "https://api.xunhupay.com/payment/do.html"); err != nil {
+		t.Fatalf("validateHTTPURL(valid) = %v, want nil", err)
+	}
+}
