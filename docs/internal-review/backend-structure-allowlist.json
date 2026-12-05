@@ -3,30 +3,14 @@
     "allow_above_1200": [
       {
         "path": "internal/registry/model_definitions_static_data.go",
-        "max_lines": 1321,
+        "max_lines": 1292,
         "reason": "Static model definition data exception; keep out of business-logic large-file goals unless generation/storage changes."
       }
     ],
     "baseline_above_800": [
       {
-        "path": "internal/enduser/service.go",
-        "max_lines": 987
-      },
-      {
-        "path": "internal/identity/service.go",
-        "max_lines": 893
-      },
-      {
-        "path": "internal/management/aiaccountstatus/service.go",
-        "max_lines": 808
-      },
-      {
         "path": "internal/management/modelcatalog/availability.go",
         "max_lines": 965
-      },
-      {
-        "path": "internal/storage/sqlstore/apikey/store.go",
-        "max_lines": 1034
       },
       {
         "path": "internal/storage/sqlstore/modelconfig/store.go",
@@ -37,16 +21,8 @@
         "max_lines": 901
       },
       {
-        "path": "internal/usage/openrouter_model_sync.go",
-        "max_lines": 997
-      },
-      {
-        "path": "internal/usage/usage_db.go",
-        "max_lines": 911
-      },
-      {
         "path": "sdk/api/handlers/handlers.go",
-        "max_lines": 944
+        "max_lines": 941
       }
     ]
   },

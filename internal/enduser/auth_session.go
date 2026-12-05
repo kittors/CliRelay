@@ -2,10 +2,13 @@ package enduser
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -46,18 +49,15 @@ func (s *Service) Login(ctx context.Context, username, password, userAgent strin
 		t := lockedUntil.Time
 		u.LockedUntil = &t
 	}
-	if u.Status == "disabled" {
-		return result, ErrAccountDisabled
-	}
-	if u.Status == "locked" {
-		return result, ErrAccountLocked
-	}
 	// The cooldown is enforced before the password is compared: during it no
 	// password is checked or counted, so retrying into a closed door can neither
 	// reveal which guess was right nor walk the account up the ladder.
 	if now := time.Now(); u.LockedUntil != nil && u.LockedUntil.After(now) {
 		return result, loginlockout.NewCooldownError(*u.LockedUntil, now)
 	}
+	// Compare password before checking administrative disabled/locked status so
+	// unauthenticated callers cannot enumerate disabled/locked usernames by timing
+	// or distinct error codes with arbitrary wrong passwords (mirrors identity.Login).
 	if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(password)) != nil {
 		// Atomic increment to avoid lost updates under concurrent failures. The
 		// CASE restarts the count once the previous failure fell outside the
@@ -65,7 +65,7 @@ func (s *Service) Login(ctx context.Context, username, password, userAgent strin
 		// rather than "failures ever" — the latter locked accounts on mistypes
 		// spread across months.
 		var newCount int
-		_ = s.db.QueryRowContext(ctx, `
+		if err := s.db.QueryRowContext(ctx, `
 			UPDATE end_users
 			   SET failed_login_count = CASE
 			         WHEN last_failed_login_at IS NULL
@@ -74,7 +74,9 @@ func (s *Service) Login(ctx context.Context, username, password, userAgent strin
 			       last_failed_login_at = now(),
 			       updated_at = now()
 			WHERE id = ? RETURNING failed_login_count
-		`, loginlockout.FailureWindow.Seconds(), u.ID).Scan(&newCount)
+		`, loginlockout.FailureWindow.Seconds(), u.ID).Scan(&newCount); err != nil {
+			return result, fmt.Errorf("enduser: record login failure: %w", err)
+		}
 		if newCount == 0 {
 			newCount = u.FailedLoginCount + 1
 		}
@@ -82,14 +84,22 @@ func (s *Service) Login(ctx context.Context, username, password, userAgent strin
 		var armedUntil time.Time
 		if stage, wait, apply := loginlockout.Penalty(newCount); apply && wait > 0 {
 			armedUntil = now.Add(wait)
-			_, _ = s.db.ExecContext(ctx, `
+			if _, err := s.db.ExecContext(ctx, `
 				UPDATE end_users SET lock_stage = ?, locked_until = ?, updated_at = now()
 				WHERE id = ?
-			`, stage, armedUntil, u.ID)
+			`, stage, armedUntil, u.ID); err != nil {
+				return result, fmt.Errorf("enduser: arm login lockout: %w", err)
+			}
 		}
 		// Still a wrong password even when it armed the cooldown, so the API
 		// layer charges its guess budget for it; the cooldown rides along.
 		return result, loginlockout.NewFailure(ErrInvalidCredentials, newCount, armedUntil, now)
+	}
+	if u.Status == "disabled" {
+		return result, ErrAccountDisabled
+	}
+	if u.Status == "locked" {
+		return result, ErrAccountLocked
 	}
 	if err := s.ensureTenantActive(ctx, u.TenantID); err != nil {
 		return result, err
@@ -288,4 +298,18 @@ func (s *Service) ChangePassword(ctx context.Context, user User, sessionID, curr
 		return err
 	}
 	return tx.Commit()
+}
+
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	return hex.EncodeToString(sum[:])
+}
+
+func randomPrefixedToken(prefix string) (plain, hash string, err error) {
+	raw := make([]byte, 32)
+	if _, err = rand.Read(raw); err != nil {
+		return "", "", err
+	}
+	plain = prefix + base64.RawURLEncoding.EncodeToString(raw)
+	return plain, tokenHash(plain), nil
 }

@@ -5,10 +5,6 @@ import (
 	"strings"
 )
 
-func opencodeGoSanitizeHistoricalImages(payload []byte) ([]byte, bool) {
-	return sanitizeImageInputs(payload, "[Image omitted from previous turn.]", false)
-}
-
 func sanitizeImageInputs(payload []byte, placeholder string, alwaysPlaceholder bool) ([]byte, bool) {
 	if len(payload) == 0 || !json.Valid(payload) {
 		return payload, false

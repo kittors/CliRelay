@@ -1,8 +1,11 @@
 package apitools
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -153,6 +156,17 @@ func (s *Service) ResolveProxyContext(auth *coreauth.Auth) errclassify.Context {
 }
 
 func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL) http.RoundTripper {
+	return s.apiCallTransportForURL(auth, targetURL, false)
+}
+
+// guardedAPICallTransportForURL enforces dial-time public-IP checks on direct
+// connections for caller-supplied /api-call URLs to close DNS-rebinding TOCTOU,
+// without breaking fixed-upstream probes or local httptest servers on APICallTransportForURL.
+func (s *Service) guardedAPICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL) http.RoundTripper {
+	return s.apiCallTransportForURL(auth, targetURL, true)
+}
+
+func (s *Service) apiCallTransportForURL(auth *coreauth.Auth, targetURL *url.URL, guardDirect bool) http.RoundTripper {
 	proxyStr, errProxy := s.resolveProxyURLStrict(auth)
 	if errProxy != nil {
 		return failClosedManagementTransport{err: errProxy}
@@ -166,7 +180,7 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 	accountKey := usage.ResolveAccountTransportIsolationKey(auth)
 	if proxyStr != "" {
 		if useTLSFingerprint {
-			if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, proxyStr, accountKey, sdkCfg); fpTransport != nil {
+			if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, proxyStr, accountKey, sdkCfg, false); fpTransport != nil {
 				return fpTransport
 			}
 		}
@@ -182,12 +196,15 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 		}
 	}
 	if useTLSFingerprint {
-		if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, "", accountKey, sdkCfg); fpTransport != nil {
+		if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, "", accountKey, sdkCfg, guardDirect); fpTransport != nil {
 			return fpTransport
 		}
 	}
+	if guardDirect {
+		return cachedManagementDirectTransport(sdkCfg, true)
+	}
 	if sdkCfg != nil && (sdkCfg.PreferIPv4 || sdkCfg.InsecureSkipVerify || strings.TrimSpace(sdkCfg.CACert) != "") {
-		if direct := cachedManagementDirectTransport(sdkCfg); direct != nil {
+		if direct := cachedManagementDirectTransport(sdkCfg, false); direct != nil {
 			return direct
 		}
 	}
@@ -260,11 +277,12 @@ func isCodexTargetURL(auth *coreauth.Auth, u *url.URL) bool {
 	return false
 }
 
-func cachedManagementTLSFingerprintTransport(profile, proxyStr, accountKey string, sdkCfg *config.SDKConfig) http.RoundTripper {
+func cachedManagementTLSFingerprintTransport(profile, proxyStr, accountKey string, sdkCfg *config.SDKConfig, guardDirect bool) http.RoundTripper {
 	poolKey := tlsfingerprint.PoolKey{
 		Profile:    tlsfingerprint.NormalizeProfileName(profile),
 		ProxyURL:   strings.TrimSpace(proxyStr),
 		AccountKey: strings.TrimSpace(accountKey),
+		PublicOnly: guardDirect,
 	}
 	if poolKey.Profile == "" {
 		poolKey.Profile = tlsfingerprint.DefaultProfile
@@ -275,10 +293,18 @@ func cachedManagementTLSFingerprintTransport(profile, proxyStr, accountKey strin
 		poolKey.CACertPath = strings.TrimSpace(sdkCfg.CACert)
 		poolKey.CACertStat = util.CACertStatFingerprint(poolKey.CACertPath)
 	}
-	rt, err := tlsfingerprint.DefaultPool().Get(poolKey, 30*time.Second)
+	var (
+		rt  *tlsfingerprint.RoundTripper
+		err error
+	)
+	if guardDirect {
+		rt, err = tlsfingerprint.DefaultPool().GetWithDialControl(poolKey, 30*time.Second, apiCallPublicOnlyControl)
+	} else {
+		rt, err = tlsfingerprint.DefaultPool().Get(poolKey, 30*time.Second)
+	}
 	if err != nil {
 		// Not cached, like a failed standard transport: the caller falls back
-		// to the standard path for this call.
+		// to the standard path (which stays guarded when guardDirect is true).
 		return nil
 	}
 	return rt
@@ -309,6 +335,11 @@ func cachedManagementProxyTransportWithError(proxyStr string, sdkCfg *config.SDK
 		return nil, err
 	}
 	util.ApplyTLSConfig(transport, sdkCfg)
+	storeManagementTransportLocked(key, transport, now)
+	return transport, nil
+}
+
+func storeManagementTransportLocked(key managementTransportKey, transport *http.Transport, now time.Time) {
 	if len(managementTransportCache) >= maxManagementTransportEntries {
 		var oldestKey managementTransportKey
 		var oldest *managementTransportEntry
@@ -324,11 +355,23 @@ func cachedManagementProxyTransportWithError(proxyStr string, sdkCfg *config.SDK
 		}
 	}
 	managementTransportCache[key] = &managementTransportEntry{transport: transport, lastUsed: now}
-	return transport, nil
 }
 
-func cachedManagementDirectTransport(sdkCfg *config.SDKConfig) *http.Transport {
+var apiCallPublicOnlyControl = util.PublicOnlyDialControlWithError(func(addr netip.Addr, parseErr error) error {
+	if parseErr != nil || !addr.IsValid() {
+		return &apiCallURLBlockError{
+			Code:    "blocked_private_address",
+			Message: "出于安全策略，已拦截对无效地址的直连请求",
+		}
+	}
+	return validateAPICallAddr(addr.String(), addr, true)
+})
+
+func cachedManagementDirectTransport(sdkCfg *config.SDKConfig, guardDirect bool) *http.Transport {
 	key := newManagementTransportKey("", sdkCfg)
+	if guardDirect {
+		key.profile = "direct-ssrf-guarded"
+	}
 	now := time.Now()
 	managementTransportMu.Lock()
 	defer managementTransportMu.Unlock()
@@ -337,7 +380,28 @@ func cachedManagementDirectTransport(sdkCfg *config.SDKConfig) *http.Transport {
 		return entry.transport
 	}
 	transport := util.NewDefaultTransport(key.preferIPv4)
+	if guardDirect {
+		// Direct SSRF-guarded probes must never inherit HTTP_PROXY/HTTPS_PROXY
+		// from the environment, which would otherwise bypass direct-dial checks
+		// or break when the local proxy itself sits on loopback.
+		transport.Proxy = nil
+		// Enforce dial-time IP blocking on direct management /api-call probes to close the
+		// DNS-rebinding TOCTOU window between validateAPICallURL and TCP connect.
+		dialer := &net.Dialer{
+			Timeout:   util.DefaultHTTPDialTimeout,
+			KeepAlive: 30 * time.Second,
+			Control:   apiCallPublicOnlyControl,
+		}
+		if key.preferIPv4 {
+			dialer.LocalAddr = &net.TCPAddr{IP: net.IPv4zero}
+			transport.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "tcp4", addr)
+			}
+		} else {
+			transport.DialContext = dialer.DialContext
+		}
+	}
 	util.ApplyTLSConfig(transport, sdkCfg)
-	managementTransportCache[key] = &managementTransportEntry{transport: transport, lastUsed: now}
+	storeManagementTransportLocked(key, transport, now)
 	return transport
 }

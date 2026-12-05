@@ -308,7 +308,14 @@ func probeUsageLogEgressIP(ctx context.Context, proxyURL string, sdkCfg *config.
 		}
 	}
 	util.ApplyTLSConfig(transport, sdkCfg)
-	client := &http.Client{Timeout: usageLogEgressProbeTimeout, Transport: transport}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Timeout:   usageLogEgressProbeTimeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 
 	var lastErr error
 	for _, probeURL := range usageLogEgressProbeURLs {

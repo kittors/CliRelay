@@ -353,7 +353,15 @@ func TestQuotaMiddlewarePOSTAdmissionSideEffects(t *testing.T) {
 		if got := getRPMTracker(contractKey).count(); got != 1 {
 			t.Fatalf("rpm count = %d, want 1", got)
 		}
-		if _, ok := snapshotLimits.Load(contractKey); !ok {
+		entryVal, ok := quotaEntries.Load(contractKey)
+		if !ok {
+			t.Fatal("dashboard limits were not recorded")
+		}
+		entry := entryVal.(*subjectQuotaEntry)
+		entry.mu.Lock()
+		hasLimits := entry.hasLimits
+		entry.mu.Unlock()
+		if !hasLimits {
 			t.Fatal("dashboard limits were not recorded")
 		}
 		if snapshot := diag.Snapshot(); !reflect.DeepEqual(snapshot.Quota, &diagnostics.QuotaSnapshot{}) {

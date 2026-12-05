@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -27,7 +28,14 @@ const (
 	defaultProxyCheckFallbackURL = "https://www.gstatic.com/generate_204"
 	defaultProxyCheckPublicPath  = "/v0/management/public/ping"
 	defaultProxyCheckTimeout     = 8 * time.Second
+	proxyCheckDNSPrecheckTimeout = 2 * time.Second
 )
+
+// proxyCheckLookupNetIP is overridable in tests so local DNS pre-resolution
+// SSRF defenses (e.g. 127.0.0.1.nip.io) can be verified deterministically.
+var proxyCheckLookupNetIP = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
 
 type proxyPoolAPIEntry struct {
 	config.ProxyPoolEntry
@@ -271,6 +279,7 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 	proxyURL := strings.TrimSpace(body.URL)
 	proxyID := config.NormalizeProxyID(body.ID)
 	proxyName := ""
+	sharedFromSystem := false
 	if proxyURL == "" && proxypoolsettings.StoreAvailableForTenant(tenantID) {
 		if entry := proxypoolsettings.GetForTenant(tenantID, body.ID); entry != nil {
 			proxyURL = strings.TrimSpace(entry.URL)
@@ -285,6 +294,7 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 			if config.NormalizeProxyID(entry.ID) == id {
 				proxyURL = strings.TrimSpace(entry.URL)
 				proxyName = strings.TrimSpace(entry.Name)
+				sharedFromSystem = true
 				break
 			}
 		}
@@ -305,13 +315,25 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 		writeURLValidationError(c, urlErr)
 		return
 	}
+	guardProxyDial := tenantID != identity.SystemTenantID && !sharedFromSystem
+	if guardProxyDial {
+		if parsedProxy, parseErr := url.Parse(proxyURL); parseErr != nil || util.IsBlockedPrivateHost(parsedProxy.Host) {
+			writeError(c, http.StatusBadRequest, "blocked_private_address", "出于安全策略，业务租户禁止探测指向本机或内网私网地址的代理")
+			return
+		}
+	}
 
 	testURL := strings.TrimSpace(body.TestURL)
 	if testURL == "" {
-		testURL = defaultProxyCheckURL(c.Request)
+		testURL = h.defaultProxyCheckURL(c.Request)
 	}
 	if testURLErr := errclassify.ValidateHTTPURL(testURL, "test_url", "探测目标地址（test_url）"); testURLErr != nil {
 		writeURLValidationError(c, testURLErr)
+		return
+	}
+	parsedTest, parseErr := url.Parse(testURL)
+	if parseErr != nil || util.IsBlockedPrivateHost(parsedTest.Host) || hasBlockedResolvedIP(c.Request.Context(), parsedTest.Hostname()) {
+		writeError(c, http.StatusBadRequest, "blocked_private_address", "出于安全策略，探测目标地址（test_url）禁止指向本机或内网私网地址")
 		return
 	}
 
@@ -326,9 +348,13 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 		UsingProxy:    true,
 	}
 	started := time.Now()
-	statusCode, err := checkProxyConnectivity(c.Request.Context(), proxyURL, testURL, sdkCfg)
+	statusCode, err := checkProxyConnectivity(c.Request.Context(), proxyURL, testURL, sdkCfg, guardProxyDial)
 	latencyMs := time.Since(started).Milliseconds()
 	if err != nil {
+		if errors.Is(err, util.ErrBlockedPrivateAddress) {
+			writeError(c, http.StatusBadRequest, "blocked_private_address", "出于安全策略，业务租户禁止探测指向本机或内网私网地址的代理")
+			return
+		}
 		classified := errclassify.Classify(err, proxyCtx)
 		c.JSON(http.StatusOK, gin.H{
 			"ok":            false,
@@ -365,16 +391,64 @@ func (h *Handler) PostProxyPoolCheck(c *gin.Context) {
 	c.JSON(http.StatusOK, payload)
 }
 
-func checkProxyConnectivity(ctx context.Context, proxyURL string, testURL string, sdkCfg *config.SDKConfig) (int, error) {
-	transport, err := util.BuildProxyTransportWithError(proxyURL, false)
+// proxyCheckFakeIPPrefix matches RFC 2544 Fake-IP space (198.18.0.0/15) used by
+// local TUN resolvers (Clash/mihomo/Surge). Literal 198.18.x.x URLs are still
+// rejected by util.IsBlockedPrivateHost, while domain pre-resolution ignores
+// synthetic host Fake-IPs because the remote egress proxy resolves the domain.
+var proxyCheckFakeIPPrefix = netip.MustParsePrefix("198.18.0.0/15")
+
+// hasBlockedResolvedIP performs a bounded local DNS pre-check on host and
+// returns true if any resolved address falls in a blocked private/reserved
+// range (defending against nip.io / wildcard DNS pointing at loopback or cloud
+// metadata). DNS lookup errors are ignored because egress probes often target
+// hosts resolved remotely by the proxy itself.
+func hasBlockedResolvedIP(ctx context.Context, host string) bool {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return true
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, proxyCheckDNSPrecheckTimeout)
+	defer cancel()
+	addrs, err := proxyCheckLookupNetIP(lookupCtx, host)
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		unmapped := addr.WithZone("").Unmap()
+		if proxyCheckFakeIPPrefix.Contains(unmapped) {
+			continue
+		}
+		if util.IsBlockedPrivateAddr(unmapped) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkProxyConnectivity(ctx context.Context, proxyURL string, testURL string, sdkCfg *config.SDKConfig, guardProxyDial bool) (int, error) {
+	opts := util.ProxyTransportOptions{PreferIPv4: false}
+	if guardProxyDial {
+		opts.DialControl = util.PublicOnlyDialControl
+	}
+	transport, err := util.BuildProxyTransportWithOptions(proxyURL, opts)
 	if err != nil || transport == nil {
 		if err != nil {
 			return 0, err
 		}
 		return 0, errclassify.ValidateProxyURL(proxyURL)
 	}
+	defer transport.CloseIdleConnections()
 	util.ApplyTLSConfig(transport, sdkCfg)
-	client := &http.Client{Timeout: defaultProxyCheckTimeout, Transport: transport}
+	client := &http.Client{
+		Timeout:   defaultProxyCheckTimeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, testURL, nil)
 	if err != nil {
 		return 0, err
@@ -391,61 +465,6 @@ func checkProxyConnectivity(ctx context.Context, proxyURL string, testURL string
 	}()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
 	return resp.StatusCode, nil
-}
-
-func defaultProxyCheckURL(r *http.Request) string {
-	if r == nil {
-		return defaultProxyCheckFallbackURL
-	}
-
-	host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
-	if idx := strings.IndexByte(host, ','); idx >= 0 {
-		host = host[:idx]
-	}
-	if host == "" {
-		host = strings.TrimSpace(r.Host)
-	}
-	if host == "" || isPrivateOrLocalHost(host) {
-		return defaultProxyCheckFallbackURL
-	}
-
-	scheme := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
-	if idx := strings.IndexByte(scheme, ','); idx >= 0 {
-		scheme = scheme[:idx]
-	}
-	if scheme == "" {
-		if r.TLS != nil {
-			scheme = "https"
-		} else {
-			scheme = "http"
-		}
-	}
-
-	return scheme + "://" + host + defaultProxyCheckPublicPath
-}
-
-func isPrivateOrLocalHost(rawHost string) bool {
-	host := strings.TrimSpace(rawHost)
-	if host == "" {
-		return true
-	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.TrimPrefix(host, "[")
-	host = strings.TrimSuffix(host, "]")
-	lower := strings.ToLower(host)
-
-	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") || strings.HasSuffix(lower, ".local") {
-		return true
-	}
-
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return false
-	}
-
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
 }
 
 func maskProxyPoolURL(raw string) string {

@@ -364,6 +364,25 @@ func TestPostgresTenantAdminUserProtection(t *testing.T) {
 	if err = service.ReplaceRoleUsers(ctx, tenantAdmin, tenant.ID, tenantAdminRole.ID, []string{tenantAdmin.User.ID, membershipProtectedAdmin.ID}, tenantAdminRole.Version); !errors.Is(err, ErrProtectedResource) {
 		t.Errorf("replace tenant admin membership err=%v, want ErrProtectedResource", err)
 	}
+	// Non-platform actors cannot reset password of SystemUserID, a tenant_admin,
+	// or a peer user with permissions the actor does not hold.
+	if err = service.ResetPassword(ctx, tenantAdmin, tenant.ID, deleteProtectedAdmin.ID, "Reset-Pass-1!"); !errors.Is(err, ErrProtectedResource) {
+		t.Errorf("non-platform reset tenant admin password err=%v, want ErrProtectedResource", err)
+	}
+	limitedActor := Principal{
+		PlatformAdmin:   false,
+		Kind:            "user",
+		User:            User{ID: "limited-operator", TenantID: tenant.ID},
+		EffectiveTenant: tenant,
+		HomeTenant:      tenant,
+		Permissions:     map[string]bool{"tenant.users.reset_password": true},
+	}
+	if err = service.ResetPassword(ctx, limitedActor, tenant.ID, assignableUser.ID, "Reset-Pass-1!"); !errors.Is(err, ErrPermissionDenied) {
+		t.Errorf("limited actor reset higher-privilege user password err=%v, want ErrPermissionDenied", err)
+	}
+	if err = service.ResetPassword(ctx, platformAdmin, tenant.ID, deleteProtectedAdmin.ID, "Reset-Pass-1!"); err != nil {
+		t.Errorf("platform super-admin reset tenant admin password err=%v, want nil", err)
+	}
 }
 
 func containsMenu(menus []Menu, code string) bool {

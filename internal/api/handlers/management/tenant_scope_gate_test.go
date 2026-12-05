@@ -137,6 +137,7 @@ func TestTenantScopedManagementPathKeepsGlobalRuntimeRoutesBlocked(t *testing.T)
 		"/v0/management/request-retry",
 		"/v0/management/update/apply",
 		"/v0/management/logs",
+		"/v0/management/request-error-logs/foo-auth-url",
 	} {
 		if isTenantScopedManagementPath(path) {
 			t.Errorf("isTenantScopedManagementPath(%q) = true", path)

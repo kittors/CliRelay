@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	fhttp2 "github.com/bogdanfinn/fhttp/http2"
@@ -41,6 +42,9 @@ type Options struct {
 	// CACertPath adds a PEM bundle as the trust root, for the same inspection
 	// proxy setups. Empty uses the system pool.
 	CACertPath string
+	// DialControl is an optional net.Dialer Control hook applied before every
+	// outbound socket connect (e.g. dial-time SSRF public-IP enforcement).
+	DialControl func(network, address string, c syscall.RawConn) error
 }
 
 const (
@@ -483,7 +487,11 @@ func (t *RoundTripper) dialTCP(ctx context.Context, addr string) (net.Conn, erro
 }
 
 func (t *RoundTripper) baseDialer() *net.Dialer {
-	return &net.Dialer{Timeout: t.opts.DialTimeout, KeepAlive: 30 * time.Second}
+	return &net.Dialer{
+		Timeout:   t.opts.DialTimeout,
+		KeepAlive: 30 * time.Second,
+		Control:   t.opts.DialControl,
+	}
 }
 
 func (t *RoundTripper) network() string {
