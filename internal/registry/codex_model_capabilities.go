@@ -110,6 +110,65 @@ var codexModelCapabilities = map[string]CodexModelCapability{
 		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
 		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
 	},
+	// Codex Desktop asks for the GPT-6.x family under a hyphenated name
+	// ("gpt-6-2-sol") while the ChatGPT catalog names the same models with a dot
+	// ("gpt-6.2-sol"). The hyphenated names are compatibility aliases: they are
+	// registered for ChatGPT accounts so the selector routes them there, and the
+	// request goes upstream under the catalog's name (the built-in Codex alias in
+	// sdk/cliproxy/auth/oauth_model_alias.go). They used to sit in the Devin
+	// catalog, where no Devin account serves them.
+	"gpt-6-2-sol": {
+		ModelID:                    "gpt-6-2-sol",
+		CanonicalTarget:            "gpt-6.2-sol",
+		DisplayName:                "GPT-6.2 Sol (Codex Desktop compatibility alias)",
+		Description:                "Compatibility alias for GPT-6.2 Sol under the hyphenated name Codex Desktop sends.",
+		ContextWindow:              1050000,
+		MaxContextWindow:           1050000,
+		MaxCompletionTokens:        128000,
+		DefaultReasoningLevel:      "medium",
+		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
+		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
+		CompatibilityAlias:         true,
+	},
+	"gpt-6-1-sol": {
+		ModelID:                    "gpt-6-1-sol",
+		CanonicalTarget:            "gpt-6.1-sol",
+		DisplayName:                "GPT-6.1 Sol (Codex Desktop compatibility alias)",
+		Description:                "Compatibility alias for GPT-6.1 Sol under the hyphenated name Codex Desktop sends.",
+		ContextWindow:              1050000,
+		MaxContextWindow:           1050000,
+		MaxCompletionTokens:        128000,
+		DefaultReasoningLevel:      "medium",
+		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
+		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
+		CompatibilityAlias:         true,
+	},
+	"gpt-6-1-terra": {
+		ModelID:                    "gpt-6-1-terra",
+		CanonicalTarget:            "gpt-6.1-terra",
+		DisplayName:                "GPT-6.1 Terra (Codex Desktop compatibility alias)",
+		Description:                "Compatibility alias for GPT-6.1 Terra under the hyphenated name Codex Desktop sends.",
+		ContextWindow:              1050000,
+		MaxContextWindow:           1050000,
+		MaxCompletionTokens:        128000,
+		DefaultReasoningLevel:      "medium",
+		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
+		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
+		CompatibilityAlias:         true,
+	},
+	"gpt-6-2-astra": {
+		ModelID:                    "gpt-6-2-astra",
+		CanonicalTarget:            "gpt-6.2-astra",
+		DisplayName:                "GPT-6.2 Astra (Codex Desktop compatibility alias)",
+		Description:                "Compatibility alias for GPT-6.2 Astra under the hyphenated name Codex Desktop sends.",
+		ContextWindow:              1050000,
+		MaxContextWindow:           1050000,
+		MaxCompletionTokens:        128000,
+		DefaultReasoningLevel:      "medium",
+		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
+		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
+		CompatibilityAlias:         true,
+	},
 }
 
 // GetCodexModelCapability returns an isolated copy so callers cannot mutate the
@@ -124,8 +183,10 @@ func GetCodexModelCapability(modelID string) (CodexModelCapability, bool) {
 	return capability, true
 }
 
-func getGPT56ModelDefinitions() []*ModelInfo {
-	modelIDs := []string{"gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-ultra"}
+// codexCapabilityModelDefinitions turns capability entries into the ModelInfo
+// the Codex channel registers. Version and UpstreamModelID both name the
+// canonical target, so an alias is listed under the model it runs on.
+func codexCapabilityModelDefinitions(modelIDs ...string) []*ModelInfo {
 	models := make([]*ModelInfo, 0, len(modelIDs))
 	for _, modelID := range modelIDs {
 		capability, _ := GetCodexModelCapability(modelID)
@@ -149,27 +210,13 @@ func getGPT56ModelDefinitions() []*ModelInfo {
 	return models
 }
 
+func getGPT56ModelDefinitions() []*ModelInfo {
+	return codexCapabilityModelDefinitions("gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-ultra")
+}
+
 func getGPT6ModelDefinitions() []*ModelInfo {
-	modelIDs := []string{"gpt-6-astra", "gpt-6-astra-pro"}
-	models := make([]*ModelInfo, 0, len(modelIDs))
-	for _, modelID := range modelIDs {
-		capability, _ := GetCodexModelCapability(modelID)
-		models = append(models, &ModelInfo{
-			ID:                  capability.ModelID,
-			Object:              "model",
-			OwnedBy:             "openai",
-			Type:                "openai",
-			Version:             capability.CanonicalTarget,
-			DisplayName:         capability.DisplayName,
-			UpstreamModelID:     capability.CanonicalTarget,
-			Description:         capability.Description,
-			ContextLength:       capability.ContextWindow,
-			MaxCompletionTokens: capability.MaxCompletionTokens,
-			SupportedParameters: []string{"tools"},
-			Thinking: &ThinkingSupport{
-				Levels: append([]string(nil), capability.RuntimeWireReasoningLevels...),
-			},
-		})
-	}
-	return models
+	return codexCapabilityModelDefinitions(
+		"gpt-6-astra", "gpt-6-astra-pro",
+		"gpt-6-2-sol", "gpt-6-1-sol", "gpt-6-1-terra", "gpt-6-2-astra",
+	)
 }

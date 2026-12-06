@@ -23,6 +23,18 @@ const (
 	xaiGrokBuildUpstreamModel    = "grok-build-0.1"
 )
 
+// codexHyphenatedGPT6 maps the spelling Codex Desktop uses for the GPT-6.x
+// family onto the dotted name in the ChatGPT catalog. The registry lists the
+// hyphenated names for ChatGPT accounts (codex_model_capabilities.go), so the
+// selector picks such an account; this table makes the request go upstream
+// under the name that account's backend actually serves.
+var codexHyphenatedGPT6 = map[string]string{
+	"gpt-6-2-sol":   "gpt-6.2-sol",
+	"gpt-6-1-sol":   "gpt-6.1-sol",
+	"gpt-6-1-terra": "gpt-6.1-terra",
+	"gpt-6-2-astra": "gpt-6.2-astra",
+}
+
 func compileOAuthModelAliasTable(aliases map[string][]sdkconfig.OAuthModelAlias) *oauthModelAliasTable {
 	if len(aliases) == 0 {
 		return &oauthModelAliasTable{}
@@ -111,13 +123,21 @@ func resolveBuiltInCodexModelAlias(auth *Auth, requestedModel string) string {
 		return ""
 	}
 	parsed := parseModelSuffix(requestedModel)
-	if !strings.EqualFold(strings.TrimSpace(parsed.ModelName), codexAutoReviewModel) {
+	name := strings.TrimSpace(parsed.ModelName)
+	upstream := ""
+	switch {
+	case strings.EqualFold(name, codexAutoReviewModel):
+		upstream = codexAutoReviewUpstreamModel
+	default:
+		upstream = codexHyphenatedGPT6[strings.ToLower(name)]
+	}
+	if upstream == "" {
 		return ""
 	}
 	if parsed.HasSuffix && parsed.RawSuffix != "" {
-		return codexAutoReviewUpstreamModel + "(" + parsed.RawSuffix + ")"
+		return upstream + "(" + parsed.RawSuffix + ")"
 	}
-	return codexAutoReviewUpstreamModel
+	return upstream
 }
 
 func resolveBuiltInXAIModelAlias(auth *Auth, requestedModel string) string {

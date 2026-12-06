@@ -228,6 +228,48 @@ func TestApplyOAuthModelAlias_BuiltInCodexAutoReview(t *testing.T) {
 	}
 }
 
+func TestApplyOAuthModelAlias_BuiltInCodexHyphenatedGPT6(t *testing.T) {
+	t.Parallel()
+
+	mgr := NewManager(nil, nil, nil)
+	mgr.SetConfig(&internalconfig.Config{})
+
+	codex := &Auth{
+		ID:         "codex-oauth",
+		Provider:   "codex",
+		Attributes: map[string]string{"auth_kind": "oauth"},
+	}
+	for alias, upstream := range map[string]string{
+		"gpt-6-2-sol":   "gpt-6.2-sol",
+		"gpt-6-1-sol":   "gpt-6.1-sol",
+		"gpt-6-1-terra": "gpt-6.1-terra",
+		"gpt-6-2-astra": "gpt-6.2-astra",
+	} {
+		if got := mgr.applyOAuthModelAlias(codex, alias); got != upstream {
+			t.Errorf("applyOAuthModelAlias(%q) = %q, want %q", alias, got, upstream)
+		}
+		if got := mgr.applyOAuthModelAlias(codex, alias+"(high)"); got != upstream+"(high)" {
+			t.Errorf("applyOAuthModelAlias(%q) with suffix = %q, want %q", alias+"(high)", got, upstream+"(high)")
+		}
+	}
+
+	// The dotted catalog name is already what the backend serves, and a model
+	// outside the table is left for the config alias table and the executor.
+	if got := mgr.applyOAuthModelAlias(codex, "gpt-6.2-sol"); got != "gpt-6.2-sol" {
+		t.Errorf("applyOAuthModelAlias(gpt-6.2-sol) = %q, want it unchanged", got)
+	}
+	if got := mgr.applyOAuthModelAlias(codex, "gpt-6-sol"); got != "gpt-6-sol" {
+		t.Errorf("applyOAuthModelAlias(gpt-6-sol) = %q, want it unchanged", got)
+	}
+
+	// Only Codex accounts carry the mapping; the same name on another provider
+	// keeps its own meaning.
+	devin := &Auth{ID: "devin-oauth", Provider: "devin", Attributes: map[string]string{"auth_kind": "oauth"}}
+	if got := mgr.applyOAuthModelAlias(devin, "gpt-6-2-sol"); got != "gpt-6-2-sol" {
+		t.Errorf("applyOAuthModelAlias(devin, gpt-6-2-sol) = %q, want it unchanged", got)
+	}
+}
+
 func TestApplyOAuthModelAlias_BuiltInXAIGrokBuild(t *testing.T) {
 	t.Parallel()
 

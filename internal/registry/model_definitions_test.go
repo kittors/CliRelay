@@ -20,6 +20,24 @@ func TestCodexStaticModelsIncludeCurrentCodexModels(t *testing.T) {
 		}
 	}
 
+	// Codex Desktop asks for the GPT-6.x family with hyphens; the ChatGPT
+	// catalog names those models with a dot. The alias is registered under the
+	// name the client sends and points at the name the backend serves.
+	for alias, upstream := range map[string]string{
+		"gpt-6-2-sol":   "gpt-6.2-sol",
+		"gpt-6-1-sol":   "gpt-6.1-sol",
+		"gpt-6-1-terra": "gpt-6.1-terra",
+		"gpt-6-2-astra": "gpt-6.2-astra",
+	} {
+		info := LookupStaticModelInfo(alias)
+		if info == nil {
+			t.Fatalf("expected codex static models to include compatibility alias %q", alias)
+		}
+		if info.UpstreamModelID != upstream {
+			t.Fatalf("alias %q runs on %q, want %q", alias, info.UpstreamModelID, upstream)
+		}
+	}
+
 	// Retired upstream: no client_version of the Codex manifest serves the 5.4
 	// family any more, and offering it only produced "model is not supported when
 	// using Codex with a ChatGPT account" at request time.
@@ -37,6 +55,24 @@ func TestCodexStaticModelsIncludeCurrentCodexModels(t *testing.T) {
 	}
 	if LookupStaticModelInfo("gptimage-2") != nil {
 		t.Fatalf("expected LookupStaticModelInfo to exclude removed Cherry alias gptimage-2")
+	}
+}
+
+func TestDevinStaticModelsDoNotClaimCodexGPT6Aliases(t *testing.T) {
+	models := GetStaticModelDefinitionsByChannel("devin")
+	for _, model := range models {
+		if model == nil {
+			continue
+		}
+		switch model.ID {
+		case "gpt-6-2-sol", "gpt-6-1-sol", "gpt-6-1-terra", "gpt-6-2-astra":
+			// No Devin account serves these; they are the hyphenated spelling of
+			// the ChatGPT GPT-6.x models and belong to the Codex channel.
+			t.Fatalf("devin static models must not claim %q", model.ID)
+		}
+	}
+	if GetDevinModelConfig()["gpt-6-sol"] == nil {
+		t.Fatalf("devin's own gpt-6-sol must stay in the catalog")
 	}
 }
 
