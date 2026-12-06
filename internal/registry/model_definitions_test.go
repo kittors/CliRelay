@@ -36,6 +36,16 @@ func TestCodexStaticModelsIncludeCurrentCodexModels(t *testing.T) {
 		if info.UpstreamModelID != upstream {
 			t.Fatalf("alias %q runs on %q, want %q", alias, info.UpstreamModelID, upstream)
 		}
+		if !IsUnlistedCompatibilityAlias(alias) {
+			t.Fatalf("alias %q is a second spelling of a listed model and must stay out of model lists", alias)
+		}
+	}
+	// Only the hyphenated spellings are hidden. The family alias, the Ultra
+	// alias and the auto-review alias are names clients are meant to pick.
+	for _, id := range []string{"gpt-5.6", "gpt-5.6-ultra", "codex-auto-review", "gpt-6-astra", "gpt-6.2-sol"} {
+		if IsUnlistedCompatibilityAlias(id) {
+			t.Fatalf("%q must stay listed", id)
+		}
 	}
 
 	// Retired upstream: no client_version of the Codex manifest serves the 5.4

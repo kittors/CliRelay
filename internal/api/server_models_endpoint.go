@@ -177,6 +177,10 @@ func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, cl
 		// not just the scoped ones — the scope filter above is conditional, and an
 		// operator disabling a model means it is gone regardless of who asks.
 		resp.Data = modelconfigsettings.FilterOutDisabled(tenantID, resp.Data)
+		// A compatibility alias stays routable so sessions already naming it keep
+		// working, but it is not something to pick: the catalog name it runs on is
+		// listed beside it, and two spellings of one model only confuse a picker.
+		resp.Data = filterOutUnlistedCompatAliases(resp.Data)
 
 		// Attach tenant catalog metadata so public clients (apikey-lookup plaza)
 		// can show description + pricing without management credentials.
@@ -505,4 +509,16 @@ func queryFlagEnabled(c *gin.Context, primary, fallback string) bool {
 	default:
 		return false
 	}
+}
+// filterOutUnlistedCompatAliases drops compatibility aliases that the registry
+// keeps routable but does not want offered as a choice.
+func filterOutUnlistedCompatAliases(models []map[string]interface{}) []map[string]interface{} {
+	out := make([]map[string]interface{}, 0, len(models))
+	for _, model := range models {
+		if id, _ := model["id"].(string); registry.IsUnlistedCompatibilityAlias(id) {
+			continue
+		}
+		out = append(out, model)
+	}
+	return out
 }
