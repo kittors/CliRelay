@@ -12,6 +12,11 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 )
 
+// LocalInvalidRequestCode identifies a 400 rejected locally by proxy request
+// validation before any upstream call. Unlike ambiguous upstream 400s, it can
+// never signal an upstream account risk-control block.
+const LocalInvalidRequestCode = "local_invalid_request"
+
 func cloneError(err *Error) *Error {
 	if err == nil {
 		return nil
@@ -53,6 +58,12 @@ func errorFromExecution(err error) *Error {
 	result := &Error{Message: err.Error()}
 	if se, ok := errors.AsType[cliproxyexecutor.StatusError](err); ok && se != nil {
 		result.HTTPStatus = se.StatusCode()
+	}
+	if rfe, ok := errors.AsType[cliproxyexecutor.RequestFaultError](err); ok && rfe != nil && rfe.IsRequestFault() {
+		result.Code = LocalInvalidRequestCode
+		if result.HTTPStatus == 0 {
+			result.HTTPStatus = http.StatusBadRequest
+		}
 	}
 	type quotaWindowProvider interface {
 		QuotaWindow() (string, int)
@@ -158,6 +169,9 @@ func isRequestInvalidError(err error) bool {
 	if err == nil {
 		return false
 	}
+	if rfe, ok := errors.AsType[cliproxyexecutor.RequestFaultError](err); ok && rfe != nil && rfe.IsRequestFault() {
+		return true
+	}
 	status := statusCodeFromError(err)
 	if status != http.StatusBadRequest {
 		return false
@@ -165,6 +179,9 @@ func isRequestInvalidError(err error) bool {
 
 	var authErr *Error
 	if errors.As(err, &authErr) && authErr != nil {
+		if strings.EqualFold(strings.TrimSpace(authErr.Code), LocalInvalidRequestCode) {
+			return true
+		}
 		if isInvalidRequestSignal(authErr.Code) || isInvalidRequestSignal(authErr.Message) {
 			return true
 		}

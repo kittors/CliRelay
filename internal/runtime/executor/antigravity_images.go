@@ -3,7 +3,6 @@ package executor
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
@@ -21,18 +20,15 @@ import (
 // differ — an images request in, an images response out.
 func (e *AntigravityExecutor) executeOpenAIImages(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 	if !registry.IsGeminiImageModel(req.Model) {
-		return cliproxyexecutor.Response{}, statusErr{
-			code: http.StatusBadRequest,
-			msg:  fmt.Sprintf("invalid request: model %q does not generate images on Antigravity", req.Model),
-		}
+		return cliproxyexecutor.Response{}, newInvalidRequestErr(fmt.Sprintf("invalid request: model %q does not generate images on Antigravity", req.Model))
 	}
 	parsed, err := parseGeminiImageRequest(req.Payload, opts.Alt == geminiImageEditsAlt)
 	if err != nil {
-		return cliproxyexecutor.Response{}, statusErr{code: http.StatusBadRequest, msg: "invalid request: " + err.Error()}
+		return cliproxyexecutor.Response{}, newInvalidRequestErr("invalid request: " + err.Error())
 	}
 	body, err := parsed.generateContentPayload()
 	if err != nil {
-		return cliproxyexecutor.Response{}, statusErr{code: http.StatusBadRequest, msg: "invalid request: " + err.Error()}
+		return cliproxyexecutor.Response{}, newInvalidRequestErr("invalid request: " + err.Error())
 	}
 
 	geminiFormat := sdktranslator.FromString("gemini")

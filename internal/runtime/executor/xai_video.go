@@ -53,7 +53,7 @@ func (e *XAIExecutor) executeVideoGeneration(ctx context.Context, auth *cliproxy
 
 	payload := req.Payload
 	if len(bytes.TrimSpace(payload)) == 0 {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "video request body is empty"}
+		return resp, newInvalidRequestErr("video request body is empty")
 	}
 
 	payload, dropped := shapeXAIVideoRequest(payload)
@@ -94,10 +94,10 @@ func (e *XAIExecutor) executeVideoStatus(ctx context.Context, auth *cliproxyauth
 
 	requestID := strings.TrimSpace(gjson.GetBytes(req.Payload, "request_id").String())
 	if requestID == "" {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "request_id is required"}
+		return resp, newInvalidRequestErr("request_id is required")
 	}
 	if !xaiIsSafeVideoRequestID(requestID) {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "request_id is malformed"}
+		return resp, newInvalidRequestErr("request_id is malformed")
 	}
 
 	endpoint := strings.TrimSuffix(xaiMediaBaseURL(auth), "/") + xaiVideosPath + requestID

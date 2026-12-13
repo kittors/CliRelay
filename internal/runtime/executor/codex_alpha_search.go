@@ -19,7 +19,7 @@ func (e *CodexExecutor) executeAlphaSearch(ctx context.Context, auth *cliproxyau
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 	if opts.Stream {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "Alpha Search does not support streaming"}
+		return resp, newInvalidRequestErr("Alpha Search does not support streaming")
 	}
 	if !cliproxyauth.SupportsCodexAlphaSearch(auth) {
 		return resp, statusErr{code: http.StatusBadRequest, msg: "credential does not support Codex Alpha Search"}
@@ -29,10 +29,10 @@ func (e *CodexExecutor) executeAlphaSearch(ctx context.Context, auth *cliproxyau
 	}
 	var payload map[string]json.RawMessage
 	if json.Unmarshal(req.Payload, &payload) != nil || payload == nil || strings.TrimSpace(execCtx.BaseModel) == "" {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "Alpha Search requires a JSON object and model"}
+		return resp, newInvalidRequestErr("Alpha Search requires a JSON object and model")
 	}
 	if string(bytes.TrimSpace(payload["stream"])) == "true" {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "Alpha Search does not support streaming"}
+		return resp, newInvalidRequestErr("Alpha Search does not support streaming")
 	}
 	// Manager has resolved any permitted OAuth/API-key alias before execution.
 	payload["model"], err = json.Marshal(execCtx.BaseModel)

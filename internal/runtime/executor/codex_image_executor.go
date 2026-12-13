@@ -119,7 +119,7 @@ func (e *CodexExecutor) newCodexImageExecutionContext(
 func (e *CodexExecutor) executeImageGeneration(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
 	parsed, err := parseCodexImageRequest(req.Payload)
 	if err != nil {
-		return cliproxyexecutor.Response{}, statusErr{code: http.StatusBadRequest, msg: err.Error()}
+		return cliproxyexecutor.Response{}, newInvalidRequestErr(err.Error())
 	}
 	ctxRequest := ctx
 	if ctxRequest == nil {

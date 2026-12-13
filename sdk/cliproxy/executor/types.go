@@ -130,3 +130,12 @@ type StatusError interface {
 	error
 	StatusCode() int
 }
+
+// RequestFaultError marks a local client-request validation error (4xx)
+// rejected by the proxy before contacting upstream. Auth managers treat it as
+// a benign request fault: no failover, no credential status/error update, and
+// no safety-guard cooldown.
+type RequestFaultError interface {
+	error
+	IsRequestFault() bool
+}

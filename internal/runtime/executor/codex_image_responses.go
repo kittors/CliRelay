@@ -38,7 +38,7 @@ func (e *CodexExecutor) executeCodexImageViaResponses(
 	// say so; sending it anyway is what makes the ids work the moment that changes.
 	body, err := buildCodexImageResponsesRequest(parsed, codexImageToolModel(parsed), e.resolveCodexImageBaseModel())
 	if err != nil {
-		return nil, nil, statusErr{code: http.StatusBadRequest, msg: err.Error()}
+		return nil, nil, newInvalidRequestErr(err.Error())
 	}
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
 	recorder := execCtx.Recorder()

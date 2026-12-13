@@ -190,9 +190,15 @@ func isBenignClientInputError(err error) bool {
 	if err == nil {
 		return false
 	}
+	if rfe, ok := errors.AsType[cliproxyexecutor.RequestFaultError](err); ok && rfe != nil && rfe.IsRequestFault() {
+		return true
+	}
 	var parts []string
 	var authErr *Error
 	if errors.As(err, &authErr) && authErr != nil {
+		if strings.EqualFold(strings.TrimSpace(authErr.Code), LocalInvalidRequestCode) {
+			return true
+		}
 		parts = append(parts, authErr.Code, authErr.Message)
 	}
 	parts = append(parts, err.Error())

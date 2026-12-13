@@ -428,7 +428,7 @@ func geminiImageReferenceFromBase64(contentType, data string) (geminiImageRefere
 // request as the cause so the credential pool reads it as a request problem — a
 // refused prompt — rather than as an unhealthy account to cool down.
 func geminiImageResponseError(format string, args ...any) error {
-	return statusErr{code: http.StatusBadRequest, msg: "invalid request: " + fmt.Sprintf(format, args...)}
+	return newInvalidRequestErr("invalid request: " + fmt.Sprintf(format, args...))
 }
 
 // buildOpenAIImagesResponseFromGemini converts a Gemini generateContent response
