@@ -87,7 +87,7 @@ func (e *CodexExecutor) executeCodexImageViaResponses(
 		if len(results) == 0 {
 			return nil, nil, statusErr{code: http.StatusBadGateway, msg: "responses image request returned no generated images"}
 		}
-		payload, err := buildCodexImageOpenAIResponseFromResults(results, createdAt)
+		payload, err := buildCodexImageOpenAIResponseFromResultsWithFormat(results, createdAt, parsed.ResponseFormat)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -114,6 +114,9 @@ func codexImageToolModel(parsed *codexImageRequest) string {
 func buildCodexImageResponsesRequest(parsed *codexImageRequest, toolModel string, baseModel string) ([]byte, error) {
 	if parsed == nil {
 		return nil, fmt.Errorf("parsed images request is required")
+	}
+	if hasDirectOnlyCodexImageOptions(parsed) {
+		return nil, fmt.Errorf("markup, SVG options, and GIF frame controls require the native Codex Images endpoint")
 	}
 	prompt := strings.TrimSpace(parsed.Prompt)
 	if prompt == "" {
@@ -166,6 +169,7 @@ func buildCodexImageResponsesRequest(parsed *codexImageRequest, toolModel string
 		value string
 	}{
 		{path: "quality", value: parsed.Quality},
+		{path: "complexity", value: parsed.Complexity},
 		{path: "background", value: parsed.Background},
 		{path: "output_format", value: parsed.OutputFormat},
 		{path: "moderation", value: parsed.Moderation},
@@ -202,7 +206,7 @@ func buildCodexImageResponsesInputText(parsed *codexImageRequest, prompt string)
 		return prompt
 	}
 	size := strings.TrimSpace(parsed.Size)
-	if size == "" {
+	if size == "" || strings.EqualFold(size, "auto") {
 		return prompt
 	}
 	hint := "Preferred image size: " + size + "."
@@ -456,19 +460,31 @@ func extractCodexImageFromResponsesOutputItemDone(payload []byte) (codexResponse
 }
 
 func buildCodexImageOpenAIResponseFromResults(results []codexResponsesImageResult, createdAt int64) ([]byte, error) {
+	return buildCodexImageOpenAIResponseFromResultsWithFormat(results, createdAt, "")
+}
+
+func buildCodexImageOpenAIResponseFromResultsWithFormat(results []codexResponsesImageResult, createdAt int64, responseFormat string) ([]byte, error) {
 	type responseItem struct {
-		B64JSON       string `json:"b64_json"`
+		B64JSON       string `json:"b64_json,omitempty"`
+		URL           string `json:"url,omitempty"`
 		RevisedPrompt string `json:"revised_prompt,omitempty"`
 	}
+	wantURL := strings.EqualFold(strings.TrimSpace(responseFormat), "url")
 	items := make([]responseItem, 0, len(results))
 	for _, result := range results {
-		if strings.TrimSpace(result.Result) == "" {
+		b64 := strings.TrimSpace(result.Result)
+		if b64 == "" {
 			continue
 		}
-		items = append(items, responseItem{
-			B64JSON:       strings.TrimSpace(result.Result),
+		item := responseItem{
 			RevisedPrompt: strings.TrimSpace(result.RevisedPrompt),
-		})
+		}
+		if wantURL {
+			item.URL = "data:" + codexImageOutputMIMEType(result.OutputFormat) + ";base64," + b64
+		} else {
+			item.B64JSON = b64
+		}
+		items = append(items, item)
 	}
 	if createdAt <= 0 {
 		createdAt = time.Now().Unix()

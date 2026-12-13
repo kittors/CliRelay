@@ -42,6 +42,10 @@ var imageGenerationModels = map[string]imageGenerationModelDefaults{
 		PricePerCall: 0.04,
 		Description:  "GPT Image 2.5 Sunburst, billed per invocation",
 	},
+	"gpt-image-2.6": {
+		PricePerCall: 0.04,
+		Description:  "GPT Image 2.6, billed per invocation",
+	},
 	// Grok Imagine. These two ids are what api.x.ai actually serves; earlier
 	// revisions also listed grok-imagine-image-pro and grok-2-image-1212, taken
 	// from a third-party model list and never present in the live catalog, so

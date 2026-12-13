@@ -39,7 +39,7 @@ func NewOpenAIImagesAPIHandler(apiHandlers *handlers.BaseAPIHandler) *OpenAIImag
 }
 
 func (h *OpenAIImagesAPIHandler) Generations(c *gin.Context) {
-	rawJSON, ok := handlers.ReadJSONRequestBody(c)
+	rawJSON, ok := readOpenAIImageRequest(c, false)
 	if !ok {
 		return
 	}
@@ -47,7 +47,7 @@ func (h *OpenAIImagesAPIHandler) Generations(c *gin.Context) {
 }
 
 func (h *OpenAIImagesAPIHandler) Edits(c *gin.Context) {
-	rawJSON, ok := readOpenAIImageEditRequest(c)
+	rawJSON, ok := readOpenAIImageRequest(c, true)
 	if !ok {
 		return
 	}
@@ -193,11 +193,11 @@ func mergeOpenAIImageResponses(payloads [][]byte) ([]byte, error) {
 	return json.Marshal(merged)
 }
 
-func readOpenAIImageEditRequest(c *gin.Context) ([]byte, bool) {
+func readOpenAIImageRequest(c *gin.Context, requireImageFile bool) ([]byte, bool) {
 	contentType := strings.TrimSpace(c.GetHeader("Content-Type"))
 	mediaType, _, err := mime.ParseMediaType(contentType)
 	if err == nil && strings.EqualFold(mediaType, "multipart/form-data") {
-		payload, parseErr := buildOpenAIImageEditPayloadFromMultipart(c)
+		payload, parseErr := buildOpenAIImagePayloadFromMultipart(c, requireImageFile)
 		if parseErr != nil {
 			writeOpenAIImagesError(c, http.StatusBadRequest, "invalid_request_error", parseErr.Error())
 			return nil, false
@@ -211,7 +211,7 @@ func readOpenAIImageEditRequest(c *gin.Context) ([]byte, bool) {
 	return rawJSON, true
 }
 
-func buildOpenAIImageEditPayloadFromMultipart(c *gin.Context) ([]byte, error) {
+func buildOpenAIImagePayloadFromMultipart(c *gin.Context, requireImageFile bool) ([]byte, error) {
 	if err := c.Request.ParseMultipartForm(openAIImageMaxUploadSize); err != nil {
 		return nil, fmt.Errorf("invalid multipart body")
 	}
@@ -225,12 +225,12 @@ func buildOpenAIImageEditPayloadFromMultipart(c *gin.Context) ([]byte, error) {
 	}
 	// aspect_ratio and image_size shape Gemini image models, which take no
 	// WIDTHxHEIGHT size of their own.
-	for _, field := range []string{"size", "quality", "response_format", "background", "output_format", "moderation", "input_fidelity", "style", "aspect_ratio", "image_size"} {
+	for _, field := range []string{"size", "quality", "complexity", "response_format", "background", "output_format", "moderation", "input_fidelity", "style", "aspect_ratio", "image_size"} {
 		if value := firstOpenAIImagesFormValue(form.Value, field, ""); value != "" {
 			payload[field] = value
 		}
 	}
-	for _, field := range []string{"output_compression", "partial_images"} {
+	for _, field := range []string{"output_compression", "partial_images", "frame_count", "frame_duration_ms"} {
 		if value := firstOpenAIImagesFormValue(form.Value, field, ""); value != "" {
 			parsed, err := strconv.Atoi(value)
 			if err != nil {
@@ -238,6 +238,12 @@ func buildOpenAIImageEditPayloadFromMultipart(c *gin.Context) ([]byte, error) {
 			}
 			payload[field] = parsed
 		}
+	}
+	if svgValue := firstOpenAIImagesFormValue(form.Value, "svg", ""); svgValue != "" {
+		if !gjson.Valid(svgValue) || !gjson.Parse(svgValue).IsObject() {
+			return nil, fmt.Errorf("svg must be a JSON object")
+		}
+		payload["svg"] = json.RawMessage(svgValue)
 	}
 	if value := firstOpenAIImagesFormValue(form.Value, "n", ""); value != "" {
 		n, err := strconv.Atoi(value)
@@ -252,7 +258,7 @@ func buildOpenAIImageEditPayloadFromMultipart(c *gin.Context) ([]byte, error) {
 			files = append(files, value...)
 		}
 	}
-	if len(files) == 0 {
+	if len(files) == 0 && requireImageFile {
 		return nil, fmt.Errorf("image file is required")
 	}
 	uploads := make([]map[string]any, 0, len(files))
@@ -288,13 +294,22 @@ func buildOpenAIImageEditPayloadFromMultipart(c *gin.Context) ([]byte, error) {
 			"data_base64":  base64.StdEncoding.EncodeToString(data),
 		})
 	}
-	payload["image_files"] = uploads
+	if len(uploads) > 0 {
+		payload["image_files"] = uploads
+	}
 	if maskFiles := form.File["mask"]; len(maskFiles) > 0 && maskFiles[0] != nil {
 		maskFile, err := buildOpenAIImageUploadPayload(maskFiles[0])
 		if err != nil {
 			return nil, err
 		}
 		payload["mask_file"] = maskFile
+	}
+	if markupFiles := form.File["markup"]; len(markupFiles) > 0 && markupFiles[0] != nil {
+		markupFile, err := buildOpenAIImageUploadPayload(markupFiles[0])
+		if err != nil {
+			return nil, err
+		}
+		payload["markup_file"] = markupFile
 	}
 	return json.Marshal(payload)
 }
