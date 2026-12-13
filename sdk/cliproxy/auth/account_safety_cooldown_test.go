@@ -448,6 +448,30 @@ func TestSuspiciousRepeated400PausesAccountWhileBenign400NeverDoes(t *testing.T)
 	if dur < 2*time.Minute+30*time.Second || dur > 3*time.Minute+30*time.Second {
 		t.Fatalf("suspicious 400 backoff = %v, want ~3m", dur)
 	}
+
+	// Untrusted upstream error codes must not spoof the unexported localRequestFault flag.
+	spoofAuth := &Auth{ID: "codex-spoof", Provider: "codex", Status: StatusActive}
+	if _, err := mgr.Register(context.Background(), spoofAuth); err != nil {
+		t.Fatalf("Register %s: %v", spoofAuth.ID, err)
+	}
+	spoofed400 := &Error{
+		Code:       "local_invalid_request",
+		Message:    `{"error":{"type":"invalid_request_error","code":"local_invalid_request","message":"upstream risk gate"}}`,
+		HTTPStatus: http.StatusBadRequest,
+	}
+	for _, sess := range []string{"tenant-1|sp1", "tenant-1|sp2", "tenant-1|sp3"} {
+		mgr.MarkResult(context.Background(), Result{
+			AuthID:     spoofAuth.ID,
+			Provider:   "codex",
+			Model:      "gpt-6.1-sol",
+			SessionKey: sess,
+			Error:      cloneError(spoofed400),
+		})
+	}
+	gotSpoof, _ := mgr.GetByID(spoofAuth.ID)
+	if !gotSpoof.Unavailable {
+		t.Fatal("upstream 400 spoofing code=local_invalid_request must still trigger suspicious-400 cooldown")
+	}
 }
 
 func TestSafetyBlockCooldownPropagatesAcrossClusterPeers(t *testing.T) {

@@ -1,8 +1,11 @@
 package apitools
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -11,6 +14,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/tlsfingerprint"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
@@ -39,18 +43,6 @@ type managementTransportEntry struct {
 var (
 	managementTransportMu    sync.Mutex
 	managementTransportCache = map[managementTransportKey]*managementTransportEntry{}
-	// managementFingerprintTransports holds the utls transports used for Codex
-	// targets. Building one per call leaked a connection per call: every quota
-	// probe dialed its own HTTP/2 connection to chatgpt.com and abandoned it,
-	// and the transport's health-check PINGs kept each one open indefinitely.
-	//
-	// Entries are never evicted, as in the executor's fingerprint cache: a
-	// transport caches one connection per host and every connection closes
-	// itself once idle, so an unused entry costs only its struct, and the keys
-	// are bounded by the configured egress settings. Do not reuse the LRU's
-	// CloseIdleConnections here: on these transports it also closes
-	// connections that still carry requests.
-	managementFingerprintTransports = map[managementTransportKey]http.RoundTripper{}
 )
 
 func newManagementTransportKey(proxyStr string, sdkCfg *config.SDKConfig) managementTransportKey {
@@ -164,6 +156,17 @@ func (s *Service) ResolveProxyContext(auth *coreauth.Auth) errclassify.Context {
 }
 
 func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL) http.RoundTripper {
+	return s.apiCallTransportForURL(auth, targetURL, false)
+}
+
+// guardedAPICallTransportForURL enforces dial-time public-IP checks on direct
+// connections for caller-supplied /api-call URLs to close DNS-rebinding TOCTOU,
+// without breaking fixed-upstream probes or local httptest servers on APICallTransportForURL.
+func (s *Service) guardedAPICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL) http.RoundTripper {
+	return s.apiCallTransportForURL(auth, targetURL, true)
+}
+
+func (s *Service) apiCallTransportForURL(auth *coreauth.Auth, targetURL *url.URL, guardDirect bool) http.RoundTripper {
 	proxyStr, errProxy := s.resolveProxyURLStrict(auth)
 	if errProxy != nil {
 		return failClosedManagementTransport{err: errProxy}
@@ -173,10 +176,11 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 	if s != nil && s.cfg != nil {
 		sdkCfg = &s.cfg.SDKConfig
 	}
-	fpProfile, useTLSFingerprint := s.codexTLSFingerprintProfile(auth, targetURL)
+	fpProfile, useTLSFingerprint := s.providerTLSFingerprintProfile(auth, targetURL)
+	accountKey := usage.ResolveAccountTransportIsolationKey(auth)
 	if proxyStr != "" {
 		if useTLSFingerprint {
-			if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, proxyStr, sdkCfg); fpTransport != nil {
+			if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, proxyStr, accountKey, sdkCfg, false); fpTransport != nil {
 				return fpTransport
 			}
 		}
@@ -192,37 +196,70 @@ func (s *Service) APICallTransportForURL(auth *coreauth.Auth, targetURL *url.URL
 		}
 	}
 	if useTLSFingerprint {
-		if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, "", sdkCfg); fpTransport != nil {
+		if fpTransport := cachedManagementTLSFingerprintTransport(fpProfile, "", accountKey, sdkCfg, guardDirect); fpTransport != nil {
 			return fpTransport
 		}
 	}
+	if guardDirect {
+		return cachedManagementDirectTransport(sdkCfg, true)
+	}
 	if sdkCfg != nil && (sdkCfg.PreferIPv4 || sdkCfg.InsecureSkipVerify || strings.TrimSpace(sdkCfg.CACert) != "") {
-		if direct := cachedManagementDirectTransport(sdkCfg); direct != nil {
+		if direct := cachedManagementDirectTransport(sdkCfg, false); direct != nil {
 			return direct
 		}
 	}
 	return nil
 }
 
-// codexTLSFingerprintProfile reports whether management requests to targetURL
-// should use a uTLS fingerprint transport, matching the tenant's Codex
-// TLSFingerprint setting rather than diverging from inference and OAuth refresh.
-func (s *Service) codexTLSFingerprintProfile(auth *coreauth.Auth, targetURL *url.URL) (string, bool) {
+// providerTLSFingerprintProfile reports whether management requests to targetURL
+// should use a uTLS + HTTP/2 fingerprint transport, matching the tenant's Codex
+// or xAI TLSFingerprint setting rather than diverging from inference and OAuth.
+func (s *Service) providerTLSFingerprintProfile(auth *coreauth.Auth, targetURL *url.URL) (string, bool) {
 	if s == nil || s.cfg == nil || targetURL == nil || !strings.EqualFold(targetURL.Scheme, "https") {
 		return "", false
 	}
-	if !isCodexTargetURL(auth, targetURL) {
+	switch {
+	case isXAITargetURL(auth, targetURL):
+		tlsCfg := s.cfg.IdentityFingerprint.XAI.TLSFingerprint
+		if !tlsCfg.Enabled {
+			return "", false
+		}
+		profile := tlsfingerprint.NormalizeProfileName(tlsCfg.Profile)
+		if profile == "" {
+			profile = tlsfingerprint.DefaultXAIProfile
+		}
+		return profile, true
+	case isCodexTargetURL(auth, targetURL):
+		tlsCfg := s.cfg.IdentityFingerprint.Codex.TLSFingerprint
+		if !tlsCfg.Enabled {
+			return "", false
+		}
+		profile := tlsfingerprint.NormalizeProfileName(tlsCfg.Profile)
+		if profile == "" {
+			profile = tlsfingerprint.DefaultProfile
+		}
+		return profile, true
+	default:
 		return "", false
 	}
-	tlsCfg := s.cfg.IdentityFingerprint.Codex.TLSFingerprint
-	if !tlsCfg.Enabled {
-		return "", false
+}
+
+func isXAITargetURL(auth *coreauth.Auth, u *url.URL) bool {
+	if u == nil {
+		return false
 	}
-	profile := tlsfingerprint.NormalizeProfileName(tlsCfg.Profile)
-	if profile == "" {
-		profile = tlsfingerprint.DefaultProfile
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "x.ai" || strings.HasSuffix(host, ".x.ai") ||
+		host == "grok.com" || strings.HasSuffix(host, ".grok.com") {
+		return true
 	}
-	return profile, true
+	if auth != nil {
+		switch strings.ToLower(strings.TrimSpace(auth.Provider)) {
+		case "xai", "x-ai", "x_ai", "grok":
+			return true
+		}
+	}
+	return false
 }
 
 func isCodexTargetURL(auth *coreauth.Auth, u *url.URL) bool {
@@ -240,32 +277,36 @@ func isCodexTargetURL(auth *coreauth.Auth, u *url.URL) bool {
 	return false
 }
 
-func cachedManagementTLSFingerprintTransport(profile, proxyStr string, sdkCfg *config.SDKConfig) http.RoundTripper {
-	key := newManagementTransportKey(proxyStr, sdkCfg)
-	key.profile = tlsfingerprint.NormalizeProfileName(profile)
-	if key.profile == "" {
-		key.profile = tlsfingerprint.DefaultProfile
+func cachedManagementTLSFingerprintTransport(profile, proxyStr, accountKey string, sdkCfg *config.SDKConfig, guardDirect bool) http.RoundTripper {
+	poolKey := tlsfingerprint.PoolKey{
+		Profile:    tlsfingerprint.NormalizeProfileName(profile),
+		ProxyURL:   strings.TrimSpace(proxyStr),
+		AccountKey: strings.TrimSpace(accountKey),
+		PublicOnly: guardDirect,
 	}
-
-	managementTransportMu.Lock()
-	defer managementTransportMu.Unlock()
-	if rt, ok := managementFingerprintTransports[key]; ok {
-		return rt
+	if poolKey.Profile == "" {
+		poolKey.Profile = tlsfingerprint.DefaultProfile
 	}
-	rt, err := tlsfingerprint.New(tlsfingerprint.Options{
-		Profile:            key.profile,
-		ProxyURL:           key.proxyURL,
-		PreferIPv4:         key.preferIPv4,
-		InsecureSkipVerify: key.insecureSkipVerify,
-		CACertPath:         key.caCert,
-		DialTimeout:        30 * time.Second,
-	})
+	if sdkCfg != nil {
+		poolKey.PreferIPv4 = sdkCfg.PreferIPv4
+		poolKey.InsecureSkipVerify = sdkCfg.InsecureSkipVerify
+		poolKey.CACertPath = strings.TrimSpace(sdkCfg.CACert)
+		poolKey.CACertStat = util.CACertStatFingerprint(poolKey.CACertPath)
+	}
+	var (
+		rt  *tlsfingerprint.RoundTripper
+		err error
+	)
+	if guardDirect {
+		rt, err = tlsfingerprint.DefaultPool().GetWithDialControl(poolKey, 30*time.Second, apiCallPublicOnlyControl)
+	} else {
+		rt, err = tlsfingerprint.DefaultPool().Get(poolKey, 30*time.Second)
+	}
 	if err != nil {
 		// Not cached, like a failed standard transport: the caller falls back
-		// to the standard path for this call.
+		// to the standard path (which stays guarded when guardDirect is true).
 		return nil
 	}
-	managementFingerprintTransports[key] = rt
 	return rt
 }
 
@@ -294,6 +335,11 @@ func cachedManagementProxyTransportWithError(proxyStr string, sdkCfg *config.SDK
 		return nil, err
 	}
 	util.ApplyTLSConfig(transport, sdkCfg)
+	storeManagementTransportLocked(key, transport, now)
+	return transport, nil
+}
+
+func storeManagementTransportLocked(key managementTransportKey, transport *http.Transport, now time.Time) {
 	if len(managementTransportCache) >= maxManagementTransportEntries {
 		var oldestKey managementTransportKey
 		var oldest *managementTransportEntry
@@ -309,11 +355,23 @@ func cachedManagementProxyTransportWithError(proxyStr string, sdkCfg *config.SDK
 		}
 	}
 	managementTransportCache[key] = &managementTransportEntry{transport: transport, lastUsed: now}
-	return transport, nil
 }
 
-func cachedManagementDirectTransport(sdkCfg *config.SDKConfig) *http.Transport {
+var apiCallPublicOnlyControl = util.PublicOnlyDialControlWithError(func(addr netip.Addr, parseErr error) error {
+	if parseErr != nil || !addr.IsValid() {
+		return &apiCallURLBlockError{
+			Code:    "blocked_private_address",
+			Message: "出于安全策略，已拦截对无效地址的直连请求",
+		}
+	}
+	return validateAPICallAddr(addr.String(), addr, true)
+})
+
+func cachedManagementDirectTransport(sdkCfg *config.SDKConfig, guardDirect bool) *http.Transport {
 	key := newManagementTransportKey("", sdkCfg)
+	if guardDirect {
+		key.profile = "direct-ssrf-guarded"
+	}
 	now := time.Now()
 	managementTransportMu.Lock()
 	defer managementTransportMu.Unlock()
@@ -322,7 +380,28 @@ func cachedManagementDirectTransport(sdkCfg *config.SDKConfig) *http.Transport {
 		return entry.transport
 	}
 	transport := util.NewDefaultTransport(key.preferIPv4)
+	if guardDirect {
+		// Direct SSRF-guarded probes must never inherit HTTP_PROXY/HTTPS_PROXY
+		// from the environment, which would otherwise bypass direct-dial checks
+		// or break when the local proxy itself sits on loopback.
+		transport.Proxy = nil
+		// Enforce dial-time IP blocking on direct management /api-call probes to close the
+		// DNS-rebinding TOCTOU window between validateAPICallURL and TCP connect.
+		dialer := &net.Dialer{
+			Timeout:   util.DefaultHTTPDialTimeout,
+			KeepAlive: 30 * time.Second,
+			Control:   apiCallPublicOnlyControl,
+		}
+		if key.preferIPv4 {
+			dialer.LocalAddr = &net.TCPAddr{IP: net.IPv4zero}
+			transport.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "tcp4", addr)
+			}
+		} else {
+			transport.DialContext = dialer.DialContext
+		}
+	}
 	util.ApplyTLSConfig(transport, sdkCfg)
-	managementTransportCache[key] = &managementTransportEntry{transport: transport, lastUsed: now}
+	storeManagementTransportLocked(key, transport, now)
 	return transport
 }

@@ -37,6 +37,12 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 		// Counts only: the entries may be keys themselves.
 		changes = append(changes, fmt.Sprintf("codex-upstream-incremental.allow-keys: %d -> %d entries", len(oldCfg.CodexUpstreamIncremental.AllowKeys), len(newCfg.CodexUpstreamIncremental.AllowKeys)))
 	}
+	if oldCfg.CodexUpstreamIncrementalConnMaxAge() != newCfg.CodexUpstreamIncrementalConnMaxAge() {
+		changes = append(changes, fmt.Sprintf("codex-upstream-incremental.conn-max-age: %s -> %s", oldCfg.CodexUpstreamIncrementalConnMaxAge(), newCfg.CodexUpstreamIncrementalConnMaxAge()))
+	}
+	if oldCfg.CodexUpstreamIncrementalConnMaxTurns() != newCfg.CodexUpstreamIncrementalConnMaxTurns() {
+		changes = append(changes, fmt.Sprintf("codex-upstream-incremental.conn-max-turns: %d -> %d", oldCfg.CodexUpstreamIncrementalConnMaxTurns(), newCfg.CodexUpstreamIncrementalConnMaxTurns()))
+	}
 	if oldCfg.ResponsesWebsocketEnabled() != newCfg.ResponsesWebsocketEnabled() {
 		changes = append(changes, fmt.Sprintf("responses-websocket.disabled: %t -> %t", !oldCfg.ResponsesWebsocketEnabled(), !newCfg.ResponsesWebsocketEnabled()))
 	}

@@ -557,7 +557,7 @@ func isTenantScopedManagementPath(path string) bool {
 		// tenant at all.
 		strings.HasPrefix(relative, "/video-generation"),
 		relative == "/vertex/import",
-		strings.HasSuffix(relative, "-auth-url"),
+		isTopLevelAuthURLRoute(relative),
 		relative == "/oauth-callback",
 		// Importing an account from a held credential is the same tenant-scoped
 		// operation as signing one in; a business tenant must be able to do both.
@@ -754,7 +754,7 @@ func (h *Handler) GetAuditLog(c *gin.Context) {
 
 func (h *Handler) DeleteAuditLog(c *gin.Context) {
 	principal, _ := principalFromContext(c)
-	platform := principal.Has("platform.audit.read")
+	platform := principal.Has("platform.audit.delete")
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		writeInvalidFieldError(c, "id", "审计日志 ID 必须为大于 0 的整数")
@@ -769,7 +769,7 @@ func (h *Handler) DeleteAuditLog(c *gin.Context) {
 
 func (h *Handler) ClearAuditLogs(c *gin.Context) {
 	principal, _ := principalFromContext(c)
-	platform := principal.Has("platform.audit.read")
+	platform := principal.Has("platform.audit.delete")
 	result, err := h.identity().ClearAuditLogs(c.Request.Context(), principal.EffectiveTenant.ID, platform)
 	if err != nil {
 		writeInternalError(c, "清空审计日志", err)

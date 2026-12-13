@@ -56,19 +56,9 @@ func (s *Service) CreateKeyWithPatch(ctx context.Context, tenantID, endUserID st
 	var count int
 	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_keys WHERE tenant_id = ? AND end_user_id = ? AND disabled = 0`, tenantID, endUserID).Scan(&count)
 	isDefault := count == 0
-	var plain string
-	for attempt := 0; attempt < 8; attempt++ {
-		plain, err = GenerateAPIKey()
-		if err != nil {
-			return result, err
-		}
-		var exists int
-		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_keys WHERE key = ?`, plain).Scan(&exists); err != nil {
-			return result, err
-		}
-		if exists == 0 {
-			break
-		}
+	plain, err := generateUniqueAPIKeyTx(ctx, tx)
+	if err != nil {
+		return result, err
 	}
 	id := uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339)

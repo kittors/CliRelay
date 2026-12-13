@@ -326,14 +326,17 @@ func TestResolveXAIPlanUsesEntitlementWhenMonthlyLimitIsZero(t *testing.T) {
 
 func TestXAIProbeHeadersAdvertiseCurrentCLIVersion(t *testing.T) {
 	// cli-chat-proxy.grok.com rejects outdated Grok CLI versions on the billing
-	// endpoints too; the probe must follow the chat path's version, not pin its own.
-	headers := xaiProbeHeaders(nil)
+	// endpoints too; the probe must follow the account's resolved chat identity
+	// instead of pinning a divergent hardcoded grok-pager User-Agent.
+	headers := xaiProbeHeaders(nil, nil)
 	if got := headers["x-grok-client-version"]; got != config.DefaultXAIFingerprintClientVersion {
 		t.Fatalf("x-grok-client-version = %q, want %q", got, config.DefaultXAIFingerprintClientVersion)
 	}
-	wantUA := "grok-pager/" + config.DefaultXAIFingerprintClientVersion + " grok-shell/" + config.DefaultXAIFingerprintClientVersion + " (macos; aarch64)"
-	if got := headers["user-agent"]; got != wantUA {
-		t.Fatalf("user-agent = %q, want %q", got, wantUA)
+	if got := headers["user-agent"]; got != config.DefaultXAIFingerprintUserAgent {
+		t.Fatalf("user-agent = %q, want %q", got, config.DefaultXAIFingerprintUserAgent)
+	}
+	if got := headers["x-authenticateresponse"]; got != "authenticate-response" {
+		t.Fatalf("x-authenticateresponse = %q, want authenticate-response", got)
 	}
 	if _, ok := headers["x-userid"]; ok {
 		t.Fatal("x-userid set without an auth to resolve it from")

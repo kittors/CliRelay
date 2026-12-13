@@ -67,6 +67,8 @@ type AccountStatusView struct {
 	RefreshState              string                        `json:"refresh_state"`
 	HealthStatus              string                        `json:"health_status"`
 	PlanType                  string                        `json:"plan_type,omitempty"`
+	BotFlagged                bool                          `json:"bot_flagged,omitempty"`
+	BotFlagSource             int                           `json:"bot_flag_source,omitempty"`
 	RestrictionSummary        string                        `json:"restriction_summary,omitempty"`
 	ErrorSummary              string                        `json:"error_summary,omitempty"`
 	ErrorCode                 string                        `json:"error_code,omitempty"`
@@ -113,5 +115,8 @@ type StatusListResponse struct {
 
 // statusListCapabilities is stamped on every status list.
 func statusListCapabilities() map[string]bool {
-	return map[string]bool{"quota-window-spend": true}
+	return map[string]bool{
+		"quota-window-spend": true,
+		"xai-bot-flag":       true,
+	}
 }

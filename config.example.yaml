@@ -426,6 +426,8 @@ streaming:
 #   max-chains: 256           # upstream websockets kept open between turns
 #   max-chains-per-auth: 16
 #   idle-timeout-seconds: 300
+#   conn-max-age-seconds: 480 # rotate upstream websockets between turns before 10-20m backend recycles (capped at 3300)
+#   conn-max-turns: 20        # rotate upstream websockets between turns after this many incremental turns
 
 # Client-facing Responses WebSocket (GET /v1/responses, /backend-api/codex/responses).
 # Over it Codex sends only what a turn adds (previous_response_id plus the new

@@ -43,6 +43,24 @@ func (f failingRoundTripper) RoundTrip(_ *http.Request) (*http.Response, error) 
 	return nil, f.err
 }
 
+// schemeSplitRoundTripper routes HTTPS requests through the fingerprinted
+// transport while keeping plaintext HTTP (e.g. localhost test servers or
+// plaintext local relays) on the standard fallback transport.
+type schemeSplitRoundTripper struct {
+	httpsRT  http.RoundTripper
+	fallback http.RoundTripper
+}
+
+func (t *schemeSplitRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req != nil && req.URL != nil && strings.EqualFold(req.URL.Scheme, "https") && t.httpsRT != nil {
+		return t.httpsRT.RoundTrip(req)
+	}
+	if t.fallback != nil {
+		return t.fallback.RoundTrip(req)
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
 // resolveAuthProxyURLStrict resolves the egress proxy for auth and fails closed
 // when auth pins a proxy_id that is disabled or missing (with no explicit
 // auth.ProxyURL fallback). Failing closed prevents OAuth refreshes and API
@@ -124,16 +142,9 @@ func newProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 	// to direct host egress, and the egress breaker only judges real proxy hops.
 	viaProxy := false
 
-	// A TLS fingerprint transport dials and tunnels on its own, because the
-	// ClientHello has to be emitted by utls rather than by http.Transport. It
-	// therefore replaces the transport selection below instead of wrapping it.
-	if rt := tlsFingerprintRoundTripper(cfg, auth, proxyURL); rt != nil {
-		httpClient.Transport = rt
-		viaProxy = proxyURL != ""
-	}
-
-	// If we have a proxy URL configured, set up the transport
-	if proxyURL != "" && httpClient.Transport == nil {
+	// If we have a proxy URL configured, set up the standard fallback transport
+	// (and fail closed immediately if the proxy URL itself is unusable).
+	if proxyURL != "" {
 		transport := cachedProxyTransport(proxyURL, cfgToSDKCfg(cfg))
 		if transport != nil {
 			httpClient.Transport = transport
@@ -160,6 +171,17 @@ func newProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 
 	if httpClient.Transport == nil {
 		httpClient.Transport = cachedDirectTransport(cfgToSDKCfg(cfg))
+	}
+
+	// A TLS fingerprint transport dials and tunnels HTTPS on its own so the
+	// ClientHello and HTTP/2 framing are emitted by uTLS + fhttp/http2. Plaintext
+	// HTTP falls back to the standard transport built above.
+	if rt := tlsFingerprintRoundTripper(cfg, auth, proxyURL); rt != nil {
+		httpClient.Transport = &schemeSplitRoundTripper{
+			httpsRT:  rt,
+			fallback: httpClient.Transport,
+		}
+		viaProxy = proxyURL != ""
 	}
 
 	// Innermost wrapper, so that a request the breaker refuses still shows up

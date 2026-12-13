@@ -3,6 +3,7 @@ package aiaccountstatus
 import (
 	"time"
 
+	xaiauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
@@ -38,7 +39,37 @@ func statusViewFromSharedRecord(row usage.AIAccountSubjectStatusRecord, auth *co
 	if view.Usage.WeeklyQuotaUsed == nil && auth != nil {
 		view.Usage.WeeklyQuotaUsed = weeklyUsedFromQuotas(row.Quotas, primaryWeeklyKeys(auth.Provider)...)
 	}
+	applyXAIBotFlag(&view, auth)
 	return view
+}
+
+// idleStatusViewFromAuth constructs an idle AccountStatusView for a bound
+// credential that has not been probed yet, including live xAI JWT bot flags.
+func idleStatusViewFromAuth(sid string, auth *coreauth.Auth, summary usage.AuthSubjectUsageSummary, subject usage.AIAccountSubjectRecord, bindingCount int) AccountStatusView {
+	view := AccountStatusView{
+		AuthSubjectID: sid, AuthIndex: auth.Index, Provider: auth.Provider,
+		StatusScope: usage.AIAccountStatusScopeShared, SubjectScope: subject.SubjectScope,
+		ShareEligible: subject.ShareEligible, SubjectSeedKind: subject.SeedKind,
+		CurrentTenantBindingCount: bindingCount, RefreshState: string(RefreshIdle),
+		HealthStatus: string(auth.Status), Quotas: []QuotaWindowView{}, Usage: summary,
+	}
+	applyXAIBotFlag(&view, auth)
+	return view
+}
+
+// applyXAIBotFlag enriches an xAI account status view with non-sensitive
+// bot-risk flags decoded live from the active access_token JWT (`bot_flag_source`
+// or `bfs`), ensuring operators see current risk status without persisting
+// stale flags in the status snapshot table.
+func applyXAIBotFlag(view *AccountStatusView, auth *coreauth.Auth) {
+	if view == nil || auth == nil || normalizeProvider(view.Provider) != "xai" {
+		return
+	}
+	status := xaiauth.InspectAuthBotFlag(auth)
+	if status.Flagged {
+		view.BotFlagged = true
+		view.BotFlagSource = status.Source
+	}
 }
 
 // quotaWindowViews copies the stored windows into views. The slice is never

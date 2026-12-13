@@ -26,8 +26,9 @@ type scriptedStreamExecutor struct {
 	// opens (an HTTP error) instead of failing inside an accepted stream.
 	failToOpen bool
 
-	mu      sync.Mutex
-	authIDs []string
+	mu             sync.Mutex
+	authIDs        []string
+	freshTransport []bool
 }
 
 type streamStep struct {
@@ -58,9 +59,11 @@ func (e *scriptedStreamExecutor) Execute(context.Context, *coreauth.Auth, coreex
 	return coreexecutor.Response{}, &coreauth.Error{Code: "not_implemented", Message: "Execute not implemented"}
 }
 
-func (e *scriptedStreamExecutor) ExecuteStream(_ context.Context, auth *coreauth.Auth, _ coreexecutor.Request, _ coreexecutor.Options) (*coreexecutor.StreamResult, error) {
+func (e *scriptedStreamExecutor) ExecuteStream(_ context.Context, auth *coreauth.Auth, _ coreexecutor.Request, opts coreexecutor.Options) (*coreexecutor.StreamResult, error) {
 	e.mu.Lock()
 	e.authIDs = append(e.authIDs, auth.ID)
+	fresh, _ := opts.Metadata[coreexecutor.ForceFreshTransportMetadataKey].(bool)
+	e.freshTransport = append(e.freshTransport, fresh)
 	call := len(e.authIDs)
 	e.mu.Unlock()
 
@@ -100,6 +103,12 @@ func (e *scriptedStreamExecutor) AuthIDs() []string {
 	return append([]string(nil), e.authIDs...)
 }
 
+func (e *scriptedStreamExecutor) FreshTransports() []bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]bool(nil), e.freshTransport...)
+}
+
 // newFailoverTestManager registers one executor and the given accounts, each
 // serving test-model, and removes them from the global registry afterwards.
 func newFailoverTestManager(t *testing.T, executor coreauth.ProviderExecutor, provider string, authIDs ...string) *coreauth.Manager {
@@ -111,10 +120,19 @@ func newFailoverTestManager(t *testing.T, executor coreauth.ProviderExecutor, pr
 // (for instance cooling switched off).
 func newFailoverTestManagerWithAttributes(t *testing.T, executor coreauth.ProviderExecutor, provider string, attributes map[string]string, authIDs ...string) *coreauth.Manager {
 	t.Helper()
+	perAuth := make(map[string]map[string]string, len(authIDs))
+	for _, id := range authIDs {
+		perAuth[id] = attributes
+	}
+	return newFailoverTestManagerWithPerAuthAttributes(t, executor, provider, perAuth, authIDs...)
+}
+
+func newFailoverTestManagerWithPerAuthAttributes(t *testing.T, executor coreauth.ProviderExecutor, provider string, perAuth map[string]map[string]string, authIDs ...string) *coreauth.Manager {
+	t.Helper()
 	manager := coreauth.NewManager(nil, nil, nil)
 	manager.RegisterExecutor(executor)
 	for _, id := range authIDs {
-		auth := &coreauth.Auth{ID: id, Provider: provider, Status: coreauth.StatusActive, Attributes: attributes}
+		auth := &coreauth.Auth{ID: id, Provider: provider, Status: coreauth.StatusActive, Attributes: perAuth[id]}
 		if _, err := manager.Register(context.Background(), auth); err != nil {
 			t.Fatalf("register %s: %v", id, err)
 		}

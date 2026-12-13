@@ -242,9 +242,8 @@ func newQuotaPostRequest(key string) *http.Request {
 func resetQuotaMiddlewareState(t *testing.T) {
 	t.Helper()
 
-	rpmTrackers = sync.Map{}
-	tpmTrackers = sync.Map{}
-	snapshotLimits = sync.Map{}
+	quotaEntries.Clear()
+	lastQuotaSweepUnix.Store(time.Now().UnixNano())
 	inFlightMu.Lock()
 	inFlightByKey = map[string]int{}
 	inFlightMu.Unlock()

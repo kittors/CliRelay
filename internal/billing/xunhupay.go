@@ -11,12 +11,17 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 )
 
 // flexString unmarshals JSON strings, numbers, booleans, or null into a string without losing
@@ -100,9 +105,50 @@ type XunhuClient struct {
 	HTTPClient *http.Client
 }
 
+var xunhuPublicOnlyControl = util.PublicOnlyDialControlWithError(func(_ netip.Addr, parseErr error) error {
+	if parseErr != nil {
+		return fmt.Errorf("payment gateway address is private or invalid")
+	}
+	return fmt.Errorf("payment gateway address is private or internal")
+})
+
+var (
+	defaultXunhuHTTPClientOnce sync.Once
+	defaultXunhuHTTPClient     *http.Client
+)
+
+// sharedDefaultXunhuHTTPClient returns a package-wide reusable HTTP client so
+// callers that leave HTTPClient nil share one guarded connection pool instead
+// of leaking an http.Transport on every postForm call.
+func sharedDefaultXunhuHTTPClient() *http.Client {
+	defaultXunhuHTTPClientOnce.Do(func() {
+		dialer := &net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+			Control:   xunhuPublicOnlyControl,
+		}
+		transport := &http.Transport{
+			DialContext:           dialer.DialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          16,
+			IdleConnTimeout:       60 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		}
+		defaultXunhuHTTPClient = &http.Client{
+			Timeout:   15 * time.Second,
+			Transport: transport,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	})
+	return defaultXunhuHTTPClient
+}
+
 func NewXunhuClient(httpClient *http.Client) *XunhuClient {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 15 * time.Second}
+		httpClient = sharedDefaultXunhuHTTPClient()
 	}
 	return &XunhuClient{HTTPClient: httpClient}
 }
@@ -387,7 +433,7 @@ func (c *XunhuClient) postForm(ctx context.Context, endpoint string, params map[
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := c.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second}
+		client = sharedDefaultXunhuHTTPClient()
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -423,8 +469,14 @@ func ParseCNYCents(raw string) (int, error) {
 }
 
 func validateHTTPURL(field, raw string) error {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" {
+	trimmed := strings.TrimSpace(raw)
+	for _, r := range trimmed {
+		if r <= ' ' || r == 0x7f {
+			return fieldErr(field, "must not contain spaces or control characters")
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Hostname()) == "" || u.User != nil {
 		return fieldErr(field, "must be a valid http or https URL")
 	}
 	return nil

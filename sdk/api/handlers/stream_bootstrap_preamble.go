@@ -123,6 +123,15 @@ func classifyResponsesBootstrapChunk(chunk []byte) responsesChunkKind {
 			// response.created -> response.in_progress -> response.metadata before
 			// either real generation or a pre-output server_is_overloaded / WS close.
 			continue
+		case "response.output_item.added", "response.content_part.added", "response.reasoning_summary_part.added":
+			// Reasoning models also emit zero-content structural placeholders
+			// (e.g. an empty reasoning item or empty text part) before producing
+			// any visible delta; buffering them preserves bootstrap failover on
+			// pre-output upstream websocket closes without delaying real tokens.
+			if isResponsesEmptyPlaceholderEvent(eventType, line) {
+				continue
+			}
+			return responsesChunkSubstantive
 		case "error", "response.failed":
 			allPreamble = false
 			hasTerminalErr = true
@@ -137,6 +146,67 @@ func classifyResponsesBootstrapChunk(chunk []byte) responsesChunkKind {
 		return responsesChunkPreamble
 	}
 	return responsesChunkSubstantive
+}
+
+func isResponsesEmptyPlaceholderEvent(eventType string, line []byte) bool {
+	switch eventType {
+	case "response.output_item.added":
+		item := gjson.GetBytes(line, "item")
+		if !item.IsObject() {
+			return false
+		}
+		switch item.Get("type").String() {
+		case "reasoning":
+			return isEmptyJSONField(item.Get("summary")) &&
+				isEmptyJSONField(item.Get("content")) &&
+				isEmptyJSONString(item.Get("encrypted_content")) &&
+				isEmptyJSONString(item.Get("text"))
+		case "message":
+			return isEmptyJSONField(item.Get("content")) &&
+				isEmptyJSONString(item.Get("text"))
+		default:
+			return false
+		}
+	case "response.content_part.added":
+		part := gjson.GetBytes(line, "part")
+		if !part.IsObject() {
+			return false
+		}
+		switch part.Get("type").String() {
+		case "", "output_text", "refusal":
+		default:
+			return false
+		}
+		return isEmptyJSONString(part.Get("text")) &&
+			isEmptyJSONString(part.Get("refusal")) &&
+			isEmptyJSONField(part.Get("audio")) &&
+			isEmptyJSONField(part.Get("image_url"))
+	case "response.reasoning_summary_part.added":
+		part := gjson.GetBytes(line, "part")
+		if !part.IsObject() {
+			return false
+		}
+		return isEmptyJSONString(part.Get("text"))
+	default:
+		return false
+	}
+}
+
+func isEmptyJSONField(v gjson.Result) bool {
+	if !v.Exists() || v.Type == gjson.Null {
+		return true
+	}
+	if v.IsArray() {
+		return len(v.Array()) == 0
+	}
+	if v.Type == gjson.String {
+		return v.String() == ""
+	}
+	return false
+}
+
+func isEmptyJSONString(v gjson.Result) bool {
+	return !v.Exists() || v.Type == gjson.Null || (v.Type == gjson.String && v.String() == "")
 }
 
 // classifyOpenAIChatBootstrapChunk inspects an OpenAI Chat Completions stream

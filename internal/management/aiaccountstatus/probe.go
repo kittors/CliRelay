@@ -53,7 +53,7 @@ func probeAuth(ctx context.Context, svc *managementapitools.Service, cfg *config
 	case "kiro":
 		return probeKiro(ctx, svc, auth)
 	case "xai", "grok":
-		return probeXAI(ctx, svc, auth)
+		return probeXAI(ctx, svc, cfg, auth)
 	case "antigravity":
 		return probeAntigravity(ctx, svc, auth)
 	default:

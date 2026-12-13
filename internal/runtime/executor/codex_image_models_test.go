@@ -22,7 +22,7 @@ func TestCodexImageModelsAreRoutable(t *testing.T) {
 		ids[strings.ToLower(model.ID)] = struct{}{}
 	}
 
-	for _, modelID := range []string{"gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"} {
+	for _, modelID := range []string{"gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6"} {
 		if _, ok := ids[modelID]; !ok {
 			t.Errorf("%s is not in a Codex credential's model set, so requests for it fail with auth_not_found", modelID)
 		}

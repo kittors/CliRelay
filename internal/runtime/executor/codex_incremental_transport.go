@@ -11,7 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gorilla/websocket"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
@@ -48,7 +50,9 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 	defer t.cur.dropContent()
 	ctx := httpReq.Context()
 	full := !t.hit
-	forceNew := false
+	// Proactively open a fresh socket when the previous socket hit its age or
+	// incremental turn cap, rather than sending a full turn on the retiring socket.
+	forceNew := t.retireConn
 	for attempt := 0; attempt < 2; attempt++ {
 		if full && len(t.cur.body) > t.maxFirst {
 			// Checked before dialling: a socket opened for a request that will
@@ -130,14 +134,16 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 				return t.fallback(kind)
 			}
 			t.pool.dropConn(t.chain)
+			connAgeMS := max(int64(0), time.Since(conn.createdAt).Milliseconds())
 			t.record.update(func(r *codexIncrementalRecord) {
-				r.Transport, r.SentBytes, r.ConnReused, r.ConnSerial = "websocket", t.wsSent, reused, conn.serial
+				r.Transport, r.SentBytes, r.ConnReused, r.ConnSerial, r.ConnAgeMS = "websocket", t.wsSent, reused, conn.serial, connAgeMS
 			})
 			return codexIncrementalErrorResponse(first), true, nil
 		}
-		t.conn, t.sink, t.sentIncrement = conn, sink, !full
+		t.conn, t.sink, t.sentIncrement, t.connReused = conn, sink, !full, reused
+		connAgeMS := max(int64(0), time.Since(conn.createdAt).Milliseconds())
 		t.record.update(func(r *codexIncrementalRecord) {
-			r.Transport, r.SentBytes, r.ConnReused, r.ConnSerial = "websocket", t.wsSent, reused, conn.serial
+			r.Transport, r.SentBytes, r.ConnReused, r.ConnSerial, r.ConnAgeMS = "websocket", t.wsSent, reused, conn.serial, connAgeMS
 			if full && r.Result == "hit" {
 				// It matched, but went in full (a retry or a new connection).
 				r.Result = "miss"
@@ -159,7 +165,7 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 func (e *CodexExecutor) codexIncrementalConnection(execCtx *ExecutionContext, httpReq *http.Request, t *codexIncrementalTurn, token string, forceNew bool) (*codexIncrementalConn, bool, string) {
 	ctx := httpReq.Context()
 	auth := execCtx.Auth
-	if !forceNew && t.chain.conn.usable(t.identity, time.Now()) {
+	if !forceNew && t.chain.conn.usable(t.identity, time.Now(), t.limits.effectiveConnMaxAge()) {
 		// No dial this time, so the request log learns the egress here.
 		recordRequestLogEgressRoute(ctx, e.cfg, auth, t.chain.conn.proxyURL)
 		return t.chain.conn, true, ""
@@ -381,4 +387,75 @@ func writeCodexIncrementalSSE(buf *bytes.Buffer, eventType string, payload []byt
 		payload = rest
 	}
 	buf.WriteByte('\n')
+}
+
+// codexIncrementalStreamError wraps an upstream incremental websocket close
+// that interrupted a turn before its terminal event. It reuses the standard
+// response_stream_incomplete 502 contract so handlers return a retryable 502
+// (not a raw 500 gorilla/websocket error) and the cooldown service does not
+// penalize a healthy account for an upstream socket recycle.
+type codexIncrementalStreamError struct {
+	authErr    *cliproxyauth.Error
+	reusedConn bool
+}
+
+func (e *codexIncrementalStreamError) Error() string {
+	if e == nil || e.authErr == nil {
+		return ""
+	}
+	return e.authErr.Error()
+}
+
+func (e *codexIncrementalStreamError) StatusCode() int {
+	if e == nil || e.authErr == nil {
+		return 0
+	}
+	return e.authErr.StatusCode()
+}
+
+func (e *codexIncrementalStreamError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.authErr
+}
+
+// RetrySameAuthOnce tells streamFailover that this disconnect came from a
+// reused upstream websocket rather than an unhealthy credential, so the first
+// bootstrap retry may re-issue the turn over a fresh HTTP transport on the
+// same account before excluding it.
+func (e *codexIncrementalStreamError) RetrySameAuthOnce() bool {
+	return e != nil && e.reusedConn
+}
+
+func isCodexIncrementalTransportCloseErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var closeErr *websocket.CloseError
+	if errors.As(err, &closeErr) {
+		return true
+	}
+	return errors.Is(err, errCodexIncrementalConnClosed) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+func normalizeCodexIncrementalStreamErr(turn *codexIncrementalTurn, readErr error) error {
+	if readErr == nil || turn == nil || turn.conn == nil {
+		return readErr
+	}
+	if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
+		return readErr
+	}
+	if !isCodexIncrementalTransportCloseErr(readErr) {
+		return readErr
+	}
+	return &codexIncrementalStreamError{
+		authErr: &cliproxyauth.Error{
+			Code:       "response_stream_incomplete",
+			Message:    "upstream responses websocket closed before response.completed: " + readErr.Error(),
+			Retryable:  true,
+			HTTPStatus: http.StatusBadGateway,
+		},
+		reusedConn: turn.connReused,
+	}
 }

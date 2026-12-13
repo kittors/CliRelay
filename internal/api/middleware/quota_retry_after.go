@@ -86,9 +86,13 @@ func windowResetWait(window quota.Period, fiveHourStart, now time.Time) (time.Du
 // most limit-1 of the entries now in the window remain: the (n-limit+1)th
 // oldest of the n entries is the last that has to expire.
 func (w *slidingWindow) retryAfter(limit int, now time.Time) (time.Duration, bool) {
-	cutoff := now.Add(-windowDuration)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.retryAfterLocked(limit, now)
+}
+
+func (w *slidingWindow) retryAfterLocked(limit int, now time.Time) (time.Duration, bool) {
+	cutoff := now.Add(-windowDuration)
 	live := 0
 	for live < len(w.events) && w.events[live].Before(cutoff) {
 		live++
@@ -106,9 +110,13 @@ func (w *slidingWindow) retryAfter(limit int, now time.Time) (time.Duration, boo
 // tokens a request will spend are only recorded once it finishes, so the retry
 // itself adds nothing at admission.
 func (w *tokenWindow) retryAfter(limit int64, now time.Time) (time.Duration, bool) {
-	cutoff := now.Add(-windowDuration)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.retryAfterLocked(limit, now)
+}
+
+func (w *tokenWindow) retryAfterLocked(limit int64, now time.Time) (time.Duration, bool) {
+	cutoff := now.Add(-windowDuration)
 	live := 0
 	for live < len(w.entries) && w.entries[live].ts.Before(cutoff) {
 		live++

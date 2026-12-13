@@ -51,6 +51,16 @@ func getOpenAIImageModelDefinitions() []*ModelInfo {
 			Description:         "Text-to-image generation tuned for edit precision. Note: the Codex subscription channel currently ignores the image model field and still renders GPT Image 2.0.",
 			SupportedParameters: imageParameters,
 		},
+		{
+			ID:                  "gpt-image-2.6",
+			Object:              "model",
+			OwnedBy:             "openai",
+			Type:                "openai",
+			Version:             "gpt-image-2.6",
+			DisplayName:         "GPT Image 2.6",
+			Description:         "Unified OpenAI image generation and editing model served via native Codex Images.",
+			SupportedParameters: []string{"prompt", "size", "n", "response_format", "quality", "complexity", "background", "output_format", "output_compression", "moderation", "input_fidelity", "image", "images", "mask", "markup"},
+		},
 	}
 }
 

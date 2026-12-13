@@ -26,18 +26,19 @@ import (
 
 // codexIncrementalTurn is one request's part in incremental Codex requests.
 type codexIncrementalTurn struct {
-	pool     *codexIncrementalPool
-	mode     string
-	limits   codexIncrementalLimits
-	maxFirst int
-	identity codexIncrementalConnIdentity
-	from     sdktranslator.Format
-	cur      *codexIncrementalRequest
-	chain    *codexIncrementalChain
-	match    codexIncrementalMatch
-	hit      bool
-	agedOut  bool
-	record   *codexIncrementalRecord
+	pool       *codexIncrementalPool
+	mode       string
+	limits     codexIncrementalLimits
+	maxFirst   int
+	identity   codexIncrementalConnIdentity
+	from       sdktranslator.Format
+	cur        *codexIncrementalRequest
+	chain      *codexIncrementalChain
+	match      codexIncrementalMatch
+	hit        bool
+	agedOut    bool
+	retireConn bool
+	record     *codexIncrementalRecord
 
 	// What the reply showed.
 	responseID      string
@@ -53,6 +54,7 @@ type codexIncrementalTurn struct {
 	sink          *codexIncrementalTurnSink
 	terminal      bool
 	sentIncrement bool
+	connReused    bool
 	wsSent        int
 	finished      bool
 }
@@ -92,7 +94,17 @@ func codexIncrementalLimitsFrom(cfg *config.Config) codexIncrementalLimits {
 		idleTimeout:  cfg.CodexUpstreamIncrementalIdleTimeout(),
 		maxConns:     cfg.CodexUpstreamIncrementalMaxChains(),
 		maxConnsAuth: cfg.CodexUpstreamIncrementalMaxChainsPerAuth(),
+		connMaxAge:   cfg.CodexUpstreamIncrementalConnMaxAge(),
+		connMaxTurns: cfg.CodexUpstreamIncrementalConnMaxTurns(),
 	}
+}
+
+func codexIncrementalForceFreshTransport(meta map[string]any) bool {
+	if len(meta) == 0 {
+		return false
+	}
+	v, ok := meta[cliproxyexecutor.ForceFreshTransportMetadataKey].(bool)
+	return ok && v
 }
 
 // beginCodexIncrementalTurn compares the body about to go upstream with the
@@ -125,6 +137,13 @@ func (e *CodexExecutor) beginCodexIncrementalTurn(execCtx *ExecutionContext, bod
 		// API key channels may front any Responses server; only the ChatGPT
 		// backend's websocket is known to keep responses between turns.
 		turn.skip("not_oauth_account")
+		return turn
+	}
+	if codexIncrementalForceFreshTransport(execCtx.Options.Metadata) {
+		// Bootstrap retry after a reused upstream websocket dropped before
+		// substantive output: send this retry over a fresh HTTP request instead
+		// of re-entering the websocket transport.
+		turn.skip("retry_force_http")
 		return turn
 	}
 	cur, reason := parseCodexIncrementalRequest(body)
@@ -200,10 +219,16 @@ func (e *CodexExecutor) beginCodexIncrementalTurn(execCtx *ExecutionContext, bod
 // the wire: the connection that holds the base must still be there. Shadow mode
 // has no connection and counts what would have happened to one.
 func (t *codexIncrementalTurn) transportReason(now time.Time) string {
+	maxAge := t.limits.effectiveConnMaxAge()
+	maxTurns := t.limits.effectiveConnMaxTurns()
 	if t.mode != config.CodexUpstreamIncrementalOn {
-		if now.Sub(t.chain.startedAt) >= codexIncrementalConnMaxAge {
+		if now.Sub(t.chain.startedAt) >= maxAge {
 			t.agedOut = true
 			return "connection_aged_out"
+		}
+		if maxTurns > 0 && t.chain.turns >= maxTurns {
+			t.agedOut = true
+			return "connection_max_turns"
 		}
 		return ""
 	}
@@ -212,7 +237,20 @@ func (t *codexIncrementalTurn) transportReason(now time.Time) string {
 		return "no_upstream_connection"
 	}
 	conn := t.chain.conn
-	if conn == nil || conn.serial != base.connSerial || !conn.usable(t.identity, now) {
+	if conn == nil || conn.serial != base.connSerial || conn.isClosed() {
+		return "upstream_connection_lost"
+	}
+	if now.Sub(conn.createdAt) >= conn.effectiveMaxAge(maxAge) {
+		t.agedOut = true
+		t.retireConn = true
+		return "connection_aged_out"
+	}
+	if maxTurns > 0 && t.chain.turns >= maxTurns {
+		t.agedOut = true
+		t.retireConn = true
+		return "connection_max_turns"
+	}
+	if !conn.usable(t.identity, now, maxAge) {
 		return "upstream_connection_lost"
 	}
 	return ""
@@ -454,6 +492,6 @@ func (t *codexIncrementalTurn) finish() {
 	if base != nil && t.hit && (t.mode != config.CodexUpstreamIncrementalOn || t.sentIncrement) {
 		outcome.turns = t.chain.turns + 1
 	}
-	outcome.resetAge = t.agedOut
+	outcome.resetAge = t.agedOut || (t.conn != nil && !t.connReused)
 	t.pool.release(t.chain, outcome)
 }

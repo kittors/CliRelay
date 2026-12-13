@@ -2,13 +2,45 @@ package executor
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/tlsfingerprint"
+	internalusage "github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
+
+// xaiCLIHeaderOrder mirrors the header emission order of xai-org/grok-build
+// (reqwest 0.12 + hyper/h2) on cli-chat-proxy.grok.com requests.
+var xaiCLIHeaderOrder = []string{
+	"content-type",
+	"authorization",
+	"accept",
+	"x-xai-token-auth",
+	"x-authenticateresponse",
+	"x-grok-client-identifier",
+	"x-grok-client-version",
+	"x-grok-client-mode",
+	"x-grok-conv-id",
+	"x-grok-conv-group-id",
+	"x-grok-req-id",
+	"x-grok-model-override",
+	"x-grok-session-id",
+	"x-grok-agent-id",
+	"x-grok-user-id",
+	"x-grok-turn-idx",
+	"x-grok-transient-retry",
+	"x-grok-deployment-id",
+	"x-userid",
+	"traceparent",
+	"user-agent",
+	"content-length",
+}
 
 // xaiIdentityFingerprint resolves the Grok client identity the account's
 // requests go out with, and the x-grok-client-mode learned with it ("" when
@@ -35,8 +67,15 @@ func applyXAIIdentityFingerprintHeaders(headers http.Header, fp config.XAIIdenti
 	if strings.TrimSpace(fp.ClientVersion) != "" {
 		headers.Set("X-Grok-Client-Version", fp.ClientVersion)
 	}
-	if mode := strings.TrimSpace(clientMode); mode != "" {
+	mode := strings.TrimSpace(clientMode)
+	if mode == "" {
+		mode = internalusage.DefaultXAIClientMode(fp.ClientIdentifier)
+	}
+	if mode != "" {
 		headers.Set("X-Grok-Client-Mode", mode)
+	}
+	if convID := strings.TrimSpace(fp.GrokConversationID); convID != "" && strings.TrimSpace(headers.Get("X-Grok-Conv-Id")) == "" {
+		headers.Set("X-Grok-Conv-Id", convID)
 	}
 	for key, value := range fp.CustomHeaders {
 		key = strings.TrimSpace(key)
@@ -57,7 +96,13 @@ func applyXAIPassthroughHeaders(headers, inbound http.Header) {
 		"X-Grok-Session-Id",
 		"X-Grok-Req-Id",
 		"X-Grok-Conv-Id",
+		"X-Grok-Conv-Group-Id",
 		"X-Grok-Model-Override",
+		"X-Grok-User-Id",
+		"X-Grok-Turn-Idx",
+		"X-Grok-Transient-Retry",
+		"X-Grok-Deployment-Id",
+		"Traceparent",
 	} {
 		if value := strings.TrimSpace(inbound.Get(key)); value != "" {
 			headers.Set(key, value)
@@ -65,9 +110,88 @@ func applyXAIPassthroughHeaders(headers, inbound http.Header) {
 	}
 }
 
+// applyXAICLIProtocolDefaults fills the standard xai-org/grok-build protocol
+// headers for cli-chat-proxy.grok.com when the caller is not a native Grok CLI
+// (e.g. an OpenAI/Anthropic SDK). Existing passthrough headers always win.
+func applyXAICLIProtocolDefaults(headers http.Header, auth *cliproxyauth.Auth, modelOverride, sessionSeed string) {
+	if headers == nil {
+		return
+	}
+	headers.Set("X-AuthenticateResponse", "authenticate-response")
+	if strings.TrimSpace(headers.Get("X-Grok-Agent-Id")) == "" {
+		headers.Set("X-Grok-Agent-Id", deriveXAIAgentID(auth))
+	}
+	if strings.TrimSpace(headers.Get("X-Grok-Req-Id")) == "" {
+		headers.Set("X-Grok-Req-Id", uuid.NewString())
+	}
+	if strings.TrimSpace(headers.Get("X-Grok-User-Id")) == "" {
+		if userID := xaiQuotaProbeUserID(auth); userID != "" {
+			headers.Set("X-Grok-User-Id", userID)
+		}
+	}
+	if strings.TrimSpace(headers.Get("X-Grok-Model-Override")) == "" && strings.TrimSpace(modelOverride) != "" {
+		headers.Set("X-Grok-Model-Override", strings.TrimSpace(modelOverride))
+	}
+
+	sessionID := strings.TrimSpace(headers.Get("X-Grok-Session-Id"))
+	convID := strings.TrimSpace(headers.Get("X-Grok-Conv-Id"))
+	if sessionID == "" {
+		if convID != "" {
+			sessionID = convID
+		} else if seed := strings.TrimSpace(sessionSeed); seed != "" {
+			sessionID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("xai:grok-build:session:"+seed)).String()
+		} else {
+			sessionID = uuid.NewString()
+		}
+		headers.Set("X-Grok-Session-Id", sessionID)
+	}
+	if convID == "" {
+		headers.Set("X-Grok-Conv-Id", sessionID)
+	}
+	if strings.TrimSpace(headers.Get("X-Grok-Conv-Group-Id")) == "" {
+		headers.Set("X-Grok-Conv-Group-Id", deriveXAIConvGroupID(sessionID))
+	}
+	if strings.TrimSpace(headers.Get("Traceparent")) == "" {
+		headers.Set("Traceparent", newW3CTraceparent())
+	}
+}
+
+// deriveXAIAgentID produces an account-stable machine/agent UUIDv5 so a single
+// Grok Build account does not rotate agent IDs on every request while distinct
+// accounts never share one.
+func deriveXAIAgentID(auth *cliproxyauth.Auth) string {
+	if accountKey := internalusage.ResolveAccountTransportIsolationKey(auth); accountKey != "" {
+		return uuid.NewSHA1(uuid.NameSpaceOID, []byte("xai:grok-build:agent:"+accountKey)).String()
+	}
+	return uuid.NewString()
+}
+
+// deriveXAIConvGroupID matches official xai-org/grok-build's exact derivation:
+// UUIDv5(NAMESPACE_OID, "xai:grok-build:conversation-group:" + rootSessionID).
+func deriveXAIConvGroupID(rootSessionID string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte("xai:grok-build:conversation-group:"+strings.TrimSpace(rootSessionID))).String()
+}
+
+func newW3CTraceparent() string {
+	var buf [24]byte
+	_, _ = rand.Read(buf[:])
+	// W3C Trace Context forbids all-zero trace-id or parent-id.
+	buf[0] |= 1
+	buf[16] |= 1
+	return "00-" + hex.EncodeToString(buf[:16]) + "-" + hex.EncodeToString(buf[16:]) + "-01"
+}
+
+func withXAIHeaderOrder(req *http.Request) *http.Request {
+	if req == nil {
+		return nil
+	}
+	return req.WithContext(tlsfingerprint.WithHeaderOrder(req.Context(), xaiCLIHeaderOrder))
+}
+
 func isXAIFingerprintRuntimeBlockedHeader(key string) bool {
 	switch strings.ToLower(strings.TrimSpace(key)) {
 	case "authorization", "content-type", "accept", "connection", "user-agent",
+		"x-xai-token-auth", "x-authenticateresponse",
 		"x-grok-client-identifier", "x-grok-client-version", "x-grok-client-mode", "x-grok-conv-id":
 		return true
 	default:

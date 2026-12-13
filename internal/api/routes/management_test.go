@@ -262,6 +262,20 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		// Only a POST to the dry-run route is a dry run.
 		{http.MethodGet, "/v0/management/content-moderation/word-policies/test", "content_moderation.read"},
 		{http.MethodPut, "/v0/management/content-moderation/word-policies/test", "content_moderation.write"},
+		// Dynamic :id segments containing oauth / model- / check must never downgrade
+		// write routes into auth_files.oauth, models.write, or proxies.test.
+		{http.MethodPost, "/v0/management/proxy-pool/check", "proxies.test"},
+		{http.MethodPatch, "/v0/management/proxy-pool/check", "proxies.write"},
+		{http.MethodPost, "/v0/management/proxy-pool/check/adopt", "proxies.write"},
+		{http.MethodPatch, "/v0/management/proxy-pool/us-oauth", "proxies.write"},
+		{http.MethodPatch, "/v0/management/proxy-pool/model-us", "proxies.write"},
+		{http.MethodDelete, "/v0/management/billing/plans/oauth-1", "tenant_settings.write"},
+		{http.MethodDelete, "/v0/management/billing/plans/model-pro", "tenant_settings.write"},
+		{http.MethodDelete, "/v0/management/content-moderation/profiles/oauth-1", "content_moderation.write"},
+		{http.MethodGet, "/v0/management/force-model-prefix", "tenant_settings.read"},
+		{http.MethodPut, "/v0/management/force-model-prefix", "tenant_settings.write"},
+		{http.MethodGet, "/v0/management/video-generation/test/task-1", "video_generation.test"},
+		{http.MethodDelete, "/v0/management/video-generation/test/task-1", "video_generation.write"},
 		{http.MethodGet, "/v0/management/totally-unknown-route", ""},
 	}
 	for _, item := range locked {

@@ -61,6 +61,10 @@ type codexIncrementalRecord struct {
 	ChainTurn  int    `json:"chain_turn,omitempty"`
 	ConnReused bool   `json:"conn_reused,omitempty"`
 	ConnSerial uint64 `json:"conn,omitempty"`
+	// ConnAgeMS records how long the upstream websocket had been open when this
+	// turn started, so operators can spot aged-socket disconnects directly in
+	// request logs.
+	ConnAgeMS int64 `json:"conn_age_ms,omitempty"`
 	// Retried names why a turn sent as an increment went again in full.
 	Retried string `json:"retried,omitempty"`
 	// Fallback names why an "on" turn went over HTTP instead.
@@ -96,6 +100,10 @@ func (r *codexIncrementalRecord) snapshot() map[string]any {
 				out[key] = v
 			}
 		case uint64:
+			if v != 0 {
+				out[key] = v
+			}
+		case int64:
 			if v != 0 {
 				out[key] = v
 			}
@@ -135,6 +143,7 @@ func (r *codexIncrementalRecord) snapshot() map[string]any {
 	setNonZero("chain_turn", r.ChainTurn)
 	setNonZero("conn_reused", r.ConnReused)
 	setNonZero("conn", r.ConnSerial)
+	setNonZero("conn_age_ms", r.ConnAgeMS)
 	setNonZero("retried", r.Retried)
 	setNonZero("fallback", r.Fallback)
 	return out

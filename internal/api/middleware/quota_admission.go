@@ -245,26 +245,33 @@ func (p *quotaPolicy) admitLocal() (release func(), verdict *quotaVerdict) {
 	return release, nil
 }
 
-// checkRates runs the per-minute sliding-window checks.
+// checkRates runs the per-minute sliding-window checks atomically under the
+// subject's single mutex.
 func (p *quotaPolicy) checkRates() *quotaVerdict {
-	// --- RPM check (sliding window, in-memory) ---
-	if p.rpmLimit > 0 {
-		tracker := getRPMTracker(p.subject)
-		currentRPM := tracker.count()
-		if currentRPM > p.rpmLimit {
-			return rpmLimitVerdict(currentRPM, p.rpmLimit).withRetryAfter(tracker.retryAfter(p.rpmLimit, time.Now()))
-		}
+	if p.rpmLimit <= 0 && p.tpmLimit <= 0 {
+		return nil
 	}
+	now := time.Now()
+	var verdict *quotaVerdict
+	withQuotaEntry(p.subject, func(e *subjectQuotaEntry) {
+		// --- RPM check (sliding window, in-memory) ---
+		if p.rpmLimit > 0 {
+			currentRPM := e.rpm.countAtLocked(now)
+			if currentRPM > p.rpmLimit {
+				verdict = rpmLimitVerdict(currentRPM, p.rpmLimit).withRetryAfter(e.rpm.retryAfterLocked(p.rpmLimit, now))
+				return
+			}
+		}
 
-	// --- TPM check (sliding window, in-memory) ---
-	if p.tpmLimit > 0 {
-		tracker := getTPMTracker(p.subject)
-		currentTPM := tracker.sum()
-		if currentTPM >= int64(p.tpmLimit) {
-			return tpmLimitVerdict(currentTPM, p.tpmLimit).withRetryAfter(tracker.retryAfter(int64(p.tpmLimit), time.Now()))
+		// --- TPM check (sliding window, in-memory) ---
+		if p.tpmLimit > 0 {
+			currentTPM := e.tpm.sumAtLocked(now)
+			if currentTPM >= int64(p.tpmLimit) {
+				verdict = tpmLimitVerdict(currentTPM, p.tpmLimit).withRetryAfter(e.tpm.retryAfterLocked(int64(p.tpmLimit), now))
+			}
 		}
-	}
-	return nil
+	})
+	return verdict
 }
 
 func concurrencyLimitVerdict(current, limit int) *quotaVerdict {

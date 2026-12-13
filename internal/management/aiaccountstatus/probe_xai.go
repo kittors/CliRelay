@@ -10,6 +10,7 @@ import (
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	managementapitools "github.com/router-for-me/CLIProxyAPI/v6/internal/management/apitools"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/tlsfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	"github.com/tidwall/gjson"
@@ -20,33 +21,48 @@ const (
 	xaiBillingMonthlyURL = "https://cli-chat-proxy.grok.com/v1/billing"
 )
 
-// xaiProbeHeaders builds the billing probe headers.
-//
-// Both billing endpoints live on cli-chat-proxy.grok.com, which rejects a Grok
-// CLI version that is too old ("Your Grok CLI version (…) is outdated"). The
-// version therefore comes from the same constant the chat path advertises
-// (config.DefaultXAIFingerprintClientVersion) instead of a literal of its own:
-// a separate literal is how this probe was left on 0.2.91 when the chat path
-// moved on. The "grok-pager … grok-shell …" shape mirrors how the CLI's pager
-// process identifies itself on these calls.
-func xaiProbeHeaders(auth *coreauth.Auth) map[string]string {
-	version := config.DefaultXAIFingerprintClientVersion
+var xaiProbeHeaderOrder = []string{
+	"authorization",
+	"accept",
+	"x-xai-token-auth",
+	"x-authenticateresponse",
+	"x-grok-client-identifier",
+	"x-grok-client-version",
+	"x-grok-client-mode",
+	"x-userid",
+	"x-grok-user-id",
+	"user-agent",
+}
+
+// xaiProbeHeaders builds the billing probe headers from the account's resolved
+// client identity (learned bundle or tenant template) so billing probes present
+// the exact same Grok CLI identity as inference and OAuth refresh rather than
+// advertising a split grok-pager UA beside grok-shell inference traffic.
+func xaiProbeHeaders(cfg *config.Config, auth *coreauth.Auth) map[string]string {
+	userAgent, identifier, version, mode := usage.ResolveXAIAccountClientIdentity(cfg, auth)
 	headers := map[string]string{
-		"x-xai-token-auth":      "xai-grok-cli",
-		"x-grok-client-version": version,
-		"accept":                "*/*",
-		"user-agent":            "grok-pager/" + version + " grok-shell/" + version + " (macos; aarch64)",
+		"x-xai-token-auth":         "xai-grok-cli",
+		"x-authenticateresponse":   "authenticate-response",
+		"x-grok-client-identifier": identifier,
+		"x-grok-client-version":    version,
+		"accept":                   "*/*",
+		"user-agent":               userAgent,
+	}
+	if mode != "" {
+		headers["x-grok-client-mode"] = mode
 	}
 	if userID := resolveXAIUserID(auth); userID != "" {
 		headers["x-userid"] = userID
+		headers["x-grok-user-id"] = userID
 	}
 	return headers
 }
 
-func probeXAI(ctx context.Context, svc *managementapitools.Service, auth *coreauth.Auth) (ProbeResult, error) {
-	headers := xaiProbeHeaders(auth)
+func probeXAI(ctx context.Context, svc *managementapitools.Service, cfg *config.Config, auth *coreauth.Auth) (ProbeResult, error) {
+	headers := xaiProbeHeaders(cfg, auth)
+	probeCtx := tlsfingerprint.WithHeaderOrder(ctx, xaiProbeHeaderOrder)
 	// Parallel weekly/monthly under the same probe slot (does not take extra global semaphore).
-	weeklyBody, weeklyErr, monthlyBody, monthlyErr := fetchXAIBillingParallel(ctx,
+	weeklyBody, weeklyErr, monthlyBody, monthlyErr := fetchXAIBillingParallel(probeCtx,
 		func(ctx context.Context) ([]byte, error) {
 			return doAuthGET(ctx, svc, auth, xaiBillingWeeklyURL, headers, nil)
 		},

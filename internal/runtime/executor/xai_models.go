@@ -133,6 +133,7 @@ func DiscoverXAIModels(ctx context.Context, auth *cliproxyauth.Auth, cfg *config
 	if err != nil {
 		return nil, err
 	}
+	req = withXAIHeaderOrder(req)
 	// CLI chat proxy needs the same identity headers as Responses; official API keeps plain Bearer.
 	applyXAIChatHeaders(req, cfg, auth, token, false)
 

@@ -13,20 +13,38 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/auth/refreshguard"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/tlsfingerprint"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
 )
 
+var xaiOAuthHeaderOrder = []string{
+	"content-type",
+	"accept",
+	"user-agent",
+	"content-length",
+}
+
 type XAIAuth struct {
-	httpClient *http.Client
+	httpClient       *http.Client
+	sdkCfg           config.SDKConfig
+	userAgent        string
+	managedTransport bool
 }
 
 func NewXAIAuth(cfg *config.Config) *XAIAuth {
-	return NewXAIAuthWithProxyURL(cfg, "")
+	return NewXAIAuthWithOptions(cfg, "", "", "")
 }
 
 func NewXAIAuthWithProxyURL(cfg *config.Config, proxyURL string) *XAIAuth {
+	return NewXAIAuthWithOptions(cfg, proxyURL, "", "")
+}
+
+// NewXAIAuthWithOptions creates an xAI OAuth helper using the tenant's xAI TLS
+// fingerprint (rustls by default), an account-isolated connection pool, and the
+// account's coherent Grok CLI User-Agent so OAuth discovery and token refresh
+// match inference instead of sending Go's default TLS and Go-http-client UA.
+func NewXAIAuthWithOptions(cfg *config.Config, proxyURL, accountKey, userAgent string) *XAIAuth {
 	effectiveProxyURL := strings.TrimSpace(proxyURL)
 	var sdkCfg config.SDKConfig
 	if cfg != nil {
@@ -34,9 +52,27 @@ func NewXAIAuthWithProxyURL(cfg *config.Config, proxyURL string) *XAIAuth {
 		if effectiveProxyURL == "" {
 			effectiveProxyURL = strings.TrimSpace(cfg.ProxyURL)
 		}
+		if strings.TrimSpace(userAgent) == "" {
+			userAgent = strings.TrimSpace(cfg.IdentityFingerprint.XAI.UserAgent)
+		}
+	}
+	if strings.TrimSpace(userAgent) == "" {
+		userAgent = config.DefaultXAIFingerprintUserAgent
 	}
 	sdkCfg.ProxyURL = effectiveProxyURL
-	return &XAIAuth{httpClient: util.SetProxy(&sdkCfg, &http.Client{})}
+	return &XAIAuth{
+		httpClient:       newXAIAuthHTTPClient(cfg, &sdkCfg, accountKey),
+		sdkCfg:           sdkCfg,
+		userAgent:        strings.TrimSpace(userAgent),
+		managedTransport: true,
+	}
+}
+
+func (a *XAIAuth) effectiveUserAgent() string {
+	if a != nil && strings.TrimSpace(a.userAgent) != "" {
+		return strings.TrimSpace(a.userAgent)
+	}
+	return config.DefaultXAIFingerprintUserAgent
 }
 
 func ValidateOAuthEndpoint(rawURL string, field string) (string, error) {
@@ -85,7 +121,6 @@ func BuildAuthorizeURL(params AuthorizeURLParams) (string, error) {
 		"state":                 {strings.TrimSpace(params.State)},
 		"nonce":                 {strings.TrimSpace(params.Nonce)},
 		"plan":                  {"generic"},
-		"referrer":              {"cli-proxy-api"},
 	}
 	return endpoint + "?" + values.Encode(), nil
 }
@@ -94,11 +129,13 @@ func (a *XAIAuth) Discover(ctx context.Context) (*Discovery, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, DiscoveryURL, nil)
+	reqCtx := tlsfingerprint.WithHeaderOrder(ctx, xaiOAuthHeaderOrder)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, DiscoveryURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("xai discovery: create request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", a.effectiveUserAgent())
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("xai discovery: request failed: %w", err)
@@ -214,12 +251,14 @@ func (a *XAIAuth) postTokenForm(ctx context.Context, tokenEndpoint string, form 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSpace(tokenEndpoint), strings.NewReader(form.Encode()))
+	reqCtx := tlsfingerprint.WithHeaderOrder(ctx, xaiOAuthHeaderOrder)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, strings.TrimSpace(tokenEndpoint), strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("xai token request: create request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", a.effectiveUserAgent())
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("xai token request failed: %w", err)

@@ -48,8 +48,17 @@ func TestCodexUpstreamIncrementalAllowsKey(t *testing.T) {
 func TestCodexUpstreamIncrementalLimitsDefault(t *testing.T) {
 	cfg := &Config{}
 	if cfg.CodexUpstreamIncrementalMaxFirstRequestBytes() != 15<<20 || cfg.CodexUpstreamIncrementalMaxChains() != 256 ||
-		cfg.CodexUpstreamIncrementalMaxChainsPerAuth() != 16 || cfg.CodexUpstreamIncrementalIdleTimeout() != 5*time.Minute {
+		cfg.CodexUpstreamIncrementalMaxChainsPerAuth() != 16 || cfg.CodexUpstreamIncrementalIdleTimeout() != 5*time.Minute ||
+		cfg.CodexUpstreamIncrementalConnMaxAge() != 8*time.Minute || cfg.CodexUpstreamIncrementalConnMaxTurns() != 20 {
 		t.Fatal("unexpected defaults")
+	}
+	custom := &Config{CodexUpstreamIncremental: CodexUpstreamIncrementalConfig{ConnMaxAgeSeconds: 360, ConnMaxTurns: 15}}
+	if custom.CodexUpstreamIncrementalConnMaxAge() != 6*time.Minute || custom.CodexUpstreamIncrementalConnMaxTurns() != 15 {
+		t.Fatalf("custom age=%s turns=%d", custom.CodexUpstreamIncrementalConnMaxAge(), custom.CodexUpstreamIncrementalConnMaxTurns())
+	}
+	capped := &Config{CodexUpstreamIncremental: CodexUpstreamIncrementalConfig{ConnMaxAgeSeconds: 7200}}
+	if capped.CodexUpstreamIncrementalConnMaxAge() != MaxCodexUpstreamIncrementalConnMaxAge {
+		t.Fatalf("capped age = %s, want %s", capped.CodexUpstreamIncrementalConnMaxAge(), MaxCodexUpstreamIncrementalConnMaxAge)
 	}
 }
 
@@ -57,7 +66,7 @@ func TestCodexUpstreamIncrementalLimitsDefault(t *testing.T) {
 // a management save, list included.
 func TestCodexUpstreamIncrementalSurvivesYAMLSave(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	yaml := "# operator config\ncodex-upstream-incremental:\n  mode: on\n  allow-keys:\n    - sha256:abc\n  max-first-request-mb: 20\n"
+	yaml := "# operator config\ncodex-upstream-incremental:\n  mode: on\n  allow-keys:\n    - sha256:abc\n  max-first-request-mb: 20\n  conn-max-age-seconds: 420\n  conn-max-turns: 18\n"
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +82,8 @@ func TestCodexUpstreamIncrementalSurvivesYAMLSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := restored.CodexUpstreamIncremental
-	if restored.CodexUpstreamIncrementalMode() != CodexUpstreamIncrementalOn || len(got.AllowKeys) != 1 || got.AllowKeys[0] != "sha256:abc" || got.MaxFirstRequestMB != 20 {
+	if restored.CodexUpstreamIncrementalMode() != CodexUpstreamIncrementalOn || len(got.AllowKeys) != 1 || got.AllowKeys[0] != "sha256:abc" ||
+		got.MaxFirstRequestMB != 20 || got.ConnMaxAgeSeconds != 420 || got.ConnMaxTurns != 18 {
 		t.Fatalf("after save and reload: %+v", got)
 	}
 

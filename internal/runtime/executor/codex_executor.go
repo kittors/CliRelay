@@ -204,6 +204,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	}
 	data, err := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
 	if err != nil {
+		err = normalizeCodexIncrementalStreamErr(incremental, err)
 		recorder.RecordResponseError(err)
 		return resp, err
 	}
@@ -349,7 +350,7 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 
 func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (_ *cliproxyexecutor.StreamResult, err error) {
 	if opts.Alt == "responses/compact" || opts.Alt == "alpha/search" {
-		return nil, statusErr{code: http.StatusBadRequest, msg: "streaming not supported for /" + opts.Alt}
+		return nil, newInvalidRequestErr("streaming not supported for /" + opts.Alt)
 	}
 	ctx, edits := withCodexBodyEdits(ctx)
 	// Shrink multi-MB Desktop history data URLs before translation/sanitize so later
@@ -561,7 +562,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			}
 		}
 		if errScan := scanner.Err(); errScan != nil {
-			finishRead(errScan)
+			finishRead(normalizeCodexIncrementalStreamErr(incremental, errScan))
 			return
 		}
 		// Do not turn an interrupted, partially buffered event into a completed one.
@@ -602,7 +603,7 @@ func newCodexResponsesIncompleteError() *cliproxyauth.Error {
 
 func (e *CodexExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 	if opts.Alt == "alpha/search" {
-		return cliproxyexecutor.Response{}, statusErr{code: http.StatusBadRequest, msg: "token counting is not supported for Alpha Search"}
+		return cliproxyexecutor.Response{}, newInvalidRequestErr("token counting is not supported for Alpha Search")
 	}
 	execCtx := newExecutionContext(ctx, e.Identifier(), e.cfg, auth, req, opts, ExecutionOptions{
 		TargetFormat: sdktranslator.FromString("codex"),

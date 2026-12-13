@@ -28,6 +28,7 @@ const (
 	ProfileEdge       = "edge"
 	ProfileIOS        = "ios"
 	ProfileAndroid    = "android"
+	ProfileRustls     = "rustls"
 	ProfileRandomized = "randomized"
 )
 
@@ -36,11 +37,17 @@ const (
 // is the least remarkable choice.
 const DefaultProfile = ProfileChrome
 
+// DefaultXAIProfile is the native TLS/HTTP2 stack of the official xai-org/grok-build
+// CLI (Rust reqwest 0.12 + rustls 0.23 aws-lc-rs + hyper/h2). Pairing grok-shell
+// or grok-pager headers with a browser ClientHello creates a cross-layer mismatch.
+const DefaultXAIProfile = ProfileRustls
+
 // profiles maps configuration names to utls ClientHello templates.
 //
 // The _Auto variants track the newest version utls implements, which is what
 // keeps a profile from ageing into a fingerprint of its own once the real
-// client has moved on.
+// client has moved on. ProfileRustls uses utls.HelloCustom with an explicit
+// rustls 0.23 + aws-lc-rs ClientHelloSpec built in rustls_spec.go.
 var profiles = map[string]utls.ClientHelloID{
 	ProfileChrome:  utls.HelloChrome_Auto,
 	ProfileFirefox: utls.HelloFirefox_Auto,
@@ -48,6 +55,7 @@ var profiles = map[string]utls.ClientHelloID{
 	ProfileEdge:    utls.HelloEdge_Auto,
 	ProfileIOS:     utls.HelloIOS_Auto,
 	ProfileAndroid: utls.HelloAndroid_11_OkHttp,
+	ProfileRustls:  utls.HelloCustom,
 	// Randomized generates a fresh, internally consistent ClientHello per
 	// connection. It defeats fingerprint matching but is itself unusual, since
 	// no real client varies its ClientHello between connections.

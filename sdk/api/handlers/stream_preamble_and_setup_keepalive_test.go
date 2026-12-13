@@ -272,6 +272,189 @@ func TestResponsesNonRetryable400AfterPreamblePreservesOriginalErrorFrame(t *tes
 	}
 }
 
+type sameAuthReusedWSError struct {
+	authErr *coreauth.Error
+}
+
+func (e *sameAuthReusedWSError) Error() string           { return e.authErr.Error() }
+func (e *sameAuthReusedWSError) StatusCode() int         { return e.authErr.StatusCode() }
+func (e *sameAuthReusedWSError) Unwrap() error           { return e.authErr }
+func (e *sameAuthReusedWSError) RetrySameAuthOnce() bool { return true }
+
+func TestResponsesBootstrapRetryAfterEmptyReasoningPlaceholderAndClose1000(t *testing.T) {
+	executor := &scriptedStreamExecutor{
+		provider: "codex",
+		steps: []streamStep{
+			{
+				payloads: [][]byte{
+					[]byte("event: codex.rate_limits\ndata: {\"type\":\"codex.rate_limits\"}\n\n"),
+					[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_stale\"}}\n\n"),
+					[]byte("event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"response\":{\"id\":\"resp_stale\"}}\n\n"),
+					[]byte("event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"rs_1\",\"type\":\"reasoning\",\"status\":\"in_progress\",\"summary\":[],\"content\":null}}\n\n"),
+					[]byte("event: response.reasoning_summary_part.added\ndata: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_1\",\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n"),
+					[]byte("event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\n"),
+					[]byte("event: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"item_id\":\"msg_1\",\"part\":{\"type\":\"output_text\",\"text\":\"\",\"annotations\":[]}}\n\n"),
+				},
+				err: &sameAuthReusedWSError{
+					authErr: &coreauth.Error{
+						Code:       "response_stream_incomplete",
+						Message:    "upstream responses websocket closed before response.completed: websocket: close 1000 (normal)",
+						Retryable:  true,
+						HTTPStatus: http.StatusBadGateway,
+					},
+				},
+			},
+			{
+				payloads: [][]byte{
+					[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_recovered\"}}\n\n"),
+					[]byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"recovered-same-auth\"}\n\n"),
+					[]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_recovered\",\"output\":[]}}\n\n"),
+				},
+			},
+		},
+	}
+	// Single-account pool proves same-account fresh-transport recovery works
+	// without needing another credential in the pool.
+	manager := newFailoverTestManager(t, executor, "codex", "solo-a")
+	handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{RequestLog: true}, manager)
+
+	_, dataChan, errChan, startErr := startResponsesTestStream(t, handler)
+	if startErr != nil {
+		t.Fatalf("startErr = %+v", startErr)
+	}
+	out := drainStream(t, dataChan, errChan)
+	if out.err != nil {
+		t.Fatalf("unexpected stream error: %+v", out)
+	}
+	if strings.Contains(out.payload, "resp_stale") || strings.Contains(out.payload, "rs_1") {
+		t.Fatalf("failed attempt placeholders leaked into output: %q", out.payload)
+	}
+	if !strings.Contains(out.payload, "resp_recovered") || !strings.Contains(out.payload, "recovered-same-auth") {
+		t.Fatalf("missing recovered output: %q", out.payload)
+	}
+	calls := executor.AuthIDs()
+	fresh := executor.FreshTransports()
+	if len(calls) != 2 || calls[0] != "solo-a" || calls[1] != "solo-a" {
+		t.Fatalf("calls = %v, want two attempts on solo-a", calls)
+	}
+	if len(fresh) != 2 || fresh[0] || !fresh[1] {
+		t.Fatalf("freshTransports = %v, want [false, true]", fresh)
+	}
+}
+
+func TestResponsesBootstrapSameAuthRetryFallsOverOnSecondFailure(t *testing.T) {
+	reusedErr := &sameAuthReusedWSError{
+		authErr: &coreauth.Error{
+			Code:       "response_stream_incomplete",
+			Message:    "upstream responses websocket closed before response.completed: websocket: close 1012",
+			Retryable:  true,
+			HTTPStatus: http.StatusBadGateway,
+		},
+	}
+	t.Run("preferred_account_retries_same_account_once_then_fails_over", func(t *testing.T) {
+		executor := &scriptedStreamExecutor{
+			provider: "codex",
+			steps: []streamStep{
+				{
+					payloads: [][]byte{[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n")},
+					err:      reusedErr,
+				},
+				{
+					payloads: [][]byte{[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_2\"}}\n\n")},
+					err:      reusedErr,
+				},
+				{
+					payloads: [][]byte{
+						[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_3\"}}\n\n"),
+						[]byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"from-backup\"}\n\n"),
+						[]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_3\",\"output\":[]}}\n\n"),
+					},
+				},
+			},
+		}
+		manager := newFailoverTestManagerWithPerAuthAttributes(t, executor, "codex", map[string]map[string]string{
+			"acc-a": {"priority": "100"},
+			"acc-b": {"priority": "10"},
+		}, "acc-a", "acc-b")
+		handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
+
+		_, dataChan, errChan, startErr := startResponsesTestStream(t, handler)
+		if startErr != nil {
+			t.Fatalf("startErr = %+v", startErr)
+		}
+		out := drainStream(t, dataChan, errChan)
+		if out.err != nil || !strings.Contains(out.payload, "from-backup") {
+			t.Fatalf("outcome = %+v, want recovery on second account", out)
+		}
+		calls := executor.AuthIDs()
+		fresh := executor.FreshTransports()
+		if len(calls) != 3 || calls[1] != calls[0] || calls[2] == calls[0] {
+			t.Fatalf("calls = %v, want [primary, primary, backup]", calls)
+		}
+		if len(fresh) != 3 || fresh[0] || !fresh[1] || fresh[2] {
+			t.Fatalf("freshTransports = %v, want [false, true, false]", fresh)
+		}
+	})
+
+	t.Run("non_sticky_does_not_bounce_back_to_first_failed_account", func(t *testing.T) {
+		executor := &scriptedStreamExecutor{
+			provider: "codex",
+			steps: []streamStep{
+				{
+					payloads: [][]byte{[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n")},
+					err:      reusedErr,
+				},
+				{
+					payloads: [][]byte{[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_2\"}}\n\n")},
+					err:      reusedErr,
+				},
+				{
+					payloads: [][]byte{
+						[]byte("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_3\"}}\n\n"),
+						[]byte("event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"from-third\"}\n\n"),
+						[]byte("event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_3\",\"output\":[]}}\n\n"),
+					},
+				},
+			},
+		}
+		manager := newFailoverTestManager(t, executor, "codex", "acc-a", "acc-b", "acc-c")
+		handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
+
+		_, dataChan, errChan, startErr := startResponsesTestStream(t, handler)
+		if startErr != nil {
+			t.Fatalf("startErr = %+v", startErr)
+		}
+		out := drainStream(t, dataChan, errChan)
+		if out.err != nil || !strings.Contains(out.payload, "from-third") {
+			t.Fatalf("outcome = %+v, want recovery on third account", out)
+		}
+		calls := executor.AuthIDs()
+		fresh := executor.FreshTransports()
+		if len(calls) != 3 || calls[2] == calls[0] || calls[2] == calls[1] {
+			t.Fatalf("calls = %v, want third attempt on a fresh third account without bouncing back", calls)
+		}
+		if len(fresh) != 3 || fresh[0] || !fresh[1] || fresh[2] {
+			t.Fatalf("freshTransports = %v, want [false, true, false]", fresh)
+		}
+	})
+}
+
+func TestClassifyResponsesBootstrapChunkSubstantiveGuards(t *testing.T) {
+	substantive := []string{
+		`event: response.output_item.added` + "\n" + `data: {"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_1","name":"exec_command","arguments":""}}` + "\n\n",
+		`event: response.output_item.added` + "\n" + `data: {"type":"response.output_item.added","item":{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}]}}` + "\n\n",
+		`event: response.output_item.added` + "\n" + `data: {"type":"response.output_item.added","item":{"type":"reasoning","encrypted_content":"enc_abc","summary":[]}}` + "\n\n",
+		`event: response.output_item.added` + "\n" + `data: {"type":"response.output_item.added","item":{"type":"message","content":[{"type":"output_text","text":"hi"}]}}` + "\n\n",
+		`event: response.content_part.added` + "\n" + `data: {"type":"response.content_part.added","part":{"type":"output_text","text":"hi"}}` + "\n\n",
+		`event: response.reasoning_summary_part.added` + "\n" + `data: {"type":"response.reasoning_summary_part.added","part":{"type":"summary_text","text":"step 1"}}` + "\n\n",
+	}
+	for _, raw := range substantive {
+		if got := classifyResponsesBootstrapChunk([]byte(raw)); got != responsesChunkSubstantive {
+			t.Fatalf("chunk %q classified as %v, want responsesChunkSubstantive", raw, got)
+		}
+	}
+}
+
 type slowOpenStreamExecutor struct {
 	provider string
 	delay    time.Duration

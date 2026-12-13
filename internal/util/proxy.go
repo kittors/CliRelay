@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
@@ -72,8 +73,18 @@ func NewHTTPClient(timeout time.Duration) *http.Client {
 	return client
 }
 
-func NewDefaultTransport(preferIPv4 bool) *http.Transport {
-	dialer := &net.Dialer{Timeout: DefaultHTTPDialTimeout, KeepAlive: 30 * time.Second}
+// ProxyTransportOptions configures outbound proxy transport construction.
+type ProxyTransportOptions struct {
+	PreferIPv4  bool
+	DialControl func(network, address string, c syscall.RawConn) error
+}
+
+func newDefaultTransportWithControl(preferIPv4 bool, dialControl func(network, address string, c syscall.RawConn) error) *http.Transport {
+	dialer := &net.Dialer{
+		Timeout:   DefaultHTTPDialTimeout,
+		KeepAlive: 30 * time.Second,
+		Control:   dialControl,
+	}
 	dialContext := dialer.DialContext
 	if preferIPv4 {
 		dialer.LocalAddr = &net.TCPAddr{IP: net.IPv4zero}
@@ -95,10 +106,21 @@ func NewDefaultTransport(preferIPv4 bool) *http.Transport {
 	}
 }
 
+func NewDefaultTransport(preferIPv4 bool) *http.Transport {
+	return newDefaultTransportWithControl(preferIPv4, nil)
+}
+
 // BuildProxyTransportWithError constructs an outbound proxy *http.Transport and
 // returns a structured, sanitized error explaining why construction failed
 // (instead of a bare nil transport / "failed to build proxy transport").
 func BuildProxyTransportWithError(proxyURL string, preferIPv4 bool) (*http.Transport, error) {
+	return BuildProxyTransportWithOptions(proxyURL, ProxyTransportOptions{PreferIPv4: preferIPv4})
+}
+
+// BuildProxyTransportWithOptions constructs an outbound proxy *http.Transport
+// with optional dial-time socket controls (e.g. PublicOnlyDialControl for
+// tenant-supplied proxy URLs).
+func BuildProxyTransportWithOptions(proxyURL string, opts ProxyTransportOptions) (*http.Transport, error) {
 	proxyURL = strings.TrimSpace(proxyURL)
 	if proxyURL == "" {
 		return nil, errclassify.ValidateProxyURL(proxyURL)
@@ -112,7 +134,7 @@ func BuildProxyTransportWithError(proxyURL string, preferIPv4 bool) (*http.Trans
 		return nil, fmt.Errorf("parse proxy URL failed: %s", errclassify.SanitizeText(errParse.Error()))
 	}
 
-	transport := NewDefaultTransport(preferIPv4)
+	transport := newDefaultTransportWithControl(opts.PreferIPv4, opts.DialControl)
 	switch strings.ToLower(parsedURL.Scheme) {
 	case "socks5", "socks5h":
 		var proxyAuth *proxy.Auth
@@ -122,13 +144,17 @@ func BuildProxyTransportWithError(proxyURL string, preferIPv4 bool) (*http.Trans
 			proxyAuth = &proxy.Auth{User: username, Password: password}
 		}
 		proxyNetwork := "tcp"
-		if preferIPv4 {
+		if opts.PreferIPv4 {
 			proxyNetwork = "tcp4"
 		}
 		// Failures of the proxy hop itself are marked where they happen (see
 		// package egressbreaker): the connect to the proxy here, a rejected
 		// authentication below. The marks do not change the error text.
-		forwardDialer := &net.Dialer{Timeout: DefaultHTTPDialTimeout, KeepAlive: 30 * time.Second}
+		forwardDialer := &net.Dialer{
+			Timeout:   DefaultHTTPDialTimeout,
+			KeepAlive: 30 * time.Second,
+			Control:   opts.DialControl,
+		}
 		dialer, errSOCKS5 := proxy.SOCKS5(proxyNetwork, parsedURL.Host, proxyAuth, egressbreaker.HopDialer{Base: forwardDialer.DialContext})
 		if errSOCKS5 != nil {
 			return nil, fmt.Errorf("create SOCKS5 dialer failed: %s", errclassify.SanitizeText(errSOCKS5.Error()))

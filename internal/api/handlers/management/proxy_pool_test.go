@@ -180,6 +180,7 @@ func TestPostProxyPoolCheckUsesConfiguredProxy(t *testing.T) {
 func TestDefaultProxyCheckURLPrefersForwardedOrigin(t *testing.T) {
 	t.Parallel()
 	req := httptest.NewRequest(http.MethodPost, "/proxy-pool/check", nil)
+	req.RemoteAddr = "127.0.0.1:41234"
 	req.Host = "127.0.0.1:8080"
 	req.Header.Set("X-Forwarded-Host", "panel.example.com")
 	req.Header.Set("X-Forwarded-Proto", "https")

@@ -48,6 +48,10 @@ const (
 	// writes the same JSON object under in the request's access metadata; the
 	// handlers copy it to FrozenProvidersMetadataKey.
 	AccessFrozenProvidersKey = "frozen-providers"
+	// ForceFreshTransportMetadataKey (bool) asks the executor to bypass reused
+	// stateful upstream transports (such as an incremental websocket) and send
+	// the retry over a fresh HTTP request on the same attempt.
+	ForceFreshTransportMetadataKey = "force_fresh_transport"
 )
 
 // Request encapsulates the translated payload that will be sent to a provider executor.
@@ -125,4 +129,13 @@ type StreamResult struct {
 type StatusError interface {
 	error
 	StatusCode() int
+}
+
+// RequestFaultError marks a local client-request validation error (4xx)
+// rejected by the proxy before contacting upstream. Auth managers treat it as
+// a benign request fault: no failover, no credential status/error update, and
+// no safety-guard cooldown.
+type RequestFaultError interface {
+	error
+	IsRequestFault() bool
 }

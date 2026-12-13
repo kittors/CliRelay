@@ -183,11 +183,7 @@ func (s Store) replaceAllTx(tx *sql.Tx, entries []APIKeyRow) error {
 
 // listTx is List inside a transaction.
 func (s Store) listTx(tx *sql.Tx) ([]APIKeyRow, error) {
-	rows, err := tx.Query(`SELECT key, name, disabled, id, daily_limit, total_quota,
-		permission_profile_id, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
-		allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
-		end_user_id, is_default, access_policy
-		FROM api_keys WHERE tenant_id = ? ORDER BY created_at ASC`, s.tenantID)
+	rows, err := tx.Query(`SELECT `+apiKeyRowColumns+` FROM api_keys WHERE tenant_id = ? ORDER BY created_at ASC`, s.tenantID)
 	if err != nil {
 		return nil, err
 	}
