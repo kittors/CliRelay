@@ -501,3 +501,99 @@ func TestOpenAIImagesEditsExecutesCodexImageEditsAlt(t *testing.T) {
 		t.Fatalf("payload = %s, want base64 encoded image and mask uploads", executor.payload)
 	}
 }
+
+func TestOpenAIImagesGenerationsSupportsUnifiedMultipartWithMarkupAndComplexity(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	executor := &imageCaptureExecutor{}
+	manager := coreauth.NewManager(nil, nil, nil)
+	manager.RegisterExecutor(executor)
+	registerImageTestCodexAuth(t, manager, "codex-auth-unified-26", "gpt-image-2.6")
+
+	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
+	h := NewOpenAIImagesAPIHandler(base)
+	router := gin.New()
+	router.POST("/v1/images/generations", h.Generations)
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	_ = writer.WriteField("model", "gpt-image-2.6")
+	_ = writer.WriteField("prompt", "restyle with markup")
+	_ = writer.WriteField("size", "auto")
+	_ = writer.WriteField("complexity", "high")
+	part, err := writer.CreateFormFile("image", "src.png")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	_, _ = part.Write([]byte("src-bytes"))
+	markupPart, err := writer.CreateFormFile("markup", "markup.png")
+	if err != nil {
+		t.Fatalf("CreateFormFile(markup): %v", err)
+	}
+	_, _ = markupPart.Write([]byte("markup-bytes"))
+	_ = writer.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", resp.Code, http.StatusOK, resp.Body.String())
+	}
+	if executor.alt != "images/generations" {
+		t.Fatalf("alt = %q, want images/generations", executor.alt)
+	}
+	if !strings.Contains(executor.payload, `"size":"auto"`) || !strings.Contains(executor.payload, `"complexity":"high"`) {
+		t.Fatalf("payload = %s, want size=auto and complexity=high", executor.payload)
+	}
+	if !strings.Contains(executor.payload, `"image_files"`) || !strings.Contains(executor.payload, `"markup_file"`) {
+		t.Fatalf("payload = %s, want image_files and markup_file", executor.payload)
+	}
+}
+
+func TestOpenAIImagesGenerationsAcceptsNullNAndPluralImagesMultipartField(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	executor := &imageCaptureExecutor{}
+	manager := coreauth.NewManager(nil, nil, nil)
+	manager.RegisterExecutor(executor)
+	registerImageTestCodexAuth(t, manager, "codex-auth-plural-26", "gpt-image-2.6")
+
+	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, manager)
+	h := NewOpenAIImagesAPIHandler(base)
+	router := gin.New()
+	router.POST("/v1/images/generations", h.Generations)
+
+	// JSON with explicit null n must default to 1.
+	jsonReq := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"gpt-image-2.6","prompt":"draw a fox","n":null}`))
+	jsonReq.Header.Set("Content-Type", "application/json")
+	jsonResp := httptest.NewRecorder()
+	router.ServeHTTP(jsonResp, jsonReq)
+	if jsonResp.Code != http.StatusOK {
+		t.Fatalf("JSON null n status = %d, want 200, body=%s", jsonResp.Code, jsonResp.Body.String())
+	}
+
+	// Multipart with plural "images" field must forward image_files.
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	_ = writer.WriteField("model", "gpt-image-2.6")
+	_ = writer.WriteField("prompt", "restyle plural upload")
+	part, err := writer.CreateFormFile("images", "src.png")
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	_, _ = part.Write([]byte("plural-bytes"))
+	_ = writer.Close()
+
+	mpReq := httptest.NewRequest(http.MethodPost, "/v1/images/generations", &body)
+	mpReq.Header.Set("Content-Type", writer.FormDataContentType())
+	mpResp := httptest.NewRecorder()
+	router.ServeHTTP(mpResp, mpReq)
+	if mpResp.Code != http.StatusOK {
+		t.Fatalf("multipart images status = %d, want 200, body=%s", mpResp.Code, mpResp.Body.String())
+	}
+	if !strings.Contains(executor.payload, `"image_files"`) || !strings.Contains(executor.payload, "cGx1cmFsLWJ5dGVz") {
+		t.Fatalf("payload = %s, want image_files encoded from plural images field", executor.payload)
+	}
+}

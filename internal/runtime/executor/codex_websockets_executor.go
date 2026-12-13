@@ -286,7 +286,7 @@ func (e *CodexWebsocketsExecutor) ExecuteStream(ctx context.Context, auth *clipr
 		ctx = context.Background()
 	}
 	if opts.Alt == "responses/compact" || opts.Alt == "alpha/search" {
-		return nil, statusErr{code: http.StatusBadRequest, msg: "streaming not supported for /" + opts.Alt}
+		return nil, newInvalidRequestErr("streaming not supported for /" + opts.Alt)
 	}
 	execCtx := newExecutionContext(ctx, e.Identifier(), e.cfg, auth, req, opts, ExecutionOptions{
 		TargetFormat:      sdktranslator.FromString("codex"),

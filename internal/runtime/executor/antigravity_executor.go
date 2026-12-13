@@ -132,7 +132,7 @@ func (e *AntigravityExecutor) ExecuteStream(ctx context.Context, auth *cliproxya
 	// The images endpoints are answered whole; there is no partial-image stream to
 	// relay, and the alt would otherwise land in the upstream URL.
 	if isGeminiImageAlt(opts.Alt) {
-		return nil, statusErr{code: http.StatusBadRequest, msg: "invalid request: streaming image generation is not supported for Gemini image models"}
+		return nil, newInvalidRequestErr("invalid request: streaming image generation is not supported for Gemini image models")
 	}
 	if ctx == nil {
 		ctx = context.Background()

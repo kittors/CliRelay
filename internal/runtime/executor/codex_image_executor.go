@@ -40,6 +40,7 @@ type codexImageRequest struct {
 	N                 int
 	Size              string
 	Quality           string
+	Complexity        string
 	Background        string
 	OutputFormat      string
 	Moderation        string
@@ -49,9 +50,14 @@ type codexImageRequest struct {
 	ResponseFormat    string
 	OutputCompression *int
 	PartialImages     *int
+	FrameCount        *int
+	FrameDurationMS   *int
+	SVG               json.RawMessage
 	InputImageURLs    []string
 	MaskImageURL      string
 	MaskUpload        *codexImageUpload
+	MarkupImageURL    string
+	MarkupUpload      *codexImageUpload
 	Uploads           []codexImageUpload
 }
 
@@ -99,7 +105,12 @@ type codexImageToolMessage struct {
 }
 
 func (r *codexImageRequest) hasEditInputs() bool {
-	return r != nil && (len(r.Uploads) > 0 || len(r.InputImageURLs) > 0 || r.MaskUpload != nil || strings.TrimSpace(r.MaskImageURL) != "")
+	return r != nil && (len(r.Uploads) > 0 ||
+		len(r.InputImageURLs) > 0 ||
+		r.MaskUpload != nil ||
+		strings.TrimSpace(r.MaskImageURL) != "" ||
+		r.MarkupUpload != nil ||
+		strings.TrimSpace(r.MarkupImageURL) != "")
 }
 
 func (e *CodexExecutor) newCodexImageExecutionContext(
@@ -119,7 +130,7 @@ func (e *CodexExecutor) newCodexImageExecutionContext(
 func (e *CodexExecutor) executeImageGeneration(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (resp cliproxyexecutor.Response, err error) {
 	parsed, err := parseCodexImageRequest(req.Payload)
 	if err != nil {
-		return cliproxyexecutor.Response{}, statusErr{code: http.StatusBadRequest, msg: err.Error()}
+		return cliproxyexecutor.Response{}, newInvalidRequestErr(err.Error())
 	}
 	ctxRequest := ctx
 	if ctxRequest == nil {
@@ -145,13 +156,23 @@ func (e *CodexExecutor) executeImageGeneration(ctx context.Context, auth *clipro
 	if opts.Alt == codexImageGenerationAlt || opts.Alt == codexImageEditsAlt || parsed.hasEditInputs() {
 		payloads := make([][]byte, 0, parsed.N)
 		var responseHeaders http.Header
+		useDirect := usesCodexDirectImages(parsed)
 		for i := 0; i < parsed.N; i++ {
 			parsedOnce := *parsed
 			parsedOnce.N = 1
-			if parsed.N > 1 {
+			if !useDirect && parsed.N > 1 {
 				parsedOnce.Prompt = buildCodexImagePrompt(parsed, i)
 			}
-			payload, headers, execErr := e.executeCodexImageViaResponses(execCtx, &parsedOnce)
+			var (
+				payload []byte
+				headers http.Header
+				execErr error
+			)
+			if useDirect {
+				payload, headers, execErr = e.executeCodexImageDirect(execCtx, &parsedOnce, opts.Alt)
+			} else {
+				payload, headers, execErr = e.executeCodexImageViaResponses(execCtx, &parsedOnce)
+			}
 			if execErr != nil {
 				return cliproxyexecutor.Response{}, execErr
 			}
@@ -326,6 +347,7 @@ func mergeCodexImageOpenAIResponses(payloads [][]byte) ([]byte, error) {
 	}
 	type imageItem struct {
 		B64JSON       string `json:"b64_json,omitempty"`
+		URL           string `json:"url,omitempty"`
 		RevisedPrompt string `json:"revised_prompt,omitempty"`
 	}
 	merged := struct {

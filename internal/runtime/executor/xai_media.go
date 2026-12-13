@@ -74,7 +74,7 @@ func (e *XAIExecutor) executeImageGeneration(ctx context.Context, auth *cliproxy
 
 	payload := req.Payload
 	if len(bytes.TrimSpace(payload)) == 0 {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "image request body is empty"}
+		return resp, newInvalidRequestErr("image request body is empty")
 	}
 
 	// xAI rejects the entire request when an OpenAI-only argument is present, so

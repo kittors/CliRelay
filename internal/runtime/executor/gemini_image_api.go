@@ -424,9 +424,10 @@ func geminiImageReferenceFromBase64(contentType, data string) (geminiImageRefere
 	return geminiImageReference{MimeType: mimeType, Data: base64.StdEncoding.EncodeToString(decoded)}, nil
 }
 
-// geminiImageResponseError carries a "no image" outcome. Its message names the
-// request as the cause so the credential pool reads it as a request problem — a
-// refused prompt — rather than as an unhealthy account to cool down.
+// geminiImageResponseError carries an upstream "no image" outcome (such as
+// safety block or text-only refusal). It uses a plain statusErr rather than
+// newInvalidRequestErr so repeated cross-session upstream safety blocks still
+// reach account_safety_cooldown instead of being exempted as local validation.
 func geminiImageResponseError(format string, args ...any) error {
 	return statusErr{code: http.StatusBadRequest, msg: "invalid request: " + fmt.Sprintf(format, args...)}
 }

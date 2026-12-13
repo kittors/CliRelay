@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -53,7 +54,7 @@ func parseCodexImageRequest(body []byte) (*codexImageRequest, error) {
 		return nil, fmt.Errorf("prompt is required")
 	}
 	parsed := &codexImageRequest{Model: model, Prompt: prompt, N: 1}
-	if nResult := gjson.GetBytes(body, "n"); nResult.Exists() {
+	if nResult := gjson.GetBytes(body, "n"); nResult.Exists() && nResult.Type != gjson.Null {
 		if nResult.Type != gjson.Number {
 			return nil, fmt.Errorf("n must be a number")
 		}
@@ -62,7 +63,7 @@ func parseCodexImageRequest(body []byte) (*codexImageRequest, error) {
 	if parsed.N < 1 || parsed.N > codexImageMaxN {
 		return nil, fmt.Errorf("n must be between 1 and %d for Codex OAuth image generation", codexImageMaxN)
 	}
-	if streamResult := gjson.GetBytes(body, "stream"); streamResult.Exists() {
+	if streamResult := gjson.GetBytes(body, "stream"); streamResult.Exists() && streamResult.Type != gjson.Null {
 		if streamResult.Type != gjson.True && streamResult.Type != gjson.False {
 			return nil, fmt.Errorf("stream must be a boolean")
 		}
@@ -72,51 +73,112 @@ func parseCodexImageRequest(body []byte) (*codexImageRequest, error) {
 		return nil, fmt.Errorf("streaming image generation is not supported for Codex OAuth")
 	}
 	parsed.ResponseFormat = strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "response_format").String()))
-	if parsed.ResponseFormat != "" && parsed.ResponseFormat != "b64_json" {
-		return nil, fmt.Errorf("only response_format=b64_json is supported for Codex OAuth image generation")
+	if parsed.ResponseFormat != "" && parsed.ResponseFormat != "b64_json" && parsed.ResponseFormat != "url" {
+		return nil, fmt.Errorf("only response_format=b64_json or url is supported for Codex OAuth image generation")
 	}
-	parsed.Size = strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "size").String()))
-	if parsed.Size != "" && !isValidCodexImageSize(parsed.Size) {
-		return nil, fmt.Errorf("size must be WIDTHxHEIGHT using positive integers")
+	rawSize := strings.TrimSpace(gjson.GetBytes(body, "size").String())
+	normalizedSize, ok := normalizeCodexImageSize(rawSize)
+	if !ok {
+		return nil, fmt.Errorf("size must be WIDTHxHEIGHT using positive integers, 1K/2K/4K, or auto")
 	}
+	parsed.Size = normalizedSize
 	parsed.Quality = strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "quality").String()))
 	if parsed.Quality != "" && !isSupportedCodexImageQuality(parsed.Quality) {
 		return nil, fmt.Errorf("quality must be one of low, medium, high, xhigh, max, auto")
 	}
+	parsed.Complexity = strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "complexity").String()))
 	parsed.Background = strings.TrimSpace(gjson.GetBytes(body, "background").String())
 	parsed.OutputFormat = strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "output_format").String()))
 	parsed.Moderation = strings.TrimSpace(gjson.GetBytes(body, "moderation").String())
 	parsed.Style = strings.TrimSpace(gjson.GetBytes(body, "style").String())
 	parsed.InputFidelity = strings.TrimSpace(gjson.GetBytes(body, "input_fidelity").String())
-	if outputCompression := gjson.GetBytes(body, "output_compression"); outputCompression.Exists() {
+	if outputCompression := gjson.GetBytes(body, "output_compression"); outputCompression.Exists() && outputCompression.Type != gjson.Null {
 		if outputCompression.Type != gjson.Number {
 			return nil, fmt.Errorf("output_compression must be a number")
 		}
 		value := int(outputCompression.Int())
 		parsed.OutputCompression = &value
 	}
-	if partialImages := gjson.GetBytes(body, "partial_images"); partialImages.Exists() {
+	if partialImages := gjson.GetBytes(body, "partial_images"); partialImages.Exists() && partialImages.Type != gjson.Null {
 		if partialImages.Type != gjson.Number {
 			return nil, fmt.Errorf("partial_images must be a number")
 		}
 		value := int(partialImages.Int())
 		parsed.PartialImages = &value
 	}
-	if imagesResult := gjson.GetBytes(body, "images"); imagesResult.Exists() {
+	if frameCount := gjson.GetBytes(body, "frame_count"); frameCount.Exists() && frameCount.Type != gjson.Null {
+		if frameCount.Type != gjson.Number || frameCount.Int() <= 0 {
+			return nil, fmt.Errorf("frame_count must be a positive integer")
+		}
+		value := int(frameCount.Int())
+		parsed.FrameCount = &value
+	}
+	if frameDuration := gjson.GetBytes(body, "frame_duration_ms"); frameDuration.Exists() && frameDuration.Type != gjson.Null {
+		if frameDuration.Type != gjson.Number || frameDuration.Int() <= 0 {
+			return nil, fmt.Errorf("frame_duration_ms must be a positive integer")
+		}
+		value := int(frameDuration.Int())
+		parsed.FrameDurationMS = &value
+	}
+	if svgResult := gjson.GetBytes(body, "svg"); svgResult.Exists() && svgResult.Type != gjson.Null {
+		if !svgResult.IsObject() {
+			return nil, fmt.Errorf("svg must be a JSON object")
+		}
+		parsed.SVG = json.RawMessage(append([]byte(nil), svgResult.Raw...))
+	}
+	hasExplicitImagesField := false
+	if imagesResult := gjson.GetBytes(body, "images"); imagesResult.Exists() && imagesResult.Type != gjson.Null {
+		hasExplicitImagesField = true
 		if !imagesResult.IsArray() {
 			return nil, fmt.Errorf("images must be an array")
 		}
 		for _, item := range imagesResult.Array() {
-			imageURL := strings.TrimSpace(item.Get("image_url").String())
-			if imageURL != "" {
-				parsed.InputImageURLs = append(parsed.InputImageURLs, imageURL)
+			imageURL, err := extractCodexImageInputURL(item, "images[]")
+			if err != nil {
+				return nil, err
 			}
+			parsed.InputImageURLs = append(parsed.InputImageURLs, imageURL)
 		}
 	}
-	if maskImageURL := strings.TrimSpace(gjson.GetBytes(body, "mask.image_url").String()); maskImageURL != "" {
+	if singleImage := gjson.GetBytes(body, "image"); singleImage.Exists() && singleImage.Type != gjson.Null {
+		hasExplicitImagesField = true
+		if singleImage.IsArray() {
+			for _, item := range singleImage.Array() {
+				imageURL, err := extractCodexImageInputURL(item, "image[]")
+				if err != nil {
+					return nil, err
+				}
+				parsed.InputImageURLs = append(parsed.InputImageURLs, imageURL)
+			}
+		} else {
+			imageURL, err := extractCodexImageInputURL(singleImage, "image")
+			if err != nil {
+				return nil, err
+			}
+			parsed.InputImageURLs = append(parsed.InputImageURLs, imageURL)
+		}
+	}
+	if hasExplicitImagesField && len(parsed.InputImageURLs) == 0 {
+		return nil, fmt.Errorf("image input is required")
+	}
+	if len(parsed.InputImageURLs) > codexImageMaxUploads {
+		return nil, fmt.Errorf("image edit supports at most %d images", codexImageMaxUploads)
+	}
+	if maskResult := gjson.GetBytes(body, "mask"); maskResult.Exists() && maskResult.Type != gjson.Null {
+		maskImageURL, err := extractCodexImageInputURL(maskResult, "mask")
+		if err != nil {
+			return nil, err
+		}
 		parsed.MaskImageURL = maskImageURL
 	}
-	if uploadResult := gjson.GetBytes(body, "image_files"); uploadResult.Exists() {
+	if markupResult := gjson.GetBytes(body, "markup"); markupResult.Exists() && markupResult.Type != gjson.Null {
+		markupImageURL, err := extractCodexImageInputURL(markupResult, "markup")
+		if err != nil {
+			return nil, err
+		}
+		parsed.MarkupImageURL = markupImageURL
+	}
+	if uploadResult := gjson.GetBytes(body, "image_files"); uploadResult.Exists() && uploadResult.Type != gjson.Null {
 		if !uploadResult.IsArray() {
 			return nil, fmt.Errorf("image_files must be an array")
 		}
@@ -152,18 +214,25 @@ func parseCodexImageRequest(body []byte) (*codexImageRequest, error) {
 			parsed.Uploads = append(parsed.Uploads, upload)
 		}
 	}
-	if maskResult := gjson.GetBytes(body, "mask_file"); maskResult.Exists() {
+	if maskResult := gjson.GetBytes(body, "mask_file"); maskResult.Exists() && maskResult.Type != gjson.Null {
 		maskUpload, err := parseCodexImageUpload(maskResult, "mask.png")
 		if err != nil {
 			return nil, err
 		}
 		parsed.MaskUpload = maskUpload
 	}
-	if len(parsed.Uploads) == 0 && len(parsed.InputImageURLs) == 0 && parsed.MaskUpload == nil && strings.TrimSpace(parsed.MaskImageURL) == "" && strings.TrimSpace(parsed.Prompt) == "" {
-		return nil, fmt.Errorf("prompt is required")
+	if markupFileResult := gjson.GetBytes(body, "markup_file"); markupFileResult.Exists() && markupFileResult.Type != gjson.Null {
+		markupUpload, err := parseCodexImageUpload(markupFileResult, "markup.png")
+		if err != nil {
+			return nil, err
+		}
+		parsed.MarkupUpload = markupUpload
 	}
-	if len(parsed.Uploads) == 0 && len(parsed.InputImageURLs) == 0 && parsed.MaskUpload == nil && strings.TrimSpace(parsed.MaskImageURL) == "" {
+	if !parsed.hasEditInputs() {
 		return parsed, nil
+	}
+	if len(parsed.Uploads)+len(parsed.InputImageURLs) > codexImageMaxUploads {
+		return nil, fmt.Errorf("image edit supports at most %d images", codexImageMaxUploads)
 	}
 	if len(parsed.Uploads) == 0 && len(parsed.InputImageURLs) == 0 {
 		return nil, fmt.Errorf("image input is required")
@@ -202,8 +271,86 @@ func parseCodexImageUpload(item gjson.Result, defaultFileName string) (*codexIma
 	return upload, nil
 }
 
+func extractCodexImageInputURL(value gjson.Result, field string) (string, error) {
+	if value.Type == gjson.String {
+		trimmed := strings.TrimSpace(value.String())
+		if trimmed == "" {
+			return "", fmt.Errorf("%s must not be empty", field)
+		}
+		return trimmed, nil
+	}
+	if !value.IsObject() {
+		return "", fmt.Errorf("invalid %s field type", field)
+	}
+	if imageURL := value.Get("image_url"); imageURL.Exists() && imageURL.Type != gjson.Null {
+		switch {
+		case imageURL.Type == gjson.String:
+			if trimmed := strings.TrimSpace(imageURL.String()); trimmed != "" {
+				return trimmed, nil
+			}
+		case imageURL.IsObject():
+			nestedURL := imageURL.Get("url")
+			if nestedURL.Exists() && nestedURL.Type != gjson.Null {
+				if nestedURL.Type != gjson.String {
+					return "", fmt.Errorf("invalid %s.image_url.url field type", field)
+				}
+				if trimmed := strings.TrimSpace(nestedURL.String()); trimmed != "" {
+					return trimmed, nil
+				}
+			}
+			return "", fmt.Errorf("%s.image_url.url is required", field)
+		default:
+			return "", fmt.Errorf("invalid %s.image_url field type", field)
+		}
+	}
+	if rawURL := value.Get("url"); rawURL.Exists() && rawURL.Type != gjson.Null {
+		if rawURL.Type != gjson.String {
+			return "", fmt.Errorf("invalid %s.url field type", field)
+		}
+		if trimmed := strings.TrimSpace(rawURL.String()); trimmed != "" {
+			return trimmed, nil
+		}
+	}
+	if fileID := value.Get("file_id"); fileID.Exists() && fileID.Type != gjson.Null {
+		if fileID.Type != gjson.String {
+			return "", fmt.Errorf("invalid %s.file_id field type", field)
+		}
+		if strings.TrimSpace(fileID.String()) != "" {
+			return "", fmt.Errorf("%s.file_id is not supported for Codex OAuth image generation; pass image_url or upload via multipart", field)
+		}
+	}
+	return "", fmt.Errorf("%s.image_url is required", field)
+}
+
+// normalizeCodexImageSize normalizes OpenAI Images size values accepted across
+// GPT Image generations: omitted, "auto", resolution tiers ("1K"/"2K"/"4K"),
+// or positive WIDTHxHEIGHT dimensions (accepting X, ×, or * separators).
+func normalizeCodexImageSize(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", true
+	}
+	lower := strings.ToLower(trimmed)
+	switch lower {
+	case "auto":
+		return "auto", true
+	case "1k":
+		return "1K", true
+	case "2k":
+		return "2K", true
+	case "4k":
+		return "4K", true
+	}
+	normalized := strings.NewReplacer("×", "x", "*", "x").Replace(lower)
+	if !codexImageSizePattern.MatchString(normalized) {
+		return "", false
+	}
+	return normalized, true
+}
+
 func isValidCodexImageSize(size string) bool {
-	return codexImageSizePattern.MatchString(strings.ToLower(strings.TrimSpace(size)))
+	_, ok := normalizeCodexImageSize(size)
+	return ok
 }
 
 // isSupportedCodexImageQuality accepts the quality levels the GPT Image family
@@ -232,7 +379,7 @@ func buildCodexImagePrompt(parsed *codexImageRequest, index int) string {
 		"Generate an image that satisfies the user's request.",
 		"Return only the final generated image and do not reply with chat text, questions, or explanations.",
 	)
-	if parsed.Size != "" {
+	if parsed.Size != "" && !strings.EqualFold(parsed.Size, "auto") {
 		extras = append(extras, "Preferred image size: "+parsed.Size+".")
 	}
 	if parsed.Quality != "" {
@@ -369,18 +516,61 @@ func sanitizeCodexImageRequestForLog(body []byte) string {
 			}
 		}
 	}
-	if maskFile := gjson.GetBytes(sanitized, "mask_file"); maskFile.Exists() {
-		size := len(maskFile.Get("data_base64").String())
-		replacement := map[string]any{
-			"file_name":    strings.TrimSpace(maskFile.Get("file_name").String()),
-			"content_type": strings.TrimSpace(maskFile.Get("content_type").String()),
-			"data_base64":  fmt.Sprintf("[omitted:%d chars]", size),
-		}
-		if updated, err := sjson.SetBytes(sanitized, "mask_file", replacement); err == nil {
-			sanitized = updated
+	for _, singleField := range []string{"mask_file", "markup_file"} {
+		if uploaded := gjson.GetBytes(sanitized, singleField); uploaded.Exists() && uploaded.IsObject() {
+			size := len(uploaded.Get("data_base64").String())
+			replacement := map[string]any{
+				"file_name":    strings.TrimSpace(uploaded.Get("file_name").String()),
+				"content_type": strings.TrimSpace(uploaded.Get("content_type").String()),
+				"data_base64":  fmt.Sprintf("[omitted:%d chars]", size),
+			}
+			if updated, err := sjson.SetBytes(sanitized, singleField, replacement); err == nil {
+				sanitized = updated
+			}
 		}
 	}
+	for _, refField := range []string{"image", "images", "mask", "markup"} {
+		sanitized = sanitizeCodexInlineImageFieldForLog(sanitized, refField)
+	}
 	return string(sanitized)
+}
+
+func sanitizeCodexInlineImageFieldForLog(body []byte, path string) []byte {
+	val := gjson.GetBytes(body, path)
+	if !val.Exists() || val.Type == gjson.Null {
+		return body
+	}
+	switch {
+	case val.Type == gjson.String:
+		if redacted, changed := redactCodexInlineDataURL(val.String()); changed {
+			if updated, err := sjson.SetBytes(body, path, redacted); err == nil {
+				return updated
+			}
+		}
+	case val.IsObject():
+		for _, sub := range []string{"image_url", "url", "image_url.url"} {
+			if nested := val.Get(sub); nested.Type == gjson.String {
+				if redacted, changed := redactCodexInlineDataURL(nested.String()); changed {
+					if updated, err := sjson.SetBytes(body, path+"."+sub, redacted); err == nil {
+						body = updated
+					}
+				}
+			}
+		}
+	case val.IsArray():
+		for i := range val.Array() {
+			body = sanitizeCodexInlineImageFieldForLog(body, fmt.Sprintf("%s.%d", path, i))
+		}
+	}
+	return body
+}
+
+func redactCodexInlineDataURL(value string) (string, bool) {
+	trimmed := strings.TrimSpace(value)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "data:") || len(trimmed) <= 256 {
+		return value, false
+	}
+	return fmt.Sprintf("[omitted data URL:%d chars]", len(trimmed)), true
 }
 
 func codexImageUploadToDataURL(upload codexImageUpload) (string, error) {

@@ -180,7 +180,7 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 		return &cliproxyexecutor.StreamResult{Chunks: chunks}, nil
 	}
 	if opts.Alt == "responses/compact" {
-		return nil, statusErr{code: http.StatusBadRequest, msg: "streaming not supported for /responses/compact"}
+		return nil, newInvalidRequestErr("streaming not supported for /responses/compact")
 	}
 	execCtx, body, toolNames, err := e.prepareResponsesRequest(ctx, auth, req, opts, true)
 	if err != nil {

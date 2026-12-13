@@ -700,11 +700,22 @@ func shouldNormalizeKimiCompatPayload(model string) bool {
 type statusErr struct {
 	code               int
 	msg                string
+	requestFault       bool
 	retryAfter         *time.Duration
 	upstreamBody       []byte
 	quotaWindow        string
 	quotaWindowMinutes int
 	headers            http.Header
+}
+
+// newInvalidRequestErr returns a local 400 validation error marked as a client
+// request fault so the auth manager neither fails over nor marks the account unhealthy.
+func newInvalidRequestErr(msg string) statusErr {
+	return statusErr{
+		code:         http.StatusBadRequest,
+		msg:          msg,
+		requestFault: true,
+	}
 }
 
 func (e statusErr) Error() string {
@@ -714,6 +725,7 @@ func (e statusErr) Error() string {
 	return fmt.Sprintf("status %d", e.code)
 }
 func (e statusErr) StatusCode() int            { return e.code }
+func (e statusErr) IsRequestFault() bool       { return e.requestFault }
 func (e statusErr) RetryAfter() *time.Duration { return e.retryAfter }
 func (e statusErr) QuotaWindow() (string, int) { return e.quotaWindow, e.quotaWindowMinutes }
 func (e statusErr) Headers() http.Header {

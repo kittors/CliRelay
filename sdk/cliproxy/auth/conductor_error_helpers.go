@@ -23,6 +23,7 @@ func cloneError(err *Error) *Error {
 		HTTPStatus:         err.HTTPStatus,
 		QuotaWindow:        err.QuotaWindow,
 		QuotaWindowMinutes: err.QuotaWindowMinutes,
+		localRequestFault:  err.localRequestFault,
 	}
 }
 
@@ -53,6 +54,12 @@ func errorFromExecution(err error) *Error {
 	result := &Error{Message: err.Error()}
 	if se, ok := errors.AsType[cliproxyexecutor.StatusError](err); ok && se != nil {
 		result.HTTPStatus = se.StatusCode()
+	}
+	if rfe, ok := errors.AsType[cliproxyexecutor.RequestFaultError](err); ok && rfe != nil && rfe.IsRequestFault() {
+		result.localRequestFault = true
+		if result.HTTPStatus == 0 {
+			result.HTTPStatus = http.StatusBadRequest
+		}
 	}
 	type quotaWindowProvider interface {
 		QuotaWindow() (string, int)
@@ -158,6 +165,9 @@ func isRequestInvalidError(err error) bool {
 	if err == nil {
 		return false
 	}
+	if rfe, ok := errors.AsType[cliproxyexecutor.RequestFaultError](err); ok && rfe != nil && rfe.IsRequestFault() {
+		return true
+	}
 	status := statusCodeFromError(err)
 	if status != http.StatusBadRequest {
 		return false
@@ -165,6 +175,9 @@ func isRequestInvalidError(err error) bool {
 
 	var authErr *Error
 	if errors.As(err, &authErr) && authErr != nil {
+		if authErr.localRequestFault {
+			return true
+		}
 		if isInvalidRequestSignal(authErr.Code) || isInvalidRequestSignal(authErr.Message) {
 			return true
 		}

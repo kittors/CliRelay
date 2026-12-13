@@ -66,12 +66,12 @@ func (e *MiniMaxExecutor) executeImageGeneration(ctx context.Context, auth *clip
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 	if strings.TrimSpace(req.Model) != "image-01" {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "MiniMax text-to-image supports only image-01"}
+		return resp, newInvalidRequestErr("MiniMax text-to-image supports only image-01")
 	}
 	// One successful execution is one billable image. The public images handler
 	// expands n into n single-image executions; direct SDK callers must do likewise.
 	if n := gjson.GetBytes(req.Payload, "n"); n.Exists() && (n.Type != gjson.Number || n.Float() != 1) {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "MiniMax executor requires n=1; use /v1/images/generations for multiple images"}
+		return resp, newInvalidRequestErr("MiniMax executor requires n=1; use /v1/images/generations for multiple images")
 	}
 
 	if _, apiKey := e.resolveCredentials(auth); strings.TrimSpace(apiKey) == "" {
@@ -80,7 +80,7 @@ func (e *MiniMaxExecutor) executeImageGeneration(ctx context.Context, auth *clip
 
 	payload := req.Payload
 	if len(bytes.TrimSpace(payload)) == 0 {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "image request body is empty"}
+		return resp, newInvalidRequestErr("image request body is empty")
 	}
 
 	payload, dropped := shapeMiniMaxImageRequest(payload)
@@ -88,7 +88,7 @@ func (e *MiniMaxExecutor) executeImageGeneration(ctx context.Context, auth *clip
 	// The upstream model must be the validated executor model, not an untrusted alias.
 	payload, err = sjson.SetBytes(payload, "model", req.Model)
 	if err != nil {
-		return resp, statusErr{code: http.StatusBadRequest, msg: "invalid MiniMax image request"}
+		return resp, newInvalidRequestErr("invalid MiniMax image request")
 	}
 	if len(dropped) > 0 {
 		logWithRequestID(execCtx.Context).Debugf(
