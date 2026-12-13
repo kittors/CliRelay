@@ -12,11 +12,6 @@ import (
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 )
 
-// LocalInvalidRequestCode identifies a 400 rejected locally by proxy request
-// validation before any upstream call. Unlike ambiguous upstream 400s, it can
-// never signal an upstream account risk-control block.
-const LocalInvalidRequestCode = "local_invalid_request"
-
 func cloneError(err *Error) *Error {
 	if err == nil {
 		return nil
@@ -28,6 +23,7 @@ func cloneError(err *Error) *Error {
 		HTTPStatus:         err.HTTPStatus,
 		QuotaWindow:        err.QuotaWindow,
 		QuotaWindowMinutes: err.QuotaWindowMinutes,
+		localRequestFault:  err.localRequestFault,
 	}
 }
 
@@ -60,7 +56,7 @@ func errorFromExecution(err error) *Error {
 		result.HTTPStatus = se.StatusCode()
 	}
 	if rfe, ok := errors.AsType[cliproxyexecutor.RequestFaultError](err); ok && rfe != nil && rfe.IsRequestFault() {
-		result.Code = LocalInvalidRequestCode
+		result.localRequestFault = true
 		if result.HTTPStatus == 0 {
 			result.HTTPStatus = http.StatusBadRequest
 		}
@@ -179,7 +175,7 @@ func isRequestInvalidError(err error) bool {
 
 	var authErr *Error
 	if errors.As(err, &authErr) && authErr != nil {
-		if strings.EqualFold(strings.TrimSpace(authErr.Code), LocalInvalidRequestCode) {
+		if authErr.localRequestFault {
 			return true
 		}
 		if isInvalidRequestSignal(authErr.Code) || isInvalidRequestSignal(authErr.Message) {

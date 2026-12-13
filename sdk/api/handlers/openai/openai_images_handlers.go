@@ -140,7 +140,7 @@ func (h *OpenAIImagesAPIHandler) executeImages(c *gin.Context, rawJSON []byte, a
 
 func openAIImageRequestCount(rawJSON []byte) (int, error) {
 	nResult := gjson.GetBytes(rawJSON, "n")
-	if !nResult.Exists() {
+	if !nResult.Exists() || nResult.Type == gjson.Null {
 		return 1, nil
 	}
 	if nResult.Type != gjson.Number {
@@ -219,6 +219,9 @@ func buildOpenAIImagePayloadFromMultipart(c *gin.Context, requireImageFile bool)
 	if form == nil {
 		return nil, fmt.Errorf("invalid multipart body")
 	}
+	defer func() {
+		_ = form.RemoveAll()
+	}()
 	payload := map[string]any{
 		"model":  firstOpenAIImagesFormValue(form.Value, "model", "gpt-image-2"),
 		"prompt": firstOpenAIImagesFormValue(form.Value, "prompt", ""),
@@ -252,9 +255,10 @@ func buildOpenAIImagePayloadFromMultipart(c *gin.Context, requireImageFile bool)
 		}
 		payload["n"] = n
 	}
-	files := form.File["image"]
+	files := append([]*multipart.FileHeader(nil), form.File["image"]...)
+	files = append(files, form.File["images"]...)
 	for key, value := range form.File {
-		if strings.HasPrefix(key, "image[") {
+		if strings.HasPrefix(key, "image[") || strings.HasPrefix(key, "images[") {
 			files = append(files, value...)
 		}
 	}

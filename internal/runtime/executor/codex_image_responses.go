@@ -87,7 +87,7 @@ func (e *CodexExecutor) executeCodexImageViaResponses(
 		if len(results) == 0 {
 			return nil, nil, statusErr{code: http.StatusBadGateway, msg: "responses image request returned no generated images"}
 		}
-		payload, err := buildCodexImageOpenAIResponseFromResultsWithFormat(results, createdAt, parsed.ResponseFormat)
+		payload, err := buildCodexImageOpenAIResponseFromResultsWithFormat(results, createdAt, parsed.ResponseFormat, parsed.OutputFormat)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -460,10 +460,10 @@ func extractCodexImageFromResponsesOutputItemDone(payload []byte) (codexResponse
 }
 
 func buildCodexImageOpenAIResponseFromResults(results []codexResponsesImageResult, createdAt int64) ([]byte, error) {
-	return buildCodexImageOpenAIResponseFromResultsWithFormat(results, createdAt, "")
+	return buildCodexImageOpenAIResponseFromResultsWithFormat(results, createdAt, "", "")
 }
 
-func buildCodexImageOpenAIResponseFromResultsWithFormat(results []codexResponsesImageResult, createdAt int64, responseFormat string) ([]byte, error) {
+func buildCodexImageOpenAIResponseFromResultsWithFormat(results []codexResponsesImageResult, createdAt int64, responseFormat string, fallbackOutputFormat string) ([]byte, error) {
 	type responseItem struct {
 		B64JSON       string `json:"b64_json,omitempty"`
 		URL           string `json:"url,omitempty"`
@@ -480,7 +480,11 @@ func buildCodexImageOpenAIResponseFromResultsWithFormat(results []codexResponses
 			RevisedPrompt: strings.TrimSpace(result.RevisedPrompt),
 		}
 		if wantURL {
-			item.URL = "data:" + codexImageOutputMIMEType(result.OutputFormat) + ";base64," + b64
+			format := strings.TrimSpace(result.OutputFormat)
+			if format == "" {
+				format = fallbackOutputFormat
+			}
+			item.URL = "data:" + codexImageOutputMIMEType(format) + ";base64," + b64
 		} else {
 			item.B64JSON = b64
 		}

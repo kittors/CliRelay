@@ -54,7 +54,7 @@ func parseCodexImageRequest(body []byte) (*codexImageRequest, error) {
 		return nil, fmt.Errorf("prompt is required")
 	}
 	parsed := &codexImageRequest{Model: model, Prompt: prompt, N: 1}
-	if nResult := gjson.GetBytes(body, "n"); nResult.Exists() {
+	if nResult := gjson.GetBytes(body, "n"); nResult.Exists() && nResult.Type != gjson.Null {
 		if nResult.Type != gjson.Number {
 			return nil, fmt.Errorf("n must be a number")
 		}
@@ -63,7 +63,7 @@ func parseCodexImageRequest(body []byte) (*codexImageRequest, error) {
 	if parsed.N < 1 || parsed.N > codexImageMaxN {
 		return nil, fmt.Errorf("n must be between 1 and %d for Codex OAuth image generation", codexImageMaxN)
 	}
-	if streamResult := gjson.GetBytes(body, "stream"); streamResult.Exists() {
+	if streamResult := gjson.GetBytes(body, "stream"); streamResult.Exists() && streamResult.Type != gjson.Null {
 		if streamResult.Type != gjson.True && streamResult.Type != gjson.False {
 			return nil, fmt.Errorf("stream must be a boolean")
 		}
@@ -161,6 +161,9 @@ func parseCodexImageRequest(body []byte) (*codexImageRequest, error) {
 	if hasExplicitImagesField && len(parsed.InputImageURLs) == 0 {
 		return nil, fmt.Errorf("image input is required")
 	}
+	if len(parsed.InputImageURLs) > codexImageMaxUploads {
+		return nil, fmt.Errorf("image edit supports at most %d images", codexImageMaxUploads)
+	}
 	if maskResult := gjson.GetBytes(body, "mask"); maskResult.Exists() && maskResult.Type != gjson.Null {
 		maskImageURL, err := extractCodexImageInputURL(maskResult, "mask")
 		if err != nil {
@@ -225,11 +228,11 @@ func parseCodexImageRequest(body []byte) (*codexImageRequest, error) {
 		}
 		parsed.MarkupUpload = markupUpload
 	}
-	if !parsed.hasEditInputs() && strings.TrimSpace(parsed.Prompt) == "" {
-		return nil, fmt.Errorf("prompt is required")
-	}
 	if !parsed.hasEditInputs() {
 		return parsed, nil
+	}
+	if len(parsed.Uploads)+len(parsed.InputImageURLs) > codexImageMaxUploads {
+		return nil, fmt.Errorf("image edit supports at most %d images", codexImageMaxUploads)
 	}
 	if len(parsed.Uploads) == 0 && len(parsed.InputImageURLs) == 0 {
 		return nil, fmt.Errorf("image input is required")
@@ -279,14 +282,42 @@ func extractCodexImageInputURL(value gjson.Result, field string) (string, error)
 	if !value.IsObject() {
 		return "", fmt.Errorf("invalid %s field type", field)
 	}
-	if imageURL := strings.TrimSpace(value.Get("image_url").String()); imageURL != "" {
-		return imageURL, nil
+	if imageURL := value.Get("image_url"); imageURL.Exists() && imageURL.Type != gjson.Null {
+		switch {
+		case imageURL.Type == gjson.String:
+			if trimmed := strings.TrimSpace(imageURL.String()); trimmed != "" {
+				return trimmed, nil
+			}
+		case imageURL.IsObject():
+			nestedURL := imageURL.Get("url")
+			if nestedURL.Exists() && nestedURL.Type != gjson.Null {
+				if nestedURL.Type != gjson.String {
+					return "", fmt.Errorf("invalid %s.image_url.url field type", field)
+				}
+				if trimmed := strings.TrimSpace(nestedURL.String()); trimmed != "" {
+					return trimmed, nil
+				}
+			}
+			return "", fmt.Errorf("%s.image_url.url is required", field)
+		default:
+			return "", fmt.Errorf("invalid %s.image_url field type", field)
+		}
 	}
-	if imageURL := strings.TrimSpace(value.Get("url").String()); imageURL != "" {
-		return imageURL, nil
+	if rawURL := value.Get("url"); rawURL.Exists() && rawURL.Type != gjson.Null {
+		if rawURL.Type != gjson.String {
+			return "", fmt.Errorf("invalid %s.url field type", field)
+		}
+		if trimmed := strings.TrimSpace(rawURL.String()); trimmed != "" {
+			return trimmed, nil
+		}
 	}
-	if fileID := strings.TrimSpace(value.Get("file_id").String()); fileID != "" {
-		return "", fmt.Errorf("%s.file_id is not supported for Codex OAuth image generation; pass image_url or upload via multipart", field)
+	if fileID := value.Get("file_id"); fileID.Exists() && fileID.Type != gjson.Null {
+		if fileID.Type != gjson.String {
+			return "", fmt.Errorf("invalid %s.file_id field type", field)
+		}
+		if strings.TrimSpace(fileID.String()) != "" {
+			return "", fmt.Errorf("%s.file_id is not supported for Codex OAuth image generation; pass image_url or upload via multipart", field)
+		}
 	}
 	return "", fmt.Errorf("%s.image_url is required", field)
 }
@@ -310,7 +341,7 @@ func normalizeCodexImageSize(raw string) (string, bool) {
 	case "4k":
 		return "4K", true
 	}
-	normalized := strings.NewReplacer("X", "x", "×", "x", "*", "x").Replace(lower)
+	normalized := strings.NewReplacer("×", "x", "*", "x").Replace(lower)
 	if !codexImageSizePattern.MatchString(normalized) {
 		return "", false
 	}
@@ -498,7 +529,48 @@ func sanitizeCodexImageRequestForLog(body []byte) string {
 			}
 		}
 	}
+	for _, refField := range []string{"image", "images", "mask", "markup"} {
+		sanitized = sanitizeCodexInlineImageFieldForLog(sanitized, refField)
+	}
 	return string(sanitized)
+}
+
+func sanitizeCodexInlineImageFieldForLog(body []byte, path string) []byte {
+	val := gjson.GetBytes(body, path)
+	if !val.Exists() || val.Type == gjson.Null {
+		return body
+	}
+	switch {
+	case val.Type == gjson.String:
+		if redacted, changed := redactCodexInlineDataURL(val.String()); changed {
+			if updated, err := sjson.SetBytes(body, path, redacted); err == nil {
+				return updated
+			}
+		}
+	case val.IsObject():
+		for _, sub := range []string{"image_url", "url", "image_url.url"} {
+			if nested := val.Get(sub); nested.Type == gjson.String {
+				if redacted, changed := redactCodexInlineDataURL(nested.String()); changed {
+					if updated, err := sjson.SetBytes(body, path+"."+sub, redacted); err == nil {
+						body = updated
+					}
+				}
+			}
+		}
+	case val.IsArray():
+		for i := range val.Array() {
+			body = sanitizeCodexInlineImageFieldForLog(body, fmt.Sprintf("%s.%d", path, i))
+		}
+	}
+	return body
+}
+
+func redactCodexInlineDataURL(value string) (string, bool) {
+	trimmed := strings.TrimSpace(value)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "data:") || len(trimmed) <= 256 {
+		return value, false
+	}
+	return fmt.Sprintf("[omitted data URL:%d chars]", len(trimmed)), true
 }
 
 func codexImageUploadToDataURL(upload codexImageUpload) (string, error) {

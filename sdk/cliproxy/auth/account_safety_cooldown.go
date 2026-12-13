@@ -196,7 +196,7 @@ func isBenignClientInputError(err error) bool {
 	var parts []string
 	var authErr *Error
 	if errors.As(err, &authErr) && authErr != nil {
-		if strings.EqualFold(strings.TrimSpace(authErr.Code), LocalInvalidRequestCode) {
+		if authErr.localRequestFault {
 			return true
 		}
 		parts = append(parts, authErr.Code, authErr.Message)

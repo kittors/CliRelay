@@ -160,7 +160,7 @@ func (e *CodexExecutor) executeImageGeneration(ctx context.Context, auth *clipro
 		for i := 0; i < parsed.N; i++ {
 			parsedOnce := *parsed
 			parsedOnce.N = 1
-			if parsed.N > 1 {
+			if !useDirect && parsed.N > 1 {
 				parsedOnce.Prompt = buildCodexImagePrompt(parsed, i)
 			}
 			var (
@@ -169,12 +169,7 @@ func (e *CodexExecutor) executeImageGeneration(ctx context.Context, auth *clipro
 				execErr error
 			)
 			if useDirect {
-				var fallback bool
-				payload, headers, fallback, execErr = e.executeCodexImageDirect(execCtx, &parsedOnce, opts.Alt)
-				if fallback && !requiresCodexDirectImages(parsedOnce.Model) {
-					useDirect = false
-					payload, headers, execErr = e.executeCodexImageViaResponses(execCtx, &parsedOnce)
-				}
+				payload, headers, execErr = e.executeCodexImageDirect(execCtx, &parsedOnce, opts.Alt)
 			} else {
 				payload, headers, execErr = e.executeCodexImageViaResponses(execCtx, &parsedOnce)
 			}

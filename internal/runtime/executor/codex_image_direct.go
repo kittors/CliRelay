@@ -35,13 +35,6 @@ func usesCodexDirectImages(parsed *codexImageRequest) bool {
 	return isGPTImage26Model(parsed.Model) || hasDirectOnlyCodexImageOptions(parsed)
 }
 
-// requiresCodexDirectImages reports models that must not silently fall back to
-// the /responses image_generation tool bridge because that bridge binds to an
-// internal model and cannot preserve GPT Image 2.6 semantics.
-func requiresCodexDirectImages(model string) bool {
-	return isGPTImage26Model(model)
-}
-
 func hasDirectOnlyCodexImageOptions(parsed *codexImageRequest) bool {
 	if parsed == nil {
 		return false
@@ -157,7 +150,7 @@ func (e *CodexExecutor) executeCodexImageDirect(
 	execCtx *ExecutionContext,
 	parsed *codexImageRequest,
 	alt string,
-) ([]byte, http.Header, bool, error) {
+) ([]byte, http.Header, error) {
 	apiKey, baseURL := codexCreds(execCtx.Auth)
 	if baseURL == "" {
 		baseURL = "https://chatgpt.com/backend-api/codex"
@@ -165,7 +158,7 @@ func (e *CodexExecutor) executeCodexImageDirect(
 	model := codexImageToolModel(parsed)
 	body, err := buildCodexDirectImagePayload(parsed, model)
 	if err != nil {
-		return nil, nil, false, newInvalidRequestErr(err.Error())
+		return nil, nil, newInvalidRequestErr(err.Error())
 	}
 
 	endpoint := codexDirectImagesGenerationsPath
@@ -181,7 +174,7 @@ func (e *CodexExecutor) executeCodexImageDirect(
 		targetURL := strings.TrimSuffix(baseURL, "/") + endpoint
 		httpReq, reqErr := http.NewRequestWithContext(execCtx.Context, http.MethodPost, targetURL, bytes.NewReader(body))
 		if reqErr != nil {
-			return nil, nil, false, reqErr
+			return nil, nil, reqErr
 		}
 		httpReq = httpReq.WithContext(withCodexRequestModel(httpReq.Context(), model))
 		applyCodexHeaders(httpReq, e.cfg, execCtx.Auth, apiKey, false)
@@ -191,8 +184,11 @@ func (e *CodexExecutor) executeCodexImageDirect(
 
 		httpResp, doErr := httpClient.Do(httpReq) //nolint:bodyclose // closed below on every path.
 		if doErr != nil {
+			if httpResp != nil && httpResp.Body != nil {
+				_ = httpResp.Body.Close()
+			}
 			recorder.RecordResponseError(doErr)
-			return nil, nil, false, doErr
+			return nil, nil, doErr
 		}
 		observeCodexRateLimits(execCtx.Context, execCtx.Auth, httpReq.URL, httpResp)
 		recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
@@ -206,15 +202,12 @@ func (e *CodexExecutor) executeCodexImageDirect(
 			endpointUnavailable := isCodexDirectImagesEndpointUnavailable(httpResp.StatusCode, upstreamBody)
 			if endpointUnavailable && !triedUnifiedGenerations {
 				// Newer Codex image protocols unify edits under /images/generations.
-				// Fall forward once before considering a /responses downgrade.
+				// Fall forward once when /images/edits is unavailable.
 				endpoint = codexDirectImagesGenerationsPath
 				triedUnifiedGenerations = true
 				continue
 			}
-			if endpointUnavailable && !requiresCodexDirectImages(model) && !hasDirectOnlyCodexImageOptions(parsed) {
-				return nil, nil, true, nil
-			}
-			return nil, nil, false, newCodexStatusErr(httpResp.StatusCode, upstreamBody, headers)
+			return nil, nil, newCodexStatusErr(httpResp.StatusCode, upstreamBody, headers)
 		}
 
 		rawBody, readErr := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
@@ -222,15 +215,15 @@ func (e *CodexExecutor) executeCodexImageDirect(
 		_ = httpResp.Body.Close()
 		if readErr != nil {
 			recorder.RecordResponseError(readErr)
-			return nil, nil, false, readErr
+			return nil, nil, readErr
 		}
 		recorder.AppendResponseChunk(rawBody)
 
 		normalized, parseErr := normalizeCodexDirectImagesResponse(rawBody, parsed)
 		if parseErr != nil {
-			return nil, nil, false, parseErr
+			return nil, nil, parseErr
 		}
-		return normalized, responseHeaders, false, nil
+		return normalized, responseHeaders, nil
 	}
 }
 
@@ -270,6 +263,9 @@ func normalizeCodexDirectImagesResponse(body []byte, parsed *codexImageRequest) 
 	}
 	root := gjson.ParseBytes(body)
 	if errObj := root.Get("error"); errObj.Exists() && errObj.IsObject() {
+		if isCodexModelNotFoundErrorBody(body) {
+			return nil, newCodexStatusErr(http.StatusNotFound, body, nil)
+		}
 		return nil, codexResponsesFailedStatusErr(body)
 	}
 	data := root.Get("data")
@@ -311,23 +307,16 @@ func normalizeCodexDirectImagesResponse(body []byte, parsed *codexImageRequest) 
 }
 
 func codexImageOutputMIMEType(outputFormat string) string {
-	trimmed := strings.TrimSpace(outputFormat)
-	if trimmed == "" {
+	switch strings.ToLower(strings.TrimSpace(outputFormat)) {
+	case "png", "image/png":
 		return "image/png"
-	}
-	if strings.Contains(trimmed, "/") {
-		return trimmed
-	}
-	switch strings.ToLower(trimmed) {
-	case "png":
-		return "image/png"
-	case "jpg", "jpeg":
+	case "jpg", "jpeg", "image/jpeg":
 		return "image/jpeg"
-	case "webp":
+	case "webp", "image/webp":
 		return "image/webp"
-	case "gif":
+	case "gif", "image/gif":
 		return "image/gif"
-	case "svg":
+	case "svg", "image/svg+xml":
 		return "image/svg+xml"
 	default:
 		return "image/png"

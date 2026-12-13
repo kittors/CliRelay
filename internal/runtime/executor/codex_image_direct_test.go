@@ -240,6 +240,16 @@ func TestParseCodexImageRequestRejectsEmptyImagesAndFileID(t *testing.T) {
 			payload: `{"model":"gpt-image-2","prompt":"x","size":"giant"}`,
 			wantErr: "size must be WIDTHxHEIGHT using positive integers, 1K/2K/4K, or auto",
 		},
+		{
+			name:    "non-string image_url rejected",
+			payload: `{"model":"gpt-image-2.6","prompt":"x","images":[{"image_url":123}]}`,
+			wantErr: "invalid images[].image_url field type",
+		},
+		{
+			name:    "empty nested image_url object rejected",
+			payload: `{"model":"gpt-image-2.6","prompt":"x","mask":{"image_url":{}}}`,
+			wantErr: "mask.image_url.url is required",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -248,5 +258,58 @@ func TestParseCodexImageRequestRejectsEmptyImagesAndFileID(t *testing.T) {
 				t.Fatalf("parseCodexImageRequest() err = %v, want containing %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestParseCodexImageRequestAcceptsNestedImageURLAndNullOptionalFields(t *testing.T) {
+	parsed, err := parseCodexImageRequest([]byte(`{
+		"model":"gpt-image-2.6",
+		"prompt":"clean logo",
+		"n":null,
+		"stream":null,
+		"images":[{"image_url":{"url":"data:image/png;base64,aGVsbG8="}}]
+	}`))
+	if err != nil {
+		t.Fatalf("parseCodexImageRequest() error = %v", err)
+	}
+	if parsed.N != 1 || parsed.Stream {
+		t.Fatalf("parsed N=%d Stream=%v, want 1/false", parsed.N, parsed.Stream)
+	}
+	if len(parsed.InputImageURLs) != 1 || parsed.InputImageURLs[0] != "data:image/png;base64,aGVsbG8=" {
+		t.Fatalf("InputImageURLs = %#v, want nested image_url.url", parsed.InputImageURLs)
+	}
+}
+
+func TestCodexImageOutputMIMETypeWhitelistAndResponsesURLFallback(t *testing.T) {
+	if got := codexImageOutputMIMEType("text/html;charset=utf-8"); got != "image/png" {
+		t.Fatalf("codexImageOutputMIMEType(malicious) = %q, want image/png", got)
+	}
+	out, err := buildCodexImageOpenAIResponseFromResultsWithFormat(
+		[]codexResponsesImageResult{{Result: "AAAA"}},
+		1710000012,
+		"url",
+		"webp",
+	)
+	if err != nil {
+		t.Fatalf("buildCodexImageOpenAIResponseFromResultsWithFormat() error = %v", err)
+	}
+	if got := gjson.GetBytes(out, "data.0.url").String(); got != "data:image/webp;base64,AAAA" {
+		t.Fatalf("data.0.url = %q, want data:image/webp;base64,AAAA", got)
+	}
+}
+
+func TestSanitizeCodexImageRequestRedactsInlineDataURLs(t *testing.T) {
+	bigDataURL := "data:image/png;base64," + strings.Repeat("A", 400)
+	sanitized := sanitizeCodexImageRequestForLog([]byte(`{
+		"model":"gpt-image-2.6",
+		"prompt":"edit",
+		"images":[{"image_url":"` + bigDataURL + `"}],
+		"mask":"` + bigDataURL + `"
+	}`))
+	if strings.Contains(sanitized, strings.Repeat("A", 64)) {
+		t.Fatalf("sanitized request still contains raw base64 payload: %s", sanitized)
+	}
+	if !strings.Contains(sanitized, "[omitted data URL:") {
+		t.Fatalf("sanitized request missing redaction placeholder: %s", sanitized)
 	}
 }

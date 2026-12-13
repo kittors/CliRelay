@@ -14,6 +14,9 @@ type Error struct {
 	QuotaWindow string `json:"quota_window,omitempty"`
 	// QuotaWindowMinutes stores the provider quota window duration when known.
 	QuotaWindowMinutes int `json:"quota_window_minutes,omitempty"`
+	// localRequestFault is set only by errorFromExecution for proxy-side
+	// RequestFaultError values so untrusted upstream error codes cannot spoof it.
+	localRequestFault bool
 }
 
 // Error implements the error interface.
@@ -44,5 +47,6 @@ func errorsEqual(left, right *Error) bool {
 		left.Retryable == right.Retryable &&
 		left.HTTPStatus == right.HTTPStatus &&
 		left.QuotaWindow == right.QuotaWindow &&
-		left.QuotaWindowMinutes == right.QuotaWindowMinutes
+		left.QuotaWindowMinutes == right.QuotaWindowMinutes &&
+		left.localRequestFault == right.localRequestFault
 }
