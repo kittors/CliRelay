@@ -33,6 +33,7 @@ var codexHyphenatedGPT6 = map[string]string{
 	"gpt-6-1-sol":   "gpt-6.1-sol",
 	"gpt-6-1-terra": "gpt-6.1-terra",
 	"gpt-6-2-astra": "gpt-6.2-astra",
+	"gpt-6-3-astra": "gpt-6.3-astra",
 }
 
 func compileOAuthModelAliasTable(aliases map[string][]sdkconfig.OAuthModelAlias) *oauthModelAliasTable {

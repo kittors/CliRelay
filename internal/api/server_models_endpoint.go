@@ -510,6 +510,7 @@ func queryFlagEnabled(c *gin.Context, primary, fallback string) bool {
 		return false
 	}
 }
+
 // filterOutUnlistedCompatAliases drops compatibility aliases that the registry
 // keeps routable but does not want offered as a choice.
 func filterOutUnlistedCompatAliases(models []map[string]interface{}) []map[string]interface{} {

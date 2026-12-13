@@ -10,6 +10,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/cluster"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/configsync"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -380,6 +381,13 @@ func modelPricingLookupModelIDs(modelID string) []string {
 			}
 		}
 		lookupIDs = append(lookupIDs, candidate)
+	}
+
+	// A Codex compatibility alias is billed as the catalog model it runs on.
+	// The request log keeps the client's spelling (gpt-6-3-astra), while the
+	// price row is stored under the name the backend serves (gpt-6.3-astra).
+	if canonical, ok := registry.CodexModelCanonicalTarget(modelID); ok {
+		add(canonical)
 	}
 
 	if prefix, _, found := strings.Cut(modelID, "/"); found {

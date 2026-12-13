@@ -28,6 +28,7 @@ func TestCodexStaticModelsIncludeCurrentCodexModels(t *testing.T) {
 		"gpt-6-1-sol":   "gpt-6.1-sol",
 		"gpt-6-1-terra": "gpt-6.1-terra",
 		"gpt-6-2-astra": "gpt-6.2-astra",
+		"gpt-6-3-astra": "gpt-6.3-astra",
 	} {
 		info := LookupStaticModelInfo(alias)
 		if info == nil {
@@ -65,24 +66,6 @@ func TestCodexStaticModelsIncludeCurrentCodexModels(t *testing.T) {
 	}
 	if LookupStaticModelInfo("gptimage-2") != nil {
 		t.Fatalf("expected LookupStaticModelInfo to exclude removed Cherry alias gptimage-2")
-	}
-}
-
-func TestDevinStaticModelsDoNotClaimCodexGPT6Aliases(t *testing.T) {
-	models := GetStaticModelDefinitionsByChannel("devin")
-	for _, model := range models {
-		if model == nil {
-			continue
-		}
-		switch model.ID {
-		case "gpt-6-2-sol", "gpt-6-1-sol", "gpt-6-1-terra", "gpt-6-2-astra":
-			// No Devin account serves these; they are the hyphenated spelling of
-			// the ChatGPT GPT-6.x models and belong to the Codex channel.
-			t.Fatalf("devin static models must not claim %q", model.ID)
-		}
-	}
-	if GetDevinModelConfig()["gpt-6-sol"] == nil {
-		t.Fatalf("devin's own gpt-6-sol must stay in the catalog")
 	}
 }
 

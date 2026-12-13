@@ -195,6 +195,18 @@ func TestPricingResyncReachesModelsPricedThroughABaseID(t *testing.T) {
 	}
 }
 
+func TestPricingResyncReachesACodexCompatibilityAlias(t *testing.T) {
+	initPricingResyncTestDB(t)
+	logResyncRequest(t, "key-a", "gpt-6-3-astra", resyncTokens, time.Now().UTC().Add(-time.Minute))
+	// The catalog prices the dotted name the backend serves; the request log
+	// keeps the hyphenated spelling Codex Desktop sent.
+	priceModel(t, systemTenantID, "gpt-6.3-astra", 2, 10, 0.1)
+	job := runResync(t, systemTenantID, []string{"gpt-6.3-astra"}, PricingResyncFill)
+	if job.Changed != 1 || requestCosts(t, "gpt-6-3-astra")[0] == 0 {
+		t.Fatalf("alias not filled through its catalog model: %+v", job)
+	}
+}
+
 func TestPricingResyncTwiceChangesNothingTheSecondTime(t *testing.T) {
 	initPricingResyncTestDB(t)
 	logResyncRequest(t, "key-a", "twice-model", resyncTokens, time.Now().UTC().Add(-time.Minute))

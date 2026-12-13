@@ -244,6 +244,7 @@ func TestApplyOAuthModelAlias_BuiltInCodexHyphenatedGPT6(t *testing.T) {
 		"gpt-6-1-sol":   "gpt-6.1-sol",
 		"gpt-6-1-terra": "gpt-6.1-terra",
 		"gpt-6-2-astra": "gpt-6.2-astra",
+		"gpt-6-3-astra": "gpt-6.3-astra",
 	} {
 		if got := mgr.applyOAuthModelAlias(codex, alias); got != upstream {
 			t.Errorf("applyOAuthModelAlias(%q) = %q, want %q", alias, got, upstream)

@@ -41,6 +41,26 @@ func TestGPT6AstraCodexCapabilities(t *testing.T) {
 	}
 }
 
+func TestGPT63AstraCodexCompatibilityAlias(t *testing.T) {
+	capability, ok := GetCodexModelCapability("gpt-6-3-astra")
+	if !ok {
+		t.Fatal("GetCodexModelCapability(gpt-6-3-astra) not found")
+	}
+	if capability.CanonicalTarget != "gpt-6.3-astra" {
+		t.Fatalf("canonical target = %q, want gpt-6.3-astra", capability.CanonicalTarget)
+	}
+	if !capability.CompatibilityAlias || !capability.Unlisted {
+		t.Fatalf("gpt-6-3-astra must be an unlisted compatibility alias: %#v", capability)
+	}
+	if capability.ContextWindow != 1050000 || capability.MaxCompletionTokens != 128000 {
+		t.Fatalf("gpt-6-3-astra limits = (%d, %d), want (1050000, 128000)", capability.ContextWindow, capability.MaxCompletionTokens)
+	}
+	assertStringSlice(t, "gpt-6-3-astra wire levels", capability.RuntimeWireReasoningLevels, []string{"low", "medium", "high", "xhigh", "max"})
+	if !IsUnlistedCompatibilityAlias("gpt-6-3-astra") {
+		t.Fatal("gpt-6-3-astra must stay out of model lists")
+	}
+}
+
 func TestGPT6AstraStaticRegistryUsesWireLevels(t *testing.T) {
 	info := LookupStaticModelInfo("gpt-6-astra")
 	if info == nil || info.Thinking == nil {

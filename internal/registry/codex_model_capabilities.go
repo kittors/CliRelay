@@ -177,6 +177,20 @@ var codexModelCapabilities = map[string]CodexModelCapability{
 		CompatibilityAlias:         true,
 		Unlisted:                   true,
 	},
+	"gpt-6-3-astra": {
+		ModelID:                    "gpt-6-3-astra",
+		CanonicalTarget:            "gpt-6.3-astra",
+		DisplayName:                "GPT-6.3 Astra (Codex Desktop compatibility alias)",
+		Description:                "Compatibility alias for GPT-6.3 Astra under the hyphenated name Codex Desktop sends.",
+		ContextWindow:              1050000,
+		MaxContextWindow:           1050000,
+		MaxCompletionTokens:        128000,
+		DefaultReasoningLevel:      "medium",
+		CatalogReasoningLevels:     gpt6CatalogReasoningLevels,
+		RuntimeWireReasoningLevels: gpt6RuntimeWireReasoningLevels,
+		CompatibilityAlias:         true,
+		Unlisted:                   true,
+	},
 }
 
 // GetCodexModelCapability returns an isolated copy so callers cannot mutate the
@@ -189,6 +203,17 @@ func GetCodexModelCapability(modelID string) (CodexModelCapability, bool) {
 	capability.CatalogReasoningLevels = append([]string(nil), capability.CatalogReasoningLevels...)
 	capability.RuntimeWireReasoningLevels = append([]string(nil), capability.RuntimeWireReasoningLevels...)
 	return capability, true
+}
+
+// CodexModelCanonicalTarget returns the catalog model a Codex compatibility
+// alias runs on. Request logs keep the spelling the client sent, while pricing
+// and other model-keyed data live under the catalog name.
+func CodexModelCanonicalTarget(modelID string) (string, bool) {
+	capability, ok := codexModelCapabilities[strings.ToLower(strings.TrimSpace(modelID))]
+	if !ok || !capability.CompatibilityAlias {
+		return "", false
+	}
+	return capability.CanonicalTarget, true
 }
 
 // IsUnlistedCompatibilityAlias reports whether modelID is a compatibility alias
@@ -232,6 +257,6 @@ func getGPT56ModelDefinitions() []*ModelInfo {
 func getGPT6ModelDefinitions() []*ModelInfo {
 	return codexCapabilityModelDefinitions(
 		"gpt-6-astra", "gpt-6-astra-pro",
-		"gpt-6-2-sol", "gpt-6-1-sol", "gpt-6-1-terra", "gpt-6-2-astra",
+		"gpt-6-2-sol", "gpt-6-1-sol", "gpt-6-1-terra", "gpt-6-2-astra", "gpt-6-3-astra",
 	)
 }

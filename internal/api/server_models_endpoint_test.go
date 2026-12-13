@@ -452,6 +452,28 @@ func TestEnrichOpenAIModelsWithCatalogInheritsPrefixedPricing(t *testing.T) {
 	}
 }
 
+func TestFilterOutUnlistedCompatAliases(t *testing.T) {
+	models := []map[string]interface{}{
+		{"id": "gpt-6.2-sol"},
+		{"id": "gpt-6.3-astra"},
+		{"id": "gpt-6-2-sol"},
+		{"id": "gpt-6-1-sol"},
+		{"id": "gpt-6-1-terra"},
+		{"id": "gpt-6-2-astra"},
+		{"id": "gpt-6-3-astra"},
+		{"id": "gpt-5.6"},
+		{"id": "gpt-5.6-ultra"},
+		{"id": "codex-auto-review"},
+		{"id": "claude-sonnet-4-5"},
+	}
+
+	got := modelIDs(filterOutUnlistedCompatAliases(models))
+	want := []string{"gpt-6.2-sol", "gpt-6.3-astra", "gpt-5.6", "gpt-5.6-ultra", "codex-auto-review", "claude-sonnet-4-5"}
+	if !sameStrings(got, want) {
+		t.Fatalf("model ids = %#v, want %#v", got, want)
+	}
+}
+
 func modelIDs(models []map[string]interface{}) []string {
 	ids := make([]string, 0, len(models))
 	for _, model := range models {

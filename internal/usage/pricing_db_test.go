@@ -404,6 +404,25 @@ func TestCalculateCostVariantPreservesExactCustomPricing(t *testing.T) {
 	}
 }
 
+func TestCalculateCostPricesACodexCompatibilityAliasAsItsCatalogModel(t *testing.T) {
+	initModelConfigTestDB(t)
+
+	if err := UpsertModelConfig(ModelConfigRow{
+		ModelID:               "gpt-6.3-astra",
+		Enabled:               true,
+		PricingMode:           "token",
+		InputPricePerMillion:  2,
+		OutputPricePerMillion: 10,
+	}); err != nil {
+		t.Fatalf("UpsertModelConfig() error = %v", err)
+	}
+
+	cost := CalculateCostV2("gpt-6-3-astra", TokenStats{InputTokens: 1_000_000, OutputTokens: 1_000_000})
+	if cost != 12 {
+		t.Fatalf("alias cost = %v, want the catalog model's 12", cost)
+	}
+}
+
 func TestCalculateCostInheritedPricingRespectsExactDisabled(t *testing.T) {
 	initModelConfigTestDB(t)
 
