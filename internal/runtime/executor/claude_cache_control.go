@@ -2,11 +2,31 @@ package executor
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
+
+const defaultClaudeCacheTTL = 5 * time.Minute
+
+// parseCacheControlTTL returns the effective lifetime of a cache_control block.
+// Anthropic treats omitted ttl as 5m. ok is false for unrecognized non-empty values.
+func parseCacheControlTTL(cc gjson.Result) (time.Duration, bool) {
+	if !cc.IsObject() {
+		return 0, false
+	}
+	raw := strings.TrimSpace(cc.Get("ttl").String())
+	if raw == "" {
+		return defaultClaudeCacheTTL, true
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return d, true
+	}
+	return 0, false
+}
 
 // ensureCacheControl injects cache_control breakpoints into the payload for optimal prompt caching.
 // According to Anthropic's documentation, cache prefixes are created in order: tools -> system -> messages.
@@ -38,14 +58,18 @@ func applyClaudeCacheControl(payload []byte) []byte {
 }
 
 // countClientCacheControls counts breakpoints placed by the client, leaving out
-// the one the identity fingerprint adds to its own system block.
+// the default 5m breakpoint the identity fingerprint adds to its own system block.
+// An identity block with an extended TTL (e.g. ttl="1h") came from the client and
+// counts as client-managed so auto-caching does not inject 5m breakpoints before it.
 func countClientCacheControls(payload []byte) int {
 	count := countCacheControls(payload)
 	system := gjson.GetBytes(payload, "system")
 	if system.IsArray() {
 		system.ForEach(func(_, item gjson.Result) bool {
-			if item.Get("cache_control").Exists() && isClaudeIdentityBlock(item) {
-				count--
+			if cc := item.Get("cache_control"); cc.Exists() && isClaudeIdentityBlock(item) {
+				if ttl, ok := parseCacheControlTTL(cc); ok && ttl <= defaultClaudeCacheTTL {
+					count--
+				}
 			}
 			return true
 		})
@@ -103,14 +127,81 @@ func countCacheControls(payload []byte) int {
 	return count
 }
 
+// dropIncompatibleIdentityCacheControls removes cache_control from the
+// gateway-owned identity block when a subsequent breakpoint uses a longer TTL
+// (for example ttl="1h" after the injected 5m identity block). Anthropic
+// processes breakpoints in tools -> system -> messages order (with automatic
+// top-level cache_control last) and rejects any ttl="1h" block after ttl="5m".
+func dropIncompatibleIdentityCacheControls(payload []byte) []byte {
+	system := gjson.GetBytes(payload, "system")
+	if !system.IsArray() {
+		return payload
+	}
+
+	var maxLaterTTL time.Duration
+	updateMax := func(cc gjson.Result) {
+		if ttl, ok := parseCacheControlTTL(cc); ok && ttl > maxLaterTTL {
+			maxLaterTTL = ttl
+		}
+	}
+
+	if top := gjson.GetBytes(payload, "cache_control"); top.Exists() {
+		updateMax(top)
+	}
+	gjson.GetBytes(payload, "messages").ForEach(func(_, msg gjson.Result) bool {
+		content := msg.Get("content")
+		if content.IsArray() {
+			content.ForEach(func(_, item gjson.Result) bool {
+				if cc := item.Get("cache_control"); cc.Exists() {
+					updateMax(cc)
+				}
+				return true
+			})
+		}
+		return true
+	})
+
+	items := system.Array()
+	var dropPaths []string
+	for i := len(items) - 1; i >= 0; i-- {
+		cc := items[i].Get("cache_control")
+		if !cc.Exists() {
+			continue
+		}
+		ttl, ok := parseCacheControlTTL(cc)
+		if !ok {
+			continue
+		}
+		if isClaudeIdentityBlock(items[i]) && maxLaterTTL > ttl {
+			dropPaths = append(dropPaths, fmt.Sprintf("system.%d.cache_control", i))
+			continue
+		}
+		if ttl > maxLaterTTL {
+			maxLaterTTL = ttl
+		}
+	}
+
+	for _, path := range dropPaths {
+		next, err := sjson.DeleteBytes(payload, path)
+		if err != nil {
+			log.Warnf("failed to remove incompatible Claude identity cache_control: %v", err)
+			continue
+		}
+		payload = next
+	}
+	return payload
+}
+
 // limitClaudeCacheControls runs at the common send boundary, including retries,
 // count_tokens and credentials opting out of mimicry. The automatic top-level
-// breakpoint also needs a slot. Remove our short identity anchor first; only
+// breakpoint also needs a slot. Remove our short identity anchor when it
+// conflicts with a later longer TTL or exceeds the 4-breakpoint budget; only
 // an already-overfull client request loses its oldest message anchors, then
 // tool anchors, then system anchors. Content and the client's automatic mode
 // are preserved. A valid budget is returned byte for byte.
 func limitClaudeCacheControls(payload []byte) []byte {
 	const maxBreakpoints = 4
+	payload = dropIncompatibleIdentityCacheControls(payload)
 	identity, tools, system, messages := claudeCacheControlPaths(payload)
 	excess := len(identity) + len(tools) + len(system) + len(messages) - maxBreakpoints
 	if gjson.GetBytes(payload, "cache_control").Exists() {
