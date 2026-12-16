@@ -250,6 +250,19 @@ func enrichOpenAIModelsWithCatalog(tenantID string, models []map[string]interfac
 			if len(row.OutputModalities) > 0 {
 				model["output_modalities"] = append([]string(nil), row.OutputModalities...)
 			}
+			// Catalog context/completion limits follow the same never-overwrite
+			// contract as the static capabilities pass: the registry may already
+			// have published values, and an operator-curated row fills the gaps.
+			if row.ContextLength > 0 {
+				if _, exists := model["context_length"]; !exists {
+					model["context_length"] = row.ContextLength
+				}
+			}
+			if row.MaxCompletionTokens > 0 {
+				if _, exists := model["max_completion_tokens"]; !exists {
+					model["max_completion_tokens"] = row.MaxCompletionTokens
+				}
+			}
 			supportsVision := false
 			for _, modality := range row.InputModalities {
 				if strings.EqualFold(strings.TrimSpace(modality), "image") {
