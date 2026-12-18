@@ -136,3 +136,41 @@ func TestPublicAgentConfigLinkFiltersRestrictedAndDisabledKeys(t *testing.T) {
 		t.Fatalf("disabled key response = %+v", disabled)
 	}
 }
+
+func TestPublicAgentConfigLinkEncryptsAPIKeyWithPassword(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	setupPermissionProfilesTestDB(t)
+	const apiKey = "sk-agentconfig-encrypted"
+	if err := usage.UpsertAPIKey(usage.APIKeyRow{
+		ID:            "key-agentconfig-encrypted",
+		Key:           apiKey,
+		Name:          "Encrypted key",
+		AllowedModels: []string{"gpt-5.4"},
+	}); err != nil {
+		t.Fatalf("UpsertAPIKey: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/public/agentconfig",
+		bytes.NewReader([]byte(`{"api_key":"`+apiKey+`","label":"Encrypted","password":"backup-pass"}`)))
+	c.Request.RemoteAddr = "127.0.0.1:1234"
+	c.Request.Host = "relay.example.com"
+	c.Request.Header.Set("Content-Type", "application/json")
+	h := NewHandler(&config.Config{}, "", nil)
+	h.GetPublicAgentConfigLink(c)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var got agentConfigResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	envelope := decodeAgentConfigLink(t, got.URL)
+	if envelope["trust"] != "self" {
+		t.Fatalf("trust = %v, want self", envelope["trust"])
+	}
+	payload, _ := envelope["payload"].(map[string]any)
+	if payload["alg"] != "PBKDF2-SHA256-AES-256-GCM" {
+		t.Fatalf("payload = %#v", payload)
+	}
+}

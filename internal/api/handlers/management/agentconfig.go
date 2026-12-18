@@ -18,11 +18,12 @@ import (
 const agentConfigProvider = "clirelay"
 
 type agentConfigRequest struct {
-	APIKey  string   `json:"api_key"`
-	ID      string   `json:"id"`
-	Label   string   `json:"label"`
-	BaseURL string   `json:"base_url"`
-	Models  []string `json:"models"`
+	APIKey   string   `json:"api_key"`
+	ID       string   `json:"id"`
+	Label    string   `json:"label"`
+	BaseURL  string   `json:"base_url"`
+	Models   []string `json:"models"`
+	Password string   `json:"password"`
 }
 
 type agentConfigResponse struct {
@@ -43,7 +44,7 @@ type agentConfigResponse struct {
 	ErrorMessage string          `json:"error_message,omitempty"`
 }
 
-func (h *Handler) agentConfigForEntry(c *gin.Context, entry *usage.APIKeyRow, label, baseURL string, models []string) (agentConfigResponse, error) {
+func (h *Handler) agentConfigForEntry(c *gin.Context, entry *usage.APIKeyRow, label, baseURL string, models []string, password string) (agentConfigResponse, error) {
 	if baseURL == "" {
 		baseURL = billingBaseURLFromRequest(c)
 	}
@@ -57,13 +58,18 @@ func (h *Handler) agentConfigForEntry(c *gin.Context, entry *usage.APIKeyRow, la
 	if label == "" {
 		label = "CliRelay"
 	}
-	result, err := agentconfig.Build(agentconfig.Options{
+	options := agentconfig.Options{
 		Provider: agentConfigProvider,
 		Source:   agentConfigProvider,
 		Label:    label,
 		BaseURL:  baseURL,
 		Models:   effectiveModels,
-	})
+		Password: password,
+	}
+	if password != "" && entry != nil {
+		options.APIKey = entry.Key
+	}
+	result, err := agentconfig.Build(options)
 	if err != nil {
 		return agentConfigResponse{}, err
 	}
@@ -94,6 +100,13 @@ func writeAgentConfigError(c *gin.Context, err error) {
 			"error":         "invalid_agentconfig_request",
 			"error_code":    "invalid_agentconfig_request",
 			"error_message": "Gateway address is missing",
+		})
+	case errors.Is(err, agentconfig.ErrMissingPassword):
+		c.JSON(http.StatusBadRequest, gin.H{
+			"ok":            false,
+			"error":         "agentconfig_password_required",
+			"error_code":    "agentconfig_password_required",
+			"error_message": "A password is required to export credentials",
 		})
 	case errors.Is(err, agentconfig.ErrTooLarge):
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{
@@ -147,7 +160,7 @@ func (h *Handler) GetAgentConfigLink(c *gin.Context) {
 	}
 	profiles := usage.ListAPIKeyPermissionProfilesForTenant(tenantID)
 	effective := usage.EffectiveAPIKeyRowWithProfiles(*entry, profiles)
-	response, err := h.agentConfigForEntry(c, &effective, req.Label, req.BaseURL, req.Models)
+	response, err := h.agentConfigForEntry(c, &effective, req.Label, req.BaseURL, req.Models, req.Password)
 	if err != nil {
 		writeAgentConfigError(c, err)
 		return
@@ -217,7 +230,7 @@ func (h *Handler) GetPublicAgentConfigLink(c *gin.Context) {
 		})
 		return
 	}
-	response, err := h.agentConfigForEntry(c, &effective, req.Label, req.BaseURL, req.Models)
+	response, err := h.agentConfigForEntry(c, &effective, req.Label, req.BaseURL, req.Models, req.Password)
 	if err != nil {
 		writeAgentConfigError(c, err)
 		return
