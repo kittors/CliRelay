@@ -72,8 +72,23 @@ func TestGetAgentConfigLinkUsesKeyRestrictionsAndGatewayOrigin(t *testing.T) {
 		t.Fatalf("api_key should be masked, got %q", got.APIKey)
 	}
 	envelope := decodeAgentConfigLink(t, got.URL)
-	if envelope["trust"] != "shared" || envelope["src"] != "clirelay" || envelope["label"] != "Desk key" {
+	if envelope["trust"] != "self" || envelope["src"] != "clirelay" || envelope["label"] != "Desk key" {
 		t.Fatalf("envelope = %#v", envelope)
+	}
+	payload, _ := envelope["payload"].(map[string]any)
+	ct, _ := payload["ct"].(string)
+	secretBytes, err := base64.StdEncoding.DecodeString(ct)
+	if err != nil {
+		t.Fatalf("decode ct: %v", err)
+	}
+	var secret struct {
+		Secrets map[string]map[string]string `json:"secrets"`
+	}
+	if err := json.Unmarshal(secretBytes, &secret); err != nil {
+		t.Fatalf("unmarshal secret: %v", err)
+	}
+	if secret.Secrets["clirelay"]["apiKey"] != apiKey {
+		t.Fatalf("secrets = %#v", secret.Secrets)
 	}
 }
 
@@ -137,14 +152,14 @@ func TestPublicAgentConfigLinkFiltersRestrictedAndDisabledKeys(t *testing.T) {
 	}
 }
 
-func TestPublicAgentConfigLinkEncryptsAPIKeyWithPassword(t *testing.T) {
+func TestPublicAgentConfigLinkIncludesAPIKey(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setupPermissionProfilesTestDB(t)
-	const apiKey = "sk-agentconfig-encrypted"
+	const apiKey = "sk-agentconfig-direct"
 	if err := usage.UpsertAPIKey(usage.APIKeyRow{
-		ID:            "key-agentconfig-encrypted",
+		ID:            "key-agentconfig-direct",
 		Key:           apiKey,
-		Name:          "Encrypted key",
+		Name:          "Direct key",
 		AllowedModels: []string{"gpt-5.4"},
 	}); err != nil {
 		t.Fatalf("UpsertAPIKey: %v", err)
@@ -152,7 +167,7 @@ func TestPublicAgentConfigLinkEncryptsAPIKeyWithPassword(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/public/agentconfig",
-		bytes.NewReader([]byte(`{"api_key":"`+apiKey+`","label":"Encrypted","password":"backup-pass"}`)))
+		bytes.NewReader([]byte(`{"api_key":"`+apiKey+`","label":"Direct"}`)))
 	c.Request.RemoteAddr = "127.0.0.1:1234"
 	c.Request.Host = "relay.example.com"
 	c.Request.Header.Set("Content-Type", "application/json")
@@ -170,7 +185,21 @@ func TestPublicAgentConfigLinkEncryptsAPIKeyWithPassword(t *testing.T) {
 		t.Fatalf("trust = %v, want self", envelope["trust"])
 	}
 	payload, _ := envelope["payload"].(map[string]any)
-	if payload["alg"] != "PBKDF2-SHA256-AES-256-GCM" {
+	if payload["alg"] != "none" {
 		t.Fatalf("payload = %#v", payload)
+	}
+	ct, _ := payload["ct"].(string)
+	secretBytes, err := base64.StdEncoding.DecodeString(ct)
+	if err != nil {
+		t.Fatalf("decode ct: %v", err)
+	}
+	var secret struct {
+		Secrets map[string]map[string]string `json:"secrets"`
+	}
+	if err := json.Unmarshal(secretBytes, &secret); err != nil {
+		t.Fatalf("unmarshal secret: %v", err)
+	}
+	if secret.Secrets["clirelay"]["apiKey"] != apiKey {
+		t.Fatalf("secrets = %#v", secret.Secrets)
 	}
 }

@@ -18,12 +18,11 @@ import (
 const agentConfigProvider = "clirelay"
 
 type agentConfigRequest struct {
-	APIKey   string   `json:"api_key"`
-	ID       string   `json:"id"`
-	Label    string   `json:"label"`
-	BaseURL  string   `json:"base_url"`
-	Models   []string `json:"models"`
-	Password string   `json:"password"`
+	APIKey  string   `json:"api_key"`
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	BaseURL string   `json:"base_url"`
+	Models  []string `json:"models"`
 }
 
 type agentConfigResponse struct {
@@ -44,7 +43,7 @@ type agentConfigResponse struct {
 	ErrorMessage string          `json:"error_message,omitempty"`
 }
 
-func (h *Handler) agentConfigForEntry(c *gin.Context, entry *usage.APIKeyRow, label, baseURL string, models []string, password string) (agentConfigResponse, error) {
+func (h *Handler) agentConfigForEntry(c *gin.Context, entry *usage.APIKeyRow, label, baseURL string, models []string) (agentConfigResponse, error) {
 	if baseURL == "" {
 		baseURL = billingBaseURLFromRequest(c)
 	}
@@ -64,9 +63,8 @@ func (h *Handler) agentConfigForEntry(c *gin.Context, entry *usage.APIKeyRow, la
 		Label:    label,
 		BaseURL:  baseURL,
 		Models:   effectiveModels,
-		Password: password,
 	}
-	if password != "" && entry != nil {
+	if entry != nil {
 		options.APIKey = entry.Key
 	}
 	result, err := agentconfig.Build(options)
@@ -101,13 +99,6 @@ func writeAgentConfigError(c *gin.Context, err error) {
 			"error_code":    "invalid_agentconfig_request",
 			"error_message": "Gateway address is missing",
 		})
-	case errors.Is(err, agentconfig.ErrMissingPassword):
-		c.JSON(http.StatusBadRequest, gin.H{
-			"ok":            false,
-			"error":         "agentconfig_password_required",
-			"error_code":    "agentconfig_password_required",
-			"error_message": "A password is required to export credentials",
-		})
 	case errors.Is(err, agentconfig.ErrTooLarge):
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{
 			"ok":            false,
@@ -120,7 +111,7 @@ func writeAgentConfigError(c *gin.Context, err error) {
 	}
 }
 
-// GetAgentConfigLink returns a shared AgentConfig deep link and .acfg bundle
+// GetAgentConfigLink returns an AgentConfig deep link and .acfg bundle carrying the API key
 // for one management API key entry.
 func (h *Handler) GetAgentConfigLink(c *gin.Context) {
 	var req agentConfigRequest
@@ -160,7 +151,7 @@ func (h *Handler) GetAgentConfigLink(c *gin.Context) {
 	}
 	profiles := usage.ListAPIKeyPermissionProfilesForTenant(tenantID)
 	effective := usage.EffectiveAPIKeyRowWithProfiles(*entry, profiles)
-	response, err := h.agentConfigForEntry(c, &effective, req.Label, req.BaseURL, req.Models, req.Password)
+	response, err := h.agentConfigForEntry(c, &effective, req.Label, req.BaseURL, req.Models)
 	if err != nil {
 		writeAgentConfigError(c, err)
 		return
@@ -230,7 +221,7 @@ func (h *Handler) GetPublicAgentConfigLink(c *gin.Context) {
 		})
 		return
 	}
-	response, err := h.agentConfigForEntry(c, &effective, req.Label, req.BaseURL, req.Models, req.Password)
+	response, err := h.agentConfigForEntry(c, &effective, req.Label, req.BaseURL, req.Models)
 	if err != nil {
 		writeAgentConfigError(c, err)
 		return
