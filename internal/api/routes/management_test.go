@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 442; got != want {
+	if got, want := len(routes), 444; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -87,6 +87,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		"POST /v0/management/alerts/test",
 		"GET /v0/management/alerts/events",
 		"POST /v0/management/api-call",
+		"POST /v0/management/agentconfig",
 		"PATCH /v0/management/api-key-entries",
 		"GET /v0/management/end-users/:id/daily-spending/reset-history",
 		"POST /v0/management/end-users/:id/api-keys/:key_id/daily-spending/reset",
@@ -659,6 +660,7 @@ func expectedManagementRoutes() []string {
 		"PATCH /v0/management/usage-statistics-enabled",
 		"PATCH /v0/management/vertex-api-key",
 		"PATCH /v0/management/ws-auth",
+		"POST /v0/management/agentconfig",
 		"POST /v0/management/api-call",
 		"POST /v0/management/content-moderation/profiles",
 		"POST /v0/management/content-moderation/profiles/:id/test",
@@ -696,6 +698,7 @@ func expectedManagementRoutes() []string {
 		"POST /v0/management/proxy-pool/check",
 		"POST /v0/management/proxy-pool/:id/adopt",
 		"POST /v0/management/public/ccswitch-import-configs",
+		"POST /v0/management/public/agentconfig",
 		"POST /v0/management/public/usage",
 		"POST /v0/management/public/usage/chart-data",
 		"POST /v0/management/public/usage/logs",

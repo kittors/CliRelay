@@ -261,6 +261,36 @@ func (c *Client) GetAPIKeys() ([]string, error) {
 	return result, nil
 }
 
+// GetAgentConfigLink asks the server for a shared AgentConfig deep link for one API key.
+func (c *Client) GetAgentConfigLink(apiKey string) (string, error) {
+	body, err := json.Marshal(map[string]string{"api_key": apiKey})
+	if err != nil {
+		return "", err
+	}
+	data, code, err := c.doRequest(http.MethodPost, "/v0/management/agentconfig", strings.NewReader(string(body)))
+	if err != nil {
+		return "", err
+	}
+	if code >= 400 {
+		return "", fmt.Errorf("HTTP %d: %s", code, strings.TrimSpace(string(data)))
+	}
+	var response struct {
+		URL  string `json:"url"`
+		Link string `json:"link"`
+	}
+	if err := json.Unmarshal(data, &response); err != nil {
+		return "", err
+	}
+	link := strings.TrimSpace(response.URL)
+	if link == "" {
+		link = strings.TrimSpace(response.Link)
+	}
+	if link == "" {
+		return "", fmt.Errorf("AgentConfig link is empty")
+	}
+	return link, nil
+}
+
 // AddAPIKey adds a new API key by sending old=nil, new=key which appends.
 func (c *Client) AddAPIKey(key string) error {
 	body := map[string]any{"old": nil, "new": key}

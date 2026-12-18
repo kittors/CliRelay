@@ -564,7 +564,8 @@ func isTenantScopedManagementPath(path string) bool {
 		strings.HasPrefix(relative, "/oauth-import/"),
 		relative == "/get-auth-status":
 		return true
-	case strings.HasPrefix(relative, "/api-keys"),
+	case relative == "/agentconfig",
+		strings.HasPrefix(relative, "/api-keys"),
 		strings.HasPrefix(relative, "/api-key-entries"),
 		strings.HasPrefix(relative, "/api-key-permission-profiles"),
 		// Portal end-user accounts + per-user API keys (tenant business data).

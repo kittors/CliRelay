@@ -8,6 +8,7 @@ import (
 func registerManagementAPIKeyRoutes(group *gin.RouterGroup, h *managementhandlers.Handler) {
 	keys := h.ProviderKeys()
 	group.GET("/api-keys", h.GetAPIKeys)
+	group.POST("/agentconfig", h.GetAgentConfigLink)
 	group.PUT("/api-keys", h.PutAPIKeys)
 	group.PATCH("/api-keys", h.PatchAPIKeys)
 	group.DELETE("/api-keys", h.DeleteAPIKeys)
