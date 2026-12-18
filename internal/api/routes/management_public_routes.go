@@ -26,6 +26,7 @@ func registerPublicManagementRoutes(engine *gin.Engine, h *managementhandlers.Ha
 		pub.POST("/usage", h.GetPublicUsageByAPIKey)
 		pub.GET("/ccswitch-import-configs", h.GetPublicCcSwitchImportConfigs)
 		pub.POST("/ccswitch-import-configs", h.GetPublicCcSwitchImportConfigs)
+		pub.POST("/agentconfig", h.GetPublicAgentConfigLink)
 		pub.GET("/usage/logs", usageLogs.GetPublicUsageLogs)
 		pub.POST("/usage/logs", usageLogs.GetPublicUsageLogs)
 		pub.GET("/usage/logs/:id/content", usageLogs.GetPublicLogContent)
