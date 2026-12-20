@@ -10,6 +10,9 @@ import (
 // RequestedModelMetadataKey stores the client-requested model name in Options.Metadata.
 const RequestedModelMetadataKey = "requested_model"
 
+// VirtualModelMemberMetadataKey marks execution of a selected virtual-model member.
+const VirtualModelMemberMetadataKey = "virtual_model_member"
+
 const (
 	// TenantMetadataKey carries the trusted tenant selected during API key authentication.
 	TenantMetadataKey = "tenant_id"

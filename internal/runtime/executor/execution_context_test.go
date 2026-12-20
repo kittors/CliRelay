@@ -369,3 +369,34 @@ func TestUpstreamRecorderCapturesAuthMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestExecutionContextVirtualModelResponsesUsesRoutedModel(t *testing.T) {
+	payload := []byte(`{"model":"coding","input":"hello"}`)
+	original := []byte(`{"model":"coding","input":"original prompt"}`)
+	for _, routed := range []bool{false, true} {
+		for _, stream := range []bool{false, true} {
+			context := newExecutionContext(context.Background(), "openai-compatibility", &config.Config{}, nil,
+				cliproxyexecutor.Request{Model: "upstream-coding-model", Payload: payload},
+				cliproxyexecutor.Options{
+					Stream:          stream,
+					SourceFormat:    sdktranslator.FormatOpenAIResponse,
+					OriginalRequest: original,
+					Metadata:        map[string]any{cliproxyexecutor.VirtualModelMemberMetadataKey: routed},
+				},
+				ExecutionOptions{TargetFormat: sdktranslator.FormatOpenAIResponse, TranslateAsStream: stream},
+			)
+			got, gotOriginal := context.TranslateRequestPair(payload)
+			want := "coding"
+			if routed {
+				want = "upstream-coding-model"
+			}
+			if gjson.GetBytes(got, "model").String() != want || gjson.GetBytes(gotOriginal, "model").String() != want {
+				t.Fatalf("routed=%v stream=%v: want %q in each payload; got %s and %s", routed, stream, want, got, gotOriginal)
+			}
+			if gjson.GetBytes(got, "input").String() != "hello" || gjson.GetBytes(gotOriginal, "input").String() != "original prompt" ||
+				gjson.GetBytes(context.OriginalPayload, "model").String() != "coding" {
+				t.Fatal("translation mutated original payload or prompt text")
+			}
+		}
+	}
+}

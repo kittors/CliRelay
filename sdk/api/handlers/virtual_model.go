@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	coreexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/routetrace"
 	sdkrouting "github.com/router-for-me/CLIProxyAPI/v6/sdk/routing"
 )
@@ -387,6 +388,7 @@ func executionMetadata(ctx context.Context) map[string]any {
 	if shared == nil {
 		return meta
 	}
+	meta[coreexecutor.VirtualModelMemberMetadataKey] = true
 	shared.mu.Lock()
 	defer shared.mu.Unlock()
 	if shared.first == nil {
