@@ -19,6 +19,9 @@ func (h *BaseAPIHandler) ExecuteWithAuthManager(ctx context.Context, handlerType
 	if plan == nil {
 		return h.executeModel(ctx, handlerType, modelName, rawJSON, alt)
 	}
+	plan = plan.forRequest(func() bool {
+		return alt == "" && virtualModelTextRequest(handlerType, rawJSON)
+	})
 	return h.executeVirtualModel(ctx, plan, func(ctx context.Context, model string) ([]byte, http.Header, *StreamErrorMessage) {
 		return h.executeModel(ctx, handlerType, model, rawJSON, alt)
 	})
@@ -31,6 +34,7 @@ func (h *BaseAPIHandler) ExecuteCountWithAuthManager(ctx context.Context, handle
 	if plan == nil {
 		return h.executeCountModel(ctx, handlerType, modelName, rawJSON, alt)
 	}
+	plan = plan.forRequest(nil)
 	return h.executeVirtualModel(ctx, plan, func(ctx context.Context, model string) ([]byte, http.Header, *StreamErrorMessage) {
 		return h.executeCountModel(ctx, handlerType, model, rawJSON, alt)
 	})
@@ -68,7 +72,7 @@ func (h *BaseAPIHandler) executeVirtualModel(
 // takes over before the first byte cannot change them: the protocol handler
 // sends them as soon as this returns. The route trace records the change.
 func (h *BaseAPIHandler) startVirtualModelStream(ctx context.Context, waits *streamStartWaits, guard *replyGuard, plan *VirtualModelPlan, handlerType string, rawJSON []byte, alt string) (<-chan []byte, http.Header, <-chan *StreamErrorMessage, *StreamErrorMessage) {
-	run := h.newVirtualModelRun(ctx, plan, true)
+	run := h.newVirtualModelRun(ctx, plan.forRequest(nil), true)
 	begin := func() (*startedStream, virtualModelTry, *StreamErrorMessage) {
 		for {
 			try, ok := run.nextTry()

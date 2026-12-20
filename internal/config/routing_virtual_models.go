@@ -63,6 +63,8 @@ type VirtualModelMember struct {
 	// Weight is the member's share of first picks under the weighted strategy.
 	// A member with weight 0 is only ever tried after another one failed.
 	Weight int `yaml:"weight,omitempty" json:"weight,omitempty"`
+	// TextOnly restricts the member to non-streaming text inference without tools.
+	TextOnly bool `yaml:"text-only,omitempty" json:"text-only,omitempty"`
 }
 
 // Weighted reports whether the virtual model picks its first member by weight.
