@@ -119,6 +119,9 @@ func (e *CodexExecutor) beginCodexImageFilesTurn(execCtx *ExecutionContext, http
 	if !e.cfg.CodexImageFilesEnabledForKey(apiKeyFromContext(execCtx.Context)) {
 		return nil
 	}
+	// Clear any prior attempt's record once the feature applies to this caller
+	// so switching from an OAuth account to an ineligible account leaves no stale stats.
+	attachCodexImageFilesRecord(execCtx.Context, nil)
 	if !isCodexOAuthAdmissionAuth(execCtx.Auth) {
 		return nil
 	}

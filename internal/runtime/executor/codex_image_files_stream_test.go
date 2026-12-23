@@ -128,3 +128,46 @@ func TestCodexImageFilesE2E_HTTPStreamFailureRejection(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexImageFilesE2E_ClearsRecordOnAuthSwitch(t *testing.T) {
+	up := newImageFilesE2EUpstream(t, []string{incReplyText1}, []string{incReplyText2})
+	execOn, _ := newImageFilesE2EExecutor(t,
+		config.CodexUpstreamIncrementalConfig{Mode: config.CodexUpstreamIncrementalOff},
+		config.CodexImageFilesConfig{Enabled: true, MinImageKB: 32},
+	)
+	execOff, _ := newImageFilesE2EExecutor(t,
+		config.CodexUpstreamIncrementalConfig{Mode: config.CodexUpstreamIncrementalOff},
+		config.CodexImageFilesConfig{Enabled: false},
+	)
+	imgA := randomImageDataURL(95, 36<<10)
+	u1 := fmt.Sprintf(`{"type":"message","role":"user","content":[{"type":"input_image","image_url":"%s"}]}`, imgA)
+
+	oauthAuth := up.auth("auth-oauth-switch", "acct-oauth-switch")
+	apiAuth := up.auth("auth-api-switch", "acct-api-switch")
+	apiAuth.Attributes["api_key"] = "upstream-api-key"
+
+	ctx, ginCtx := e2eCtxWithGin("")
+	if _, err := runResponsesTurnE2E(t, execOn, ctx, oauthAuth, "conv-switch-1", false, u1); err != nil {
+		t.Fatalf("oauth turn error = %v", err)
+	}
+	waitImagePoolIdle(t, execOn.imageFiles)
+	if got := codexImageFilesRecordFromContext(ginCtx); len(got) == 0 {
+		t.Fatal("expected codex_image_files record after OAuth turn")
+	}
+
+	// Feature disabled must leave the context untouched.
+	if _, err := runResponsesTurnE2E(t, execOff, ctx, apiAuth, "conv-switch-off", false, u1); err != nil {
+		t.Fatalf("disabled turn error = %v", err)
+	}
+	if got := codexImageFilesRecordFromContext(ginCtx); len(got) == 0 {
+		t.Fatal("disabled feature must not clear existing codex_image_files record")
+	}
+
+	// Feature enabled switching from OAuth to API key must clear the stale record.
+	if _, err := runResponsesTurnE2E(t, execOn, ctx, apiAuth, "conv-switch-2", false, u1); err != nil {
+		t.Fatalf("api key turn error = %v", err)
+	}
+	if got := codexImageFilesRecordFromContext(ginCtx); got != nil {
+		t.Fatalf("expected cleared codex_image_files record after switching to API key, got %+v", got)
+	}
+}
