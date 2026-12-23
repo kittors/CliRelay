@@ -43,6 +43,19 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if oldCfg.CodexUpstreamIncrementalConnMaxTurns() != newCfg.CodexUpstreamIncrementalConnMaxTurns() {
 		changes = append(changes, fmt.Sprintf("codex-upstream-incremental.conn-max-turns: %d -> %d", oldCfg.CodexUpstreamIncrementalConnMaxTurns(), newCfg.CodexUpstreamIncrementalConnMaxTurns()))
 	}
+	if oldCfg.CodexImageFiles.Enabled != newCfg.CodexImageFiles.Enabled {
+		changes = append(changes, fmt.Sprintf("codex-image-files.enabled: %t -> %t", oldCfg.CodexImageFiles.Enabled, newCfg.CodexImageFiles.Enabled))
+	}
+	if len(oldCfg.CodexImageFiles.AllowKeys) != len(newCfg.CodexImageFiles.AllowKeys) {
+		// Counts only: the entries may be keys themselves.
+		changes = append(changes, fmt.Sprintf("codex-image-files.allow-keys: %d -> %d entries", len(oldCfg.CodexImageFiles.AllowKeys), len(newCfg.CodexImageFiles.AllowKeys)))
+	}
+	if oldCfg.CodexImageFilesMinBytes() != newCfg.CodexImageFilesMinBytes() {
+		changes = append(changes, fmt.Sprintf("codex-image-files.min-image-kb: %d -> %d", oldCfg.CodexImageFilesMinBytes()>>10, newCfg.CodexImageFilesMinBytes()>>10))
+	}
+	if oldCfg.CodexImageFilesMaxUploadsPerHour() != newCfg.CodexImageFilesMaxUploadsPerHour() {
+		changes = append(changes, fmt.Sprintf("codex-image-files.max-uploads-per-hour: %d -> %d", oldCfg.CodexImageFilesMaxUploadsPerHour(), newCfg.CodexImageFilesMaxUploadsPerHour()))
+	}
 	if oldCfg.ResponsesWebsocketEnabled() != newCfg.ResponsesWebsocketEnabled() {
 		changes = append(changes, fmt.Sprintf("responses-websocket.disabled: %t -> %t", !oldCfg.ResponsesWebsocketEnabled(), !newCfg.ResponsesWebsocketEnabled()))
 	}
