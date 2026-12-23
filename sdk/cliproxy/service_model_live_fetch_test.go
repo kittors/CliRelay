@@ -487,7 +487,6 @@ func TestRemovedCredentialForgetsItsList(t *testing.T) {
 func TestProviderChangeInvalidatesInFlightModelListing(t *testing.T) {
 	oldStarted := make(chan struct{})
 	releaseOld := make(chan struct{})
-	var providers atomic.Int32
 	fetch := func(ctx context.Context, auth *coreauth.Auth, _ *config.Config, provider string) ([]*ModelInfo, error) {
 		if provider == "antigravity" {
 			closeOnce := func() {
@@ -505,7 +504,6 @@ func TestProviderChangeInvalidatesInFlightModelListing(t *testing.T) {
 			}
 			return listedModels(provider, "stale-antigravity"), nil
 		}
-		providers.Add(1)
 		return listedModels(provider, "fresh-xai"), nil
 	}
 	auth := antigravityOAuthAuth("provider-change")
@@ -527,12 +525,13 @@ func TestProviderChangeInvalidatesInFlightModelListing(t *testing.T) {
 	}
 	service.registerModelsForAuth(context.Background(), updated)
 	close(releaseOld)
-	waitForCondition(t, "new-provider listing", func() bool { return providers.Load() > 0 })
+	// The list is registered after the fetch returns, so wait for the model
+	// itself rather than for the fetch to be called.
+	waitForCondition(t, "the new provider's listing to be registered", func() bool {
+		return GlobalModelRegistry().ClientSupportsModel(auth.ID, "fresh-xai")
+	})
 	if GlobalModelRegistry().ClientSupportsModel(auth.ID, "stale-antigravity") {
 		t.Fatal("stale provider listing was registered after provider change")
-	}
-	if !GlobalModelRegistry().ClientSupportsModel(auth.ID, "fresh-xai") {
-		t.Fatal("new provider listing was not fetched after invalidating stale request")
 	}
 }
 
