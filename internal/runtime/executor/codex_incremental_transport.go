@@ -34,16 +34,90 @@ import (
 
 // doCodexResponsesIncremental sends a prepared Responses call, over the turn's
 // websocket when it has one and over HTTP otherwise.
-func (e *CodexExecutor) doCodexResponsesIncremental(execCtx *ExecutionContext, recorder UpstreamRecorder, httpReq *http.Request, fallbackBody []byte, turn *codexIncrementalTurn, token string) (*http.Response, error) {
-	if resp, handled, err := e.sendCodexIncremental(execCtx, recorder, httpReq, turn, token); handled {
+func (e *CodexExecutor) doCodexResponsesIncremental(execCtx *ExecutionContext, recorder UpstreamRecorder, httpReq *http.Request, fallbackBody, sentBody []byte, turn *codexIncrementalTurn, token string) (*http.Response, error) {
+	imgTurn := e.beginCodexImageFilesTurn(execCtx, httpReq, sentBody)
+	if resp, handled, err := e.sendCodexIncremental(execCtx, recorder, httpReq, turn, token, imgTurn); handled {
 		return resp, err
 	}
-	return e.doCodexResponses(execCtx, recorder, httpReq, fallbackBody)
+	if imgTurn == nil {
+		return e.doCodexResponses(execCtx, recorder, httpReq, fallbackBody)
+	}
+	return e.doCodexResponsesWithImages(execCtx, recorder, httpReq, fallbackBody, turn, imgTurn)
+}
+
+func (e *CodexExecutor) doCodexResponsesWithImages(execCtx *ExecutionContext, recorder UpstreamRecorder, httpReq *http.Request, fallbackBody []byte, turn *codexIncrementalTurn, imgTurn *codexImageFilesTurn) (*http.Response, error) {
+	var replacedRefs []codexImageFileRef
+	sentLen := len(imgTurn.origBody)
+	if !imgTurn.forceInline {
+		replacedBody, refs := imgTurn.prepareFull()
+		if len(refs) > 0 {
+			setCodexRequestBody(httpReq, replacedBody)
+			replacedRefs = refs
+			sentLen = len(replacedBody)
+		}
+	}
+	if turn != nil && (len(replacedRefs) > 0 || imgTurn.wsRejected) && (turn.mode == config.CodexUpstreamIncrementalOn || !turn.hit) {
+		turn.record.update(func(r *codexIncrementalRecord) { r.SentBytes = turn.wsSent + sentLen })
+	}
+	resp, err := e.sendCodexResponses(execCtx, recorder, httpReq, fallbackBody) //nolint:bodyclose // returned to the caller, who owns closing it.
+	checkRefs := replacedRefs
+	fromWSFallback := false
+	if len(checkRefs) == 0 && imgTurn.wsRejected && len(imgTurn.wsUsedRefs) > 0 {
+		checkRefs = imgTurn.wsUsedRefs
+		fromWSFallback = true
+	}
+	if err == nil && resp != nil {
+		if fromWSFallback {
+			dead := false
+			if resp.StatusCode == http.StatusBadRequest {
+				if peek, errPeek := peekCodexErrorBody(resp); errPeek == nil {
+					dead = cliproxyauth.IsDeadFileReference(http.StatusBadRequest, string(peek))
+				}
+			}
+			if !dead {
+				imgTurn.markRejected(checkRefs)
+			}
+		} else if resp.StatusCode == http.StatusBadRequest && len(replacedRefs) > 0 {
+			if peek, errPeek := peekCodexErrorBody(resp); errPeek == nil && cliproxyauth.IsDeadFileReference(http.StatusBadRequest, string(peek)) {
+				recorder.RecordResponseMetadata(resp.StatusCode, resp.Header.Clone())
+				recorder.AppendResponseChunk(peek)
+				_ = resp.Body.Close()
+
+				imgTurn.forceInline = true
+				retry := httpReq.Clone(httpReq.Context())
+				retry.Header.Del("Content-Encoding")
+				setCodexRequestBody(retry, imgTurn.origBody)
+				if turn != nil {
+					turn.retried("image_file_rejected")
+					turn.record.update(func(r *codexIncrementalRecord) { r.SentBytes += len(imgTurn.origBody) })
+				}
+				resp, err = e.sendCodexResponses(execCtx, recorder, retry, fallbackBody) //nolint:bodyclose // returned to the caller, who owns closing it.
+				if err == nil && resp != nil {
+					stillDead := false
+					if resp.StatusCode == http.StatusBadRequest {
+						if retryPeek, errRetryPeek := peekCodexErrorBody(resp); errRetryPeek == nil {
+							stillDead = cliproxyauth.IsDeadFileReference(http.StatusBadRequest, string(retryPeek))
+						}
+					}
+					if !stillDead {
+						imgTurn.markRejected(replacedRefs)
+					}
+				}
+			}
+		}
+		if err == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			imgTurn.enqueueAfterAccept(true, nil)
+		}
+	}
+	if err == nil {
+		observeCodexRateLimits(execCtx.Context, execCtx.Auth, httpReq.URL, resp)
+	}
+	return resp, err
 }
 
 // sendCodexIncremental sends an "on" turn over the websocket. handled is false
 // when the turn must go over HTTP; the record says why.
-func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder UpstreamRecorder, httpReq *http.Request, t *codexIncrementalTurn, token string) (*http.Response, bool, error) {
+func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder UpstreamRecorder, httpReq *http.Request, t *codexIncrementalTurn, token string, imgTurn *codexImageFilesTurn) (*http.Response, bool, error) {
 	if t == nil || t.mode != config.CodexUpstreamIncrementalOn || t.chain == nil || t.cur == nil || httpReq == nil {
 		return nil, false, nil
 	}
@@ -54,7 +128,14 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 	// incremental turn cap, rather than sending a full turn on the retiring socket.
 	forceNew := t.retireConn
 	for attempt := 0; attempt < 2; attempt++ {
-		if full && len(t.cur.body) > t.maxFirst {
+		var (
+			effectiveBody = t.cur.body
+			attemptRefs   []codexImageFileRef
+		)
+		if full && imgTurn != nil {
+			effectiveBody, attemptRefs = imgTurn.prepareFull()
+		}
+		if full && len(effectiveBody) > t.maxFirst {
 			// Checked before dialling: a socket opened for a request that will
 			// not use it is a connection the account carries for nothing.
 			return t.fallback("first_request_too_large")
@@ -66,13 +147,16 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 		if t.chain.base == nil || conn.serial != t.chain.base.connSerial {
 			// Only the connection that produced the base can continue it.
 			full = true
+			if imgTurn != nil {
+				effectiveBody, attemptRefs = imgTurn.prepareFull()
+			}
 		}
 		var msg []byte
 		if full {
-			if len(t.cur.body) > t.maxFirst {
+			if len(effectiveBody) > t.maxFirst {
 				return t.fallback("first_request_too_large")
 			}
-			msg = buildCodexFullCreate(t.cur)
+			msg = buildCodexFullCreateBody(effectiveBody, t.cur.hasType)
 		} else {
 			msg = buildCodexIncrementalCreate(t.cur, t.match.newItems, t.chain.base.responseID)
 		}
@@ -133,12 +217,35 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 				// turn rather than repeat that here.
 				return t.fallback(kind)
 			}
+			if imgTurn != nil {
+				dead := isCodexDeadFileEvent(first)
+				if full && len(attemptRefs) > 0 && !imgTurn.forceInline && dead {
+					imgTurn.forceInline = true
+					imgTurn.wsRejected = true
+					imgTurn.wsUsedRefs = attemptRefs
+					if attempt == 0 && len(t.cur.body) <= t.maxFirst {
+						t.retried("image_file_rejected")
+						full = true
+						continue
+					}
+					return t.fallback("image_file_rejected")
+				}
+				if imgTurn.wsRejected && full && !dead {
+					imgTurn.markRejected(imgTurn.wsUsedRefs)
+				}
+			}
 			t.pool.dropConn(t.chain)
 			connAgeMS := max(int64(0), time.Since(conn.createdAt).Milliseconds())
 			t.record.update(func(r *codexIncrementalRecord) {
 				r.Transport, r.SentBytes, r.ConnReused, r.ConnSerial, r.ConnAgeMS = "websocket", t.wsSent, reused, conn.serial, connAgeMS
 			})
 			return codexIncrementalErrorResponse(first), true, nil
+		}
+		if imgTurn != nil {
+			if imgTurn.wsRejected {
+				imgTurn.markRejected(imgTurn.wsUsedRefs)
+			}
+			imgTurn.enqueueAfterAccept(full, t.match.newItems)
 		}
 		t.conn, t.sink, t.sentIncrement, t.connReused = conn, sink, !full, reused
 		connAgeMS := max(int64(0), time.Since(conn.createdAt).Milliseconds())
@@ -152,7 +259,7 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 				}
 			}
 		})
-		body := &codexIncrementalBody{ctx: ctx, turn: t, pending: append(preamble, first), chatGPT: isCodexChatGPTBackend(execCtx.Auth, httpReq.URL)}
+		body := &codexIncrementalBody{ctx: ctx, turn: t, pending: append(preamble, first), chatGPT: isCodexChatGPTBackend(execCtx.Auth, httpReq.URL), imageFiles: imgTurn}
 		header := http.Header{}
 		header.Set("Content-Type", "text/event-stream")
 		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: header, Body: body, Request: httpReq}, true, nil
@@ -313,14 +420,15 @@ func codexIncrementalErrorResponse(payload []byte) *http.Response {
 // codexIncrementalBody serves one websocket turn as an SSE body. It ends after
 // the turn's final event, leaving the connection to the chain.
 type codexIncrementalBody struct {
-	ctx       context.Context
-	turn      *codexIncrementalTurn
-	pending   [][]byte
-	buf       bytes.Buffer
-	done      bool
-	err       error
-	chatGPT   bool
-	closeOnce sync.Once
+	ctx        context.Context
+	turn       *codexIncrementalTurn
+	pending    [][]byte
+	buf        bytes.Buffer
+	done       bool
+	err        error
+	chatGPT    bool
+	imageFiles *codexImageFilesTurn
+	closeOnce  sync.Once
 }
 
 func (b *codexIncrementalBody) Read(p []byte) (int, error) {
@@ -348,9 +456,15 @@ func (b *codexIncrementalBody) Read(p []byte) (int, error) {
 		eventType := gjson.GetBytes(payload, "type").String()
 		writeCodexIncrementalSSE(&b.buf, eventType, payload)
 		switch eventType {
-		case "response.completed", "response.incomplete", "response.failed", "error":
+		case "response.completed", "response.incomplete":
 			b.turn.terminal = true
 			b.done, b.err = true, io.EOF
+		case "response.failed", "error":
+			b.turn.terminal = true
+			b.done, b.err = true, io.EOF
+			if b.imageFiles != nil {
+				b.imageFiles.recordStreamRejection(payload)
+			}
 		}
 	}
 	return b.buf.Read(p)
