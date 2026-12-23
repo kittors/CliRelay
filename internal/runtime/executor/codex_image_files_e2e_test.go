@@ -438,34 +438,92 @@ func TestCodexImageFilesE2E_Rejections(t *testing.T) {
 	})
 
 	t.Run("websocket_rejection_resends_same_conn", func(t *testing.T) {
-		up := newImageFilesE2EUpstream(t, []string{incReplyText1}, []string{incReplyText2})
+		for _, tc := range []struct {
+			name    string
+			refusal string
+		}{
+			{"with_status_and_type", `{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"invalid_value","message":"Failed to download file. File URL is invalid."}}`},
+			{"without_status_and_type", `{"type":"error","error":{"code":"invalid_value","message":"Failed to download file. File URL is invalid."}}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				up := newImageFilesE2EUpstream(t, []string{incReplyText1}, []string{incReplyText2})
+				exec, _ := newImageFilesE2EExecutor(t,
+					config.CodexUpstreamIncrementalConfig{Mode: config.CodexUpstreamIncrementalOn},
+					config.CodexImageFilesConfig{Enabled: true, MinImageKB: 32},
+				)
+				auth := up.auth("auth-wrej", "acct-wrej")
+				imgA := randomImageDataURL(31, 36<<10)
+				u1 := fmt.Sprintf(`{"type":"message","role":"user","content":[{"type":"input_image","image_url":"%s"}]}`, imgA)
+
+				if _, err := runResponsesTurnE2E(t, exec, incCtx(), auth, "conv-wrej-1", false, u1); err != nil {
+					t.Fatalf("seed turn error = %v", err)
+				}
+				waitImagePoolIdle(t, exec.imageFiles)
+				exec.incremental.closeAll()
+
+				refusal := tc.refusal
+				up.base.errorNext.Store(&refusal)
+				reply, err := runResponsesTurnE2E(t, exec, incCtx(), auth, "conv-wrej-2", false, u1)
+				if err != nil || gjson.GetBytes(reply, "output.0.content.0.text").String() != "There is a.txt." {
+					t.Fatalf("ws retry reply=%s err=%v", reply, err)
+				}
+				msgs := up.base.websocketMessages()
+				if len(msgs) != 3 || msgs[1].conn != msgs[2].conn || !strings.Contains(msgs[1].raw, `"file_id":"file_e2e_`) || !strings.Contains(msgs[2].raw, imgA) {
+					t.Fatalf("expected same-conn inline retry: len=%d", len(msgs))
+				}
+			})
+		}
+	})
+
+	t.Run("websocket_rejection_after_turn_cap_reuses_new_conn", func(t *testing.T) {
+		up := newImageFilesE2EUpstream(t, []string{incReplyText1}, []string{incReplyText2}, []string{incReplyText3})
 		exec, _ := newImageFilesE2EExecutor(t,
-			config.CodexUpstreamIncrementalConfig{Mode: config.CodexUpstreamIncrementalOn},
+			config.CodexUpstreamIncrementalConfig{Mode: config.CodexUpstreamIncrementalOn, ConnMaxTurns: 1},
 			config.CodexImageFilesConfig{Enabled: true, MinImageKB: 32},
 		)
-		auth := up.auth("auth-wrej", "acct-wrej")
-		imgA := randomImageDataURL(31, 36<<10)
+		auth := up.auth("auth-wcap", "acct-wcap")
+		// Disable the image generation bridge so it does not toggle tools.0.action
+		// between "edit" and "generate" across turns and mask ConnMaxTurns.
+		auth.Metadata[metadataKeyCodexImageGenerationBridge] = false
+		imgA := randomImageDataURL(34, 36<<10)
 		u1 := fmt.Sprintf(`{"type":"message","role":"user","content":[{"type":"input_image","image_url":"%s"}]}`, imgA)
 
-		if _, err := runResponsesTurnE2E(t, exec, incCtx(), auth, "conv-wrej-1", false, u1); err != nil {
-			t.Fatalf("seed turn error = %v", err)
+		r1, err := runResponsesTurnE2E(t, exec, incCtx(), auth, "conv-wcap", false, u1)
+		if err != nil {
+			t.Fatalf("turn 1 error = %v", err)
 		}
 		waitImagePoolIdle(t, exec.imageFiles)
-		exec.incremental.closeAll()
-
-		refusal := `{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"invalid_value","message":"Failed to download file. File URL is invalid."}}`
+		seq := []string{u1}
+		for _, item := range gjson.GetBytes(r1, "output").Array() {
+			seq = append(seq, item.Raw)
+		}
+		ctx2, gin2 := e2eCtxWithGin("")
+		r2, err := runResponsesTurnE2E(t, exec, ctx2, auth, "conv-wcap", false, append(seq, `{"type":"message","role":"user","content":[{"type":"input_text","text":"t2"}]}`)...)
+		if err != nil {
+			t.Fatalf("turn 2 error = %v", err)
+		}
+		seq = append(seq, `{"type":"message","role":"user","content":[{"type":"input_text","text":"t2"}]}`)
+		for _, item := range gjson.GetBytes(r2, "output").Array() {
+			seq = append(seq, item.Raw)
+		}
+		refusal := `{"type":"error","error":{"code":"invalid_value","message":"Failed to download file. File URL is invalid."}}`
 		up.base.errorNext.Store(&refusal)
-
-		reply, err := runResponsesTurnE2E(t, exec, incCtx(), auth, "conv-wrej-2", false, u1)
-		if err != nil || gjson.GetBytes(reply, "output.0.content.0.text").String() != "There is a.txt." {
-			t.Fatalf("ws retry reply=%s err=%v", reply, err)
+		ctx3, gin3 := e2eCtxWithGin("")
+		r3, err := runResponsesTurnE2E(t, exec, ctx3, auth, "conv-wcap", false, append(seq, `{"type":"message","role":"user","content":[{"type":"input_text","text":"t3"}]}`)...)
+		if err != nil || gjson.GetBytes(r3, "output.0.content.0.text").String() != "Bye." {
+			t.Fatalf("turn 3 reply=%s err=%v", r3, err)
 		}
+		conns, ws, httpN := up.base.counts()
 		msgs := up.base.websocketMessages()
-		if len(msgs) != 3 {
-			t.Fatalf("ws messages = %d, want 3", len(msgs))
+		rec2, rec3 := codexIncrementalRecordFromContext(gin2), codexIncrementalRecordFromContext(gin3)
+		if rec2["result"] != "hit" || rec3["reason"] != "connection_max_turns" || rec3["retried"] != "image_file_rejected" {
+			t.Fatalf("unexpected records rec2=%+v rec3=%+v", rec2, rec3)
 		}
-		if msgs[1].conn != msgs[2].conn || !strings.Contains(msgs[1].raw, `"file_id":"file_e2e_`) || !strings.Contains(msgs[2].raw, imgA) {
-			t.Fatalf("expected same-conn inline retry: conn1=%d conn2=%d", msgs[1].conn, msgs[2].conn)
+		if conns != 2 || ws != 4 || httpN != 0 {
+			t.Fatalf("counts conns=%d ws=%d http=%d, want 2 conns, 4 ws msgs, 0 http", conns, ws, httpN)
+		}
+		if msgs[2].conn != 2 || msgs[3].conn != 2 || !strings.Contains(msgs[2].raw, `"file_id":"file_e2e_`) || !strings.Contains(msgs[3].raw, imgA) {
+			t.Fatalf("expected retry on conn 2: c2=%d c3=%d", msgs[2].conn, msgs[3].conn)
 		}
 	})
 
@@ -681,48 +739,44 @@ func canonicalJSONEqual(a, b string) bool {
 }
 
 func TestCodexImageFilesE2E_MidStreamFailureRecordsRejection(t *testing.T) {
-	up := newImageFilesE2EUpstream(t, []string{incReplyText1}, []string{incReplyText2})
-	exec, _ := newImageFilesE2EExecutor(t,
-		config.CodexUpstreamIncrementalConfig{Mode: config.CodexUpstreamIncrementalOn},
-		config.CodexImageFilesConfig{Enabled: true, MinImageKB: 32},
-	)
-	auth := up.auth("auth-mid", "acct-mid")
-	imgA := randomImageDataURL(70, 36<<10)
-	u1 := fmt.Sprintf(`{"type":"message","role":"user","content":[{"type":"input_image","image_url":"%s"}]}`, imgA)
+	for _, tc := range []struct {
+		name  string
+		event string
+	}{
+		{"with_type", `{"type":"response.failed","response":{"error":{"code":"invalid_value","type":"invalid_request_error","message":"Failed to download file. File URL is invalid."}}}`},
+		{"without_type", `{"type":"response.failed","response":{"error":{"code":"invalid_value","message":"Failed to download file. File URL is invalid."}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			up := newImageFilesE2EUpstream(t, []string{incReplyText1}, []string{incReplyText2})
+			exec, _ := newImageFilesE2EExecutor(t,
+				config.CodexUpstreamIncrementalConfig{Mode: config.CodexUpstreamIncrementalOn},
+				config.CodexImageFilesConfig{Enabled: true, MinImageKB: 32},
+			)
+			auth := up.auth("auth-mid", "acct-mid")
+			imgA := randomImageDataURL(70, 36<<10)
+			u1 := fmt.Sprintf(`{"type":"message","role":"user","content":[{"type":"input_image","image_url":"%s"}]}`, imgA)
 
-	if _, err := runResponsesTurnE2E(t, exec, incCtx(), auth, "conv-mid-1", false, u1); err != nil {
-		t.Fatalf("seed turn error = %v", err)
-	}
-	waitImagePoolIdle(t, exec.imageFiles)
-	exec.incremental.closeAll()
+			if _, err := runResponsesTurnE2E(t, exec, incCtx(), auth, "conv-mid-1", false, u1); err != nil {
+				t.Fatalf("seed turn error = %v", err)
+			}
+			waitImagePoolIdle(t, exec.imageFiles)
+			exec.incremental.closeAll()
 
-	// Emit a mid-stream response.failed event with a dead file error.
-	ctx := incCtx()
-	execCtx := &ExecutionContext{Context: ctx, Auth: auth, SourceFormat: sdktranslator.FromString("openai-response")}
-	turn := exec.beginCodexIncrementalTurn(execCtx, []byte(`{"model":"gpt-5.4","prompt_cache_key":"conv-mid-2","input":[`+u1+`]}`))
-	if turn == nil {
-		t.Fatal("expected incremental turn")
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, up.server.URL+"/backend-api/codex/responses", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	imgTurn := exec.beginCodexImageFilesTurn(execCtx, httpReq, turn.cur.body)
-	if imgTurn == nil {
-		t.Fatal("expected image files turn")
-	}
-	_, refs := imgTurn.prepareFull()
-	if len(refs) != 1 {
-		t.Fatalf("expected 1 replaced ref, got %d", len(refs))
-	}
-	body := &codexIncrementalBody{
-		ctx:        ctx,
-		turn:       turn,
-		pending:    [][]byte{[]byte(`{"type":"response.failed","response":{"error":{"code":"invalid_value","type":"invalid_request_error","message":"Failed to download file. File URL is invalid."}}}`)},
-		imageFiles: imgTurn,
-	}
-	_, _ = io.ReadAll(body)
-	if got := exec.imageFiles.lookup(auth, []codexInlineImage{{digest: findCodexInlineImages(turn.cur.body)[0].digest}}); len(got) != 0 {
-		t.Fatalf("mid-stream dead file failure must forget the id and pause, got %+v", got)
+			ctx := incCtx()
+			execCtx := &ExecutionContext{Context: ctx, Auth: auth, SourceFormat: sdktranslator.FromString("openai-response")}
+			turn := exec.beginCodexIncrementalTurn(execCtx, []byte(`{"model":"gpt-5.4","prompt_cache_key":"conv-mid-2","input":[`+u1+`]}`))
+			httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, up.server.URL+"/backend-api/codex/responses", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			imgTurn := exec.beginCodexImageFilesTurn(execCtx, httpReq, turn.cur.body)
+			if _, refs := imgTurn.prepareFull(); len(refs) != 1 {
+				t.Fatalf("expected 1 replaced ref, got %d", len(refs))
+			}
+			_, _ = io.ReadAll(&codexIncrementalBody{ctx: ctx, turn: turn, pending: [][]byte{[]byte(tc.event)}, imageFiles: imgTurn})
+			if got := exec.imageFiles.lookup(auth, []codexInlineImage{{digest: findCodexInlineImages(turn.cur.body)[0].digest}}); len(got) != 0 {
+				t.Fatalf("mid-stream dead file failure must forget the id and pause, got %+v", got)
+			}
+		})
 	}
 }

@@ -225,6 +225,8 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 					imgTurn.wsUsedRefs = attemptRefs
 					if attempt == 0 && len(t.cur.body) <= t.maxFirst {
 						t.retried("image_file_rejected")
+						// Reuse the socket opened for attempt 0 instead of dialing again.
+						forceNew = false
 						full = true
 						continue
 					}

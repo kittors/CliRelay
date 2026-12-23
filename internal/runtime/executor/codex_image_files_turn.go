@@ -257,9 +257,10 @@ func isCodexDeadFileEvent(payload []byte) bool {
 		status = int(gjson.GetBytes(payload, "status_code").Int())
 	}
 	if status < http.StatusBadRequest {
-		code := codexResponsesFailedField(payload, "response.error.code", "error.code", "code")
-		errType := codexResponsesFailedField(payload, "response.error.type", "error.type", "type")
-		status = codexResponsesFailedHTTPStatus(code, errType)
+		// Upstream response.failed and websocket error events often omit HTTP
+		// status and error.type (carrying only code and message); fall back to
+		// 400 so dead-file wording matches instead of defaulting to 502.
+		status = http.StatusBadRequest
 	}
 	message := codexResponsesFailedField(payload, "response.error.message", "error.message", "message")
 	return cliproxyauth.IsDeadFileReference(status, message)
