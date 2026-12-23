@@ -32,6 +32,9 @@ type CodexExecutor struct {
 	// incremental replaces the process-wide chain pool (codex_incremental.go);
 	// tests set it.
 	incremental *codexIncrementalPool
+	// imageFiles replaces the process-wide uploaded image cache
+	// (codex_image_files.go); tests set it.
+	imageFiles *codexImageFilePool
 }
 
 func NewCodexExecutor(cfg *config.Config) *CodexExecutor { return &CodexExecutor{cfg: cfg} }
