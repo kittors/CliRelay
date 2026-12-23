@@ -32,14 +32,11 @@ var (
 	unreadableFilePattern = regexp.MustCompile(`(?i)permission to access the file \S+ or it may not exist`)
 )
 
-// isDeadFileReferenceError reports whether err is an upstream saying that a file
-// the request names does not exist or is not the account's to read.
-func isDeadFileReferenceError(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := err.Error()
-	switch statusCodeFromError(err) {
+// IsDeadFileReference reports whether an upstream HTTP status and error message
+// mean a file referenced by the request does not exist or is not readable by
+// the account.
+func IsDeadFileReference(status int, message string) bool {
+	switch status {
 	case http.StatusBadRequest:
 		// Codex, as its backend answered on 2026-12-22:
 		// "Failed to download file. File URL is invalid."
@@ -51,4 +48,13 @@ func isDeadFileReferenceError(err error) bool {
 	default:
 		return false
 	}
+}
+
+// isDeadFileReferenceError reports whether err is an upstream saying that a file
+// the request names does not exist or is not the account's to read.
+func isDeadFileReferenceError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return IsDeadFileReference(statusCodeFromError(err), err.Error())
 }
