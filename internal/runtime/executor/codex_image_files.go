@@ -92,7 +92,6 @@ type codexImageUploadTask struct {
 	filesURL          string
 	headers           http.Header
 	client            *http.Client
-	baseCtx           context.Context
 	maxUploadsPerHour int
 }
 
@@ -121,6 +120,7 @@ type codexImageFilePool struct {
 	maxSingleBytes   int
 
 	now                    func() time.Time
+	decodeImage            func([]byte) ([]byte, string, string, error)
 	retryInterval          time.Duration
 	retryTimeout           time.Duration
 	step1Timeout           time.Duration
@@ -156,6 +156,7 @@ func newCodexImageFilePool() *codexImageFilePool {
 		maxQueuedBytes:   codexImageMaxQueuedBytes,
 		maxSingleBytes:   codexImageMaxSingleBytes,
 		now:              time.Now,
+		decodeImage:      decodeCodexImageDataURL,
 		retryInterval:    codexImageStep3RetryInterval,
 		retryTimeout:     codexImageStep3MaxWait,
 		step1Timeout:     codexImageStep1Timeout,
@@ -228,6 +229,7 @@ func (p *codexImageFilePool) lookup(auth *cliproxyauth.Auth, images []codexInlin
 
 // enqueue decodes eligible images from body and schedules background uploads
 // for auth without retaining references to body, ctx, gin.Context, or auth.
+// It returns how many images were newly queued.
 func (p *codexImageFilePool) enqueue(
 	ctx context.Context,
 	cfg *config.Config,
@@ -236,17 +238,22 @@ func (p *codexImageFilePool) enqueue(
 	reqHeaders http.Header,
 	body []byte,
 	images []codexInlineImage,
-) {
+) int {
 	if p == nil || len(images) == 0 || len(body) == 0 {
-		return
+		return 0
+	}
+	// Skip uploading when the triggering request carries no User-Agent so
+	// Go's HTTP client never substitutes its default identifier.
+	if reqHeaders == nil || strings.TrimSpace(reqHeaders.Get("User-Agent")) == "" {
+		return 0
 	}
 	account, ok := codexImageAccountKeyFromAuth(auth)
 	if !ok {
-		return
+		return 0
 	}
 	filesURL, ok := codexImageFilesURL(requestURL)
 	if !ok {
-		return
+		return 0
 	}
 	minBytes := cfg.CodexImageFilesMinBytes()
 	maxUploadsPerHour := cfg.CodexImageFilesMaxUploadsPerHour()
@@ -256,13 +263,14 @@ func (p *codexImageFilePool) enqueue(
 	p.mu.Lock()
 	if !p.accountCanQueueLocked(account, now, maxUploadsPerHour) {
 		p.mu.Unlock()
-		return
+		return 0
 	}
 	state := p.accounts[account]
 	remainingSlots := maxUploadsPerHour
 	if state != nil {
 		remainingSlots = maxUploadsPerHour - len(state.uploadTimes) - len(state.queue)
 	}
+	remainingBytes := p.maxQueuedBytes - p.queuedBytes
 	seen := make(map[[sha256.Size]byte]struct{}, len(images))
 	candidates := make([]codexInlineImage, 0, len(images))
 	for _, img := range images {
@@ -290,41 +298,58 @@ func (p *codexImageFilePool) enqueue(
 	}
 	p.mu.Unlock()
 
-	if len(candidates) == 0 || remainingSlots <= 0 {
-		return
+	if len(candidates) == 0 || remainingSlots <= 0 || remainingBytes <= 0 {
+		return 0
 	}
 
 	sort.Slice(candidates, func(i, j int) bool {
 		return candidates[i].urlLen() > candidates[j].urlLen()
 	})
 
+	decodeFn := p.decodeImage
+	if decodeFn == nil {
+		decodeFn = decodeCodexImageDataURL
+	}
 	type decodedCandidate struct {
 		digest [sha256.Size]byte
 		data   []byte
 		ext    string
 	}
-	decoded := make([]decodedCandidate, 0, len(candidates))
+	decoded := make([]decodedCandidate, 0, min(len(candidates), remainingSlots))
+	plannedBytes := 0
 	for _, img := range candidates {
-		data, _, ext, err := decodeCodexImageDataURL(body[img.urlStart:img.urlEnd])
+		if len(decoded) >= remainingSlots || plannedBytes >= remainingBytes {
+			break
+		}
+		approxMin := max(codexImageDataURLDecodedCap(img.urlLen())-3, 0)
+		if plannedBytes+approxMin > remainingBytes {
+			continue
+		}
+		data, _, ext, err := decodeFn(body[img.urlStart:img.urlEnd])
 		if err != nil {
 			continue
 		}
 		if len(data) < minBytes || len(data) > p.maxSingleBytes {
 			continue
 		}
+		if plannedBytes+len(data) > remainingBytes {
+			continue
+		}
 		decoded = append(decoded, decodedCandidate{digest: img.digest, data: data, ext: ext})
+		plannedBytes += len(data)
 	}
 	if len(decoded) == 0 {
-		return
+		return 0
 	}
 	sort.Slice(decoded, func(i, j int) bool {
 		return len(decoded[i].data) > len(decoded[j].data)
 	})
 
-	// Build detached context, filtered headers, and HTTP client on the request
-	// goroutine so background uploads never touch ctx, gin.Context, or auth.
-	bgCtx := detachedCodexImageContext(ctx)
-	client := newProxyAwareHTTPClient(bgCtx, cfg, auth, 0)
+	// detachedCodexImageContext is only used to build the HTTP client on the
+	// request goroutine; the background task itself uses context.Background() so
+	// queued uploads never pin the request context chain in memory.
+	clientCtx := detachedCodexImageContext(ctx)
+	client := newCodexImageUploadClient(clientCtx, cfg, auth)
 	headers := codexImageUploadHeaders(reqHeaders)
 	filesURLCopy := strings.Clone(filesURL)
 
@@ -332,14 +357,15 @@ func (p *codexImageFilePool) enqueue(
 	defer p.mu.Unlock()
 	now = p.now()
 	if !p.accountCanQueueLocked(account, now, maxUploadsPerHour) {
-		return
+		return 0
 	}
 	state = p.accountStateLocked(account)
 	pruneTimestamps(&state.uploadTimes, now, codexImageUploadRateWindow)
 	room := maxUploadsPerHour - len(state.uploadTimes) - len(state.queue)
 	if room <= 0 {
-		return
+		return 0
 	}
+	queued := 0
 	for _, cand := range decoded {
 		if room <= 0 {
 			break
@@ -372,13 +398,14 @@ func (p *codexImageFilePool) enqueue(
 			filesURL:          filesURLCopy,
 			headers:           cloneHeader(headers),
 			client:            client,
-			baseCtx:           bgCtx,
 			maxUploadsPerHour: maxUploadsPerHour,
 		})
 		p.queuedBytes += len(cand.data)
 		room--
+		queued++
 	}
 	p.dispatchLocked(now)
+	return queued
 }
 
 func (p *codexImageFilePool) accountCanQueueLocked(account codexImageAccountKey, now time.Time, maxUploadsPerHour int) bool {
@@ -427,6 +454,13 @@ func (p *codexImageFilePool) recordRejection(auth *cliproxyauth.Auth, used []cod
 	}
 	account, ok := codexImageAccountKeyFromAuth(auth)
 	if !ok {
+		return
+	}
+	p.recordRejectionForAccount(account, used)
+}
+
+func (p *codexImageFilePool) recordRejectionForAccount(account codexImageAccountKey, used []codexImageFileRef) {
+	if p == nil {
 		return
 	}
 	now := p.now()

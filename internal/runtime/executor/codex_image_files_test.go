@@ -312,7 +312,7 @@ func TestCodexImageUploadRejectsInsecureURL(t *testing.T) {
 
 	auth := makeTestCodexAuth("auth-insecure", "acct-1")
 	body, images := makeImageRequestBody(t, bytes.Repeat([]byte("I"), 2048))
-	pool.enqueue(context.Background(), makeTestCodexUploadConfig(1, 10), auth, srv.URL+"/backend-api/codex/responses", http.Header{}, body, images)
+	pool.enqueue(context.Background(), makeTestCodexUploadConfig(1, 10), auth, srv.URL+"/backend-api/codex/responses", http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images)
 	waitImagePoolIdle(t, pool)
 
 	if blobHit.Load() {
@@ -375,12 +375,12 @@ func TestCodexImageUploadDedupAndAccountIsolation(t *testing.T) {
 	authASameIDOtherAcct := makeTestCodexAuth("auth-a", "acct-other")
 
 	// Two concurrent sessions on authA enqueue the same image: upload once.
-	pool.enqueue(context.Background(), cfg, authA, srv.URL+"/backend-api/codex/responses", http.Header{"Chatgpt-Account-Id": {"acct-a"}}, body, images)
+	pool.enqueue(context.Background(), cfg, authA, srv.URL+"/backend-api/codex/responses", http.Header{"Chatgpt-Account-Id": {"acct-a"}, "User-Agent": {"codex_cli_rs/0.99.0"}}, body, images)
 	<-startCh
-	pool.enqueue(context.Background(), cfg, authA, srv.URL+"/backend-api/codex/responses", http.Header{"Chatgpt-Account-Id": {"acct-a"}}, body, images)
+	pool.enqueue(context.Background(), cfg, authA, srv.URL+"/backend-api/codex/responses", http.Header{"Chatgpt-Account-Id": {"acct-a"}, "User-Agent": {"codex_cli_rs/0.99.0"}}, body, images)
 	// Different accounts upload independently and never share IDs.
-	pool.enqueue(context.Background(), cfg, authB, srv.URL+"/backend-api/codex/responses", http.Header{"Chatgpt-Account-Id": {"acct-b"}}, body, images)
-	pool.enqueue(context.Background(), cfg, authASameIDOtherAcct, srv.URL+"/backend-api/codex/responses", http.Header{"Chatgpt-Account-Id": {"acct-other"}}, body, images)
+	pool.enqueue(context.Background(), cfg, authB, srv.URL+"/backend-api/codex/responses", http.Header{"Chatgpt-Account-Id": {"acct-b"}, "User-Agent": {"codex_cli_rs/0.99.0"}}, body, images)
+	pool.enqueue(context.Background(), cfg, authASameIDOtherAcct, srv.URL+"/backend-api/codex/responses", http.Header{"Chatgpt-Account-Id": {"acct-other"}, "User-Agent": {"codex_cli_rs/0.99.0"}}, body, images)
 	close(releaseC)
 	waitImagePoolIdle(t, pool)
 
@@ -433,7 +433,7 @@ func TestCodexImageUploadLargestFirstRateAndQueueLimits(t *testing.T) {
 	body, images := makeImageRequestBody(t, small, large, medium)
 
 	// Hourly cap 2 means only the two largest images upload in this hour.
-	pool.enqueue(context.Background(), cfg, auth, srv.URL+"/backend-api/codex/responses", http.Header{}, body, images)
+	pool.enqueue(context.Background(), cfg, auth, srv.URL+"/backend-api/codex/responses", http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images)
 	waitImagePoolIdle(t, pool)
 
 	mu.Lock()
@@ -444,7 +444,7 @@ func TestCodexImageUploadLargestFirstRateAndQueueLimits(t *testing.T) {
 	}
 
 	// Within the hour, the third image is still blocked.
-	pool.enqueue(context.Background(), cfg, auth, srv.URL+"/backend-api/codex/responses", http.Header{}, body, images)
+	pool.enqueue(context.Background(), cfg, auth, srv.URL+"/backend-api/codex/responses", http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images)
 	waitImagePoolIdle(t, pool)
 	mu.Lock()
 	if len(sizes) != 2 {
@@ -454,7 +454,7 @@ func TestCodexImageUploadLargestFirstRateAndQueueLimits(t *testing.T) {
 
 	// After 1 hour, the remaining small image may upload.
 	clock.Advance(time.Hour)
-	pool.enqueue(context.Background(), cfg, auth, srv.URL+"/backend-api/codex/responses", http.Header{}, body, images)
+	pool.enqueue(context.Background(), cfg, auth, srv.URL+"/backend-api/codex/responses", http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images)
 	waitImagePoolIdle(t, pool)
 	mu.Lock()
 	if len(sizes) != 3 || sizes[2] != 2000 {
@@ -491,7 +491,7 @@ func TestCodexImageUploadLargestFirstRateAndQueueLimits(t *testing.T) {
 	defer srv2.Close()
 	authCap := makeTestCodexAuth("auth-cap", "acct-cap")
 	bodyCap, imagesCap := makeImageRequestBody(t, bytes.Repeat([]byte("A"), 3000), bytes.Repeat([]byte("B"), 3000), bytes.Repeat([]byte("C"), 2000))
-	pool.enqueue(context.Background(), makeTestCodexUploadConfig(1, 10), authCap, srv2.URL+"/backend-api/codex/responses", http.Header{}, bodyCap, imagesCap)
+	pool.enqueue(context.Background(), makeTestCodexUploadConfig(1, 10), authCap, srv2.URL+"/backend-api/codex/responses", http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, bodyCap, imagesCap)
 	<-started2
 	pool.mu.Lock()
 	queued := len(pool.accounts[codexImageAccountKey{authID: "auth-cap", accountID: "acct-cap"}].queue)
@@ -566,7 +566,7 @@ func TestCodexImageUploadFailurePausesAndReset(t *testing.T) {
 
 	// Upload one image first so we can verify paused uploads still reuse it.
 	seedBody, seedImgs := makeImageRequestBody(t, bytes.Repeat([]byte("Z"), 2048))
-	pool.enqueue(context.Background(), cfg, auth, url, http.Header{}, seedBody, seedImgs)
+	pool.enqueue(context.Background(), cfg, auth, url, http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, seedBody, seedImgs)
 	waitImagePoolIdle(t, pool)
 	if pool.lookup(auth, seedImgs)[0] == "" {
 		t.Fatal("seed image should be cached")
@@ -580,7 +580,7 @@ func TestCodexImageUploadFailurePausesAndReset(t *testing.T) {
 		before := step1Calls
 		mu.Unlock()
 		b, imgs := makeImageRequestBody(t, bytes.Repeat([]byte{tag}, 2048))
-		pool.enqueue(context.Background(), cfg, auth, url, http.Header{}, b, imgs)
+		pool.enqueue(context.Background(), cfg, auth, url, http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, b, imgs)
 		waitImagePoolIdle(t, pool)
 		mu.Lock()
 		after := step1Calls
@@ -594,7 +594,7 @@ func TestCodexImageUploadFailurePausesAndReset(t *testing.T) {
 		}
 		// Just before pause expires: blocked.
 		clock.Advance(wantPause - time.Second)
-		pool.enqueue(context.Background(), cfg, auth, url, http.Header{}, b, imgs)
+		pool.enqueue(context.Background(), cfg, auth, url, http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, b, imgs)
 		waitImagePoolIdle(t, pool)
 		mu.Lock()
 		still := step1Calls
@@ -625,7 +625,7 @@ func TestCodexImageUploadFailurePausesAndReset(t *testing.T) {
 	retryAfter = ""
 	mu.Unlock()
 	okBody, okImgs := makeImageRequestBody(t, bytes.Repeat([]byte("K"), 2048))
-	pool.enqueue(context.Background(), cfg, auth, url, http.Header{}, okBody, okImgs)
+	pool.enqueue(context.Background(), cfg, auth, url, http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, okBody, okImgs)
 	waitImagePoolIdle(t, pool)
 	trigger('R', http.StatusInternalServerError, "", 5*time.Minute, okImgs)
 }
@@ -663,7 +663,7 @@ func TestCodexImageRejectionAndExpiration(t *testing.T) {
 	body, images := makeImageRequestBody(t, bytes.Repeat([]byte("X"), 2048), bytes.Repeat([]byte("Y"), 2048))
 
 	// Upload two images and verify 12h TTL expiration triggers re-upload.
-	pool.enqueue(context.Background(), cfg, auth, url, http.Header{}, body, images)
+	pool.enqueue(context.Background(), cfg, auth, url, http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images)
 	waitImagePoolIdle(t, pool)
 	firstID := pool.lookup(auth, images)[0]
 	siblingID := pool.lookup(auth, images)[1]
@@ -678,9 +678,9 @@ func TestCodexImageRejectionAndExpiration(t *testing.T) {
 	if got := pool.lookup(auth, images); len(got) != 0 {
 		t.Fatalf("expected expired file_ids to be dropped, got %+v", got)
 	}
-	pool.enqueue(context.Background(), cfg, auth, url, http.Header{}, body, images[:1])
+	pool.enqueue(context.Background(), cfg, auth, url, http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images[:1])
 	waitImagePoolIdle(t, pool)
-	pool.enqueue(context.Background(), cfg, auth, url, http.Header{}, body, images[1:])
+	pool.enqueue(context.Background(), cfg, auth, url, http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images[1:])
 	waitImagePoolIdle(t, pool)
 	activeID := pool.lookup(auth, images)[0]
 	activeSiblingID := pool.lookup(auth, images)[1]
@@ -699,7 +699,7 @@ func TestCodexImageRejectionAndExpiration(t *testing.T) {
 		mu.Lock()
 		before := calls
 		mu.Unlock()
-		pool.enqueue(context.Background(), cfg, auth, url, http.Header{}, body, images[:1])
+		pool.enqueue(context.Background(), cfg, auth, url, http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images[:1])
 		waitImagePoolIdle(t, pool)
 		mu.Lock()
 		after := calls
@@ -729,7 +729,7 @@ func TestCodexImageRejectionAndExpiration(t *testing.T) {
 	mu.Lock()
 	before := calls
 	mu.Unlock()
-	pool.enqueue(context.Background(), cfg, auth, url, http.Header{}, body, images[:1])
+	pool.enqueue(context.Background(), cfg, auth, url, http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images[:1])
 	waitImagePoolIdle(t, pool)
 	mu.Lock()
 	if calls != before {
@@ -738,7 +738,7 @@ func TestCodexImageRejectionAndExpiration(t *testing.T) {
 	}
 	mu.Unlock()
 	clock.Advance(time.Second)
-	pool.enqueue(context.Background(), cfg, auth, url, http.Header{}, body, images[:1])
+	pool.enqueue(context.Background(), cfg, auth, url, http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images[:1])
 	waitImagePoolIdle(t, pool)
 	if got := pool.lookup(auth, images)[0]; got == "" || got == activeID {
 		t.Fatalf("expected upload to resume after 24h pause, got %q", got)
@@ -770,7 +770,7 @@ func TestCodexImageUploadTransportErrorRedaction(t *testing.T) {
 
 	auth := makeTestCodexAuth("auth-neterr", "acct-neterr")
 	body, images := makeImageRequestBody(t, bytes.Repeat([]byte("N"), 2048))
-	pool.enqueue(ctx, makeTestCodexUploadConfig(1, 10), auth, srv.URL+"/backend-api/codex/responses", http.Header{}, body, images)
+	pool.enqueue(ctx, makeTestCodexUploadConfig(1, 10), auth, srv.URL+"/backend-api/codex/responses", http.Header{"User-Agent": {"codex_cli_rs/0.99.0"}}, body, images)
 	waitImagePoolIdle(t, pool)
 
 	logText := logs.String()

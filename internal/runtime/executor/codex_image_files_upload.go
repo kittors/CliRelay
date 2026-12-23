@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
+	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
 const (
@@ -24,6 +26,7 @@ const (
 	codexImageStep3MaxWait       = 30 * time.Second
 	codexImageStep3RetryInterval = 250 * time.Millisecond
 	codexImageMaxControlBody     = 1 << 20
+	codexImageMaxDiscardBytes    = 64 << 10
 )
 
 var codexImageAllowedRequestHeaders = [...]string{
@@ -63,12 +66,28 @@ func codexImageFilesURL(requestURL string) (string, bool) {
 
 // detachedCodexImageContext keeps non-gin values (such as an injected proxy
 // RoundTripper) from the request context while dropping cancellation and the
-// request's gin.Context so background uploads never leak into reused requests.
+// request's gin.Context so constructing the HTTP client never touches reused requests.
 func detachedCodexImageContext(ctx context.Context) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	return context.WithValue(context.WithoutCancel(ctx), util.ContextKeyGin, nil)
+}
+
+func codexImageNoRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// newCodexImageUploadClient copies the proxy-aware client so we never mutate a
+// shared client, and disables redirect following for all three upload steps.
+func newCodexImageUploadClient(ctx context.Context, cfg *config.Config, auth *cliproxyauth.Auth) *http.Client {
+	base := newProxyAwareHTTPClient(ctx, cfg, auth, 0)
+	if base == nil {
+		return &http.Client{CheckRedirect: codexImageNoRedirect}
+	}
+	copied := *base
+	copied.CheckRedirect = codexImageNoRedirect
+	return &copied
 }
 
 func codexImageUploadHeaders(src http.Header) http.Header {
@@ -119,7 +138,7 @@ func (p *codexImageFilePool) performUpload(task *codexImageUploadTask) codexImag
 	if err != nil {
 		return codexImageUploadOutcome{reason: "step1_marshal_error"}
 	}
-	step1Ctx, cancel1 := context.WithTimeout(task.baseCtx, p.step1Timeout)
+	step1Ctx, cancel1 := context.WithTimeout(context.Background(), p.step1Timeout)
 	defer cancel1()
 	req1, err := http.NewRequestWithContext(step1Ctx, http.MethodPost, task.filesURL, bytes.NewReader(step1Payload))
 	if err != nil {
@@ -132,7 +151,7 @@ func (p *codexImageFilePool) performUpload(task *codexImageUploadTask) codexImag
 	}
 	defer func() { _ = resp1.Body.Close() }()
 	if resp1.StatusCode < 200 || resp1.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, resp1.Body)
+		discardLimitedBody(resp1.Body)
 		return codexImageHTTPFailure(resp1.StatusCode, resp1.Header)
 	}
 	body1, readErr := readLimitedBody(resp1.Body, codexImageMaxControlBody)
@@ -153,7 +172,7 @@ func (p *codexImageFilePool) performUpload(task *codexImageUploadTask) codexImag
 	}
 
 	// Step 2: upload raw image bytes to blob storage with no account headers.
-	step2Ctx, cancel2 := context.WithTimeout(task.baseCtx, p.step2Timeout)
+	step2Ctx, cancel2 := context.WithTimeout(context.Background(), p.step2Timeout)
 	defer cancel2()
 	req2, err := http.NewRequestWithContext(step2Ctx, http.MethodPut, uploadURL, bytes.NewReader(task.data))
 	if err != nil {
@@ -180,7 +199,7 @@ func (p *codexImageFilePool) performUpload(task *codexImageUploadTask) codexImag
 		return codexImageUploadOutcome{reason: "step2_" + classifyCodexImageTransportError(err)}
 	}
 	defer func() { _ = resp2.Body.Close() }()
-	_, _ = io.Copy(io.Discard, resp2.Body)
+	discardLimitedBody(resp2.Body)
 	if resp2.StatusCode < 200 || resp2.StatusCode >= 300 {
 		return codexImageHTTPFailure(resp2.StatusCode, resp2.Header)
 	}
@@ -191,7 +210,7 @@ func (p *codexImageFilePool) performUpload(task *codexImageUploadTask) codexImag
 
 func (p *codexImageFilePool) confirmCodexImageUploaded(task *codexImageUploadTask, fileID string) codexImageUploadOutcome {
 	confirmURL := task.filesURL + "/" + url.PathEscape(fileID) + "/uploaded"
-	step3Ctx, cancel3 := context.WithTimeout(task.baseCtx, p.retryTimeout)
+	step3Ctx, cancel3 := context.WithTimeout(context.Background(), p.retryTimeout)
 	defer cancel3()
 	for {
 		req3, err := http.NewRequestWithContext(step3Ctx, http.MethodPost, confirmURL, bytes.NewReader([]byte("{}")))
@@ -204,7 +223,7 @@ func (p *codexImageFilePool) confirmCodexImageUploaded(task *codexImageUploadTas
 			return codexImageUploadOutcome{reason: "step3_" + classifyCodexImageTransportError(err)}
 		}
 		if resp3.StatusCode < 200 || resp3.StatusCode >= 300 {
-			_, _ = io.Copy(io.Discard, resp3.Body)
+			discardLimitedBody(resp3.Body)
 			_ = resp3.Body.Close()
 			return codexImageHTTPFailure(resp3.StatusCode, resp3.Header)
 		}
@@ -291,6 +310,13 @@ func readLimitedBody(body io.Reader, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, _ = io.Copy(io.Discard, body)
+	discardLimitedBody(body)
 	return data, nil
+}
+
+func discardLimitedBody(body io.Reader) {
+	if body == nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(body, codexImageMaxDiscardBytes))
 }
