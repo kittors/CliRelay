@@ -191,6 +191,10 @@ type Config struct {
 	// websocket pinned to the conversation. See CodexUpstreamIncrementalConfig.
 	CodexUpstreamIncremental CodexUpstreamIncrementalConfig `yaml:"codex-upstream-incremental,omitempty" json:"codex-upstream-incremental,omitempty"`
 
+	// CodexImageFiles replaces repeated inline screenshots with uploaded file
+	// IDs on Codex OAuth requests. See CodexImageFilesConfig.
+	CodexImageFiles CodexImageFilesConfig `yaml:"codex-image-files,omitempty" json:"codex-image-files,omitempty"`
+
 	// ProxyPool stores reusable outbound proxies that can be referenced by providers and auth files.
 	ProxyPool []ProxyPoolEntry `yaml:"proxy-pool,omitempty" json:"proxy-pool,omitempty"`
 

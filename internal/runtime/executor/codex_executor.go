@@ -32,6 +32,9 @@ type CodexExecutor struct {
 	// incremental replaces the process-wide chain pool (codex_incremental.go);
 	// tests set it.
 	incremental *codexIncrementalPool
+	// imageFiles replaces the process-wide uploaded image cache
+	// (codex_image_files.go); tests set it.
+	imageFiles *codexImageFilePool
 }
 
 func NewCodexExecutor(cfg *config.Config) *CodexExecutor { return &CodexExecutor{cfg: cfg} }
@@ -182,7 +185,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	recorder := execCtx.Recorder()
 	incremental := e.beginCodexIncrementalTurn(execCtx, sentBody)
 	defer incremental.finish()
-	httpResp, err := e.doCodexResponsesIncremental(execCtx, recorder, httpReq, body, incremental, apiKey) //nolint:bodyclose // body is closed by the defer below.
+	httpResp, err := e.doCodexResponsesIncremental(execCtx, recorder, httpReq, body, sentBody, incremental, apiKey) //nolint:bodyclose // body is closed by the defer below.
 	if err != nil {
 		recorder.RecordResponseError(err)
 		reporter.publishFailureWithContentBytes(execCtx.Context, req.Payload, err.Error())
@@ -219,6 +222,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	for _, line := range codexResponsesSSEPayloads(lines) {
 		switch gjson.GetBytes(line, "type").String() {
 		case "response.failed", "error":
+			execCtx.codexImageFiles.recordStreamRejection(line)
 			streamErr = codexResponsesFailedStatusErr(line)
 			continue
 		}
@@ -415,7 +419,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		}
 	}()
 	//nolint:bodyclose // success body is consumed and closed by the stream goroutine below.
-	httpResp, err := e.doCodexResponsesIncremental(execCtx, recorder, httpReq, body, incremental, apiKey)
+	httpResp, err := e.doCodexResponsesIncremental(execCtx, recorder, httpReq, body, sentBody, incremental, apiKey)
 	if err != nil {
 		recorder.RecordResponseError(err)
 		reporter.publishFailureWithContentBytes(execCtx.Context, req.Payload, err.Error())
@@ -493,6 +497,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				case "response.completed", "response.incomplete":
 					terminal.observe(payload)
 				case "response.failed", "error":
+					execCtx.codexImageFiles.recordStreamRejection(payload)
 					terminalErr = codexResponsesFailedStatusErr(payload)
 				}
 			}

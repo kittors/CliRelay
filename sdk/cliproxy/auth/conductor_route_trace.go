@@ -93,7 +93,7 @@ func failureCause(err error) string {
 		return routetrace.CauseUpstreamContentRefusal
 	case isUpstreamSafetyBlockError(err):
 		return CooldownReasonSafetyBlock
-	case isRequestInvalidError(err):
+	case isRequestInvalidError(err), isDeadFileReferenceError(err):
 		return routetrace.CauseRequestInvalid
 	case isContentPolicyViolation(err):
 		return routetrace.CauseContentPolicy

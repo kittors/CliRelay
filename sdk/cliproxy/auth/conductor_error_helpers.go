@@ -142,9 +142,10 @@ func IsRequestFault(err error) bool {
 // not cool the account down. An upstream content refusal is one even though
 // the upstream may call it invalid_request without the usual
 // invalid_request_error signal: failing it over would only send the same
-// content to more of the pool's accounts.
+// content to more of the pool's accounts. So is a file id the upstream cannot
+// resolve, whatever status it says so with.
 func isRequestFault(err error) bool {
-	return isRequestInvalidError(err) || isContentPolicyViolation(err) || isUpstreamContentRefusal(err) || isSessionSafetyBlockedError(err)
+	return isRequestInvalidError(err) || isContentPolicyViolation(err) || isUpstreamContentRefusal(err) || isSessionSafetyBlockedError(err) || isDeadFileReferenceError(err)
 }
 
 // FailureCause classifies a failed execution as the route trace does an

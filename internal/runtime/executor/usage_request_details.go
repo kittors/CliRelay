@@ -145,6 +145,10 @@ func buildRequestDetailContent(ctx context.Context, includeBodies ...bool) strin
 	if incremental := codexIncrementalRecordFromContext(ginCtx); len(incremental) > 0 {
 		detail["codex_incremental"] = incremental
 	}
+	// Inline image file_id substitution counts only, never file IDs.
+	if imageFiles := codexImageFilesRecordFromContext(ginCtx); len(imageFiles) > 0 {
+		detail["codex_image_files"] = imageFiles
+	}
 	if diagnostic := diagnostics.FromGin(ginCtx); diagnostic != nil {
 		if snapshot := diagnostic.Snapshot(); !snapshot.IsZero() {
 			detail["diagnostic"] = snapshot

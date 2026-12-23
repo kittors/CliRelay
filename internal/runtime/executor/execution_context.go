@@ -107,8 +107,9 @@ type ExecutionContext struct {
 	// translator is not run twice over the same potentially multi-megabyte body.
 	originalPayloadIsRequest bool
 
-	clientFactory HTTPClientFactory
-	recorder      UpstreamRecorder
+	clientFactory   HTTPClientFactory
+	recorder        UpstreamRecorder
+	codexImageFiles *codexImageFilesTurn
 }
 
 type visionFallbackLogContextKey struct{}
