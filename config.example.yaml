@@ -429,6 +429,21 @@ streaming:
 #   conn-max-age-seconds: 480 # rotate upstream websockets between turns before 10-20m backend recycles (capped at 3300)
 #   conn-max-turns: 20        # rotate upstream websockets between turns after this many incremental turns
 
+# Replace repeated inline screenshots with uploaded file_id references on Codex
+# OAuth (ChatGPT) accounts. Each image is sent inline the first time it appears
+# and uploaded in the background after the request succeeds; later full requests
+# send its file_id instead of resending the base64 bytes. If the upstream rejects
+# a file_id, the request is resent with the inline image and the account is not
+# faulted. This saves upload bytes only, not tokens. Uploaded images stay in
+# that account's file storage. API-key, Claude, and Antigravity channels are
+# unaffected. Disabled by default.
+# codex-image-files:
+#   enabled: true             # default false
+#   allow-keys:               # apply only to these downstream keys; empty = all
+#     - "sha256:<hex sha256 of the key>"
+#   min-image-kb: 32          # keep smaller images inline; 0 = default (32)
+#   max-uploads-per-hour: 60  # max uploads per account per hour; 0 = default (60)
+
 # Client-facing Responses WebSocket (GET /v1/responses, /backend-api/codex/responses).
 # Over it Codex sends only what a turn adds (previous_response_id plus the new
 # input items); over HTTP it re-sends the whole conversation every turn,

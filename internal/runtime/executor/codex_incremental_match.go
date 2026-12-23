@@ -573,8 +573,11 @@ func buildCodexIncrementalCreate(cur *codexIncrementalRequest, newItems []codexI
 // buildCodexFullCreate builds the websocket message that sends the whole
 // request, starting (or restarting) a chain. The history is copied once.
 func buildCodexFullCreate(cur *codexIncrementalRequest) []byte {
-	body := cur.body
-	if cur.hasType || len(body) < 2 {
+	return buildCodexFullCreateBody(cur.body, cur.hasType)
+}
+
+func buildCodexFullCreateBody(body []byte, hasType bool) []byte {
+	if hasType || len(body) < 2 {
 		out, _ := sjson.SetBytes(bytes.Clone(body), "type", "response.create")
 		return out
 	}

@@ -111,7 +111,13 @@ func (c *Config) CodexUpstreamIncrementalAllowsKey(apiKey string) bool {
 	if c == nil {
 		return false
 	}
-	entries := c.CodexUpstreamIncremental.AllowKeys
+	return allowKeyMatches(c.CodexUpstreamIncremental.AllowKeys, apiKey)
+}
+
+// allowKeyMatches reports whether apiKey matches an allow-keys list. An empty
+// list allows every key (including an empty one); non-empty entries match
+// either verbatim or as "sha256:" followed by the hex SHA-256 of the key.
+func allowKeyMatches(entries []string, apiKey string) bool {
 	if len(entries) == 0 {
 		return true
 	}
