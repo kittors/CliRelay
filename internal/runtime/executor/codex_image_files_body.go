@@ -240,15 +240,15 @@ func scanCodexInlineImagesInItem(body []byte, start, end int, out []codexInlineI
 		return out
 	}
 	var (
-		hasType         bool
-		itemType        string
-		typeAmbiguous   bool
-		contentStart    int
-		contentEnd      int
-		contentCount    int
-		outputStart     int
-		outputEnd       int
-		outputCount     int
+		hasType       bool
+		itemType      string
+		typeAmbiguous bool
+		contentStart  int
+		contentEnd    int
+		contentCount  int
+		outputStart   int
+		outputEnd     int
+		outputCount   int
 	)
 	pos = skipJSONWhitespace(body, pos+1, end)
 	for pos < end {
