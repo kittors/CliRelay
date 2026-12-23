@@ -36,6 +36,10 @@ import (
 // websocket when it has one and over HTTP otherwise.
 func (e *CodexExecutor) doCodexResponsesIncremental(execCtx *ExecutionContext, recorder UpstreamRecorder, httpReq *http.Request, fallbackBody, sentBody []byte, turn *codexIncrementalTurn, token string) (*http.Response, error) {
 	imgTurn := e.beginCodexImageFilesTurn(execCtx, httpReq, sentBody)
+	if execCtx != nil {
+		// Always overwrite so a reused ExecutionContext never retains a prior turn.
+		execCtx.codexImageFiles = imgTurn
+	}
 	if resp, handled, err := e.sendCodexIncremental(execCtx, recorder, httpReq, turn, token, imgTurn); handled {
 		return resp, err
 	}
@@ -261,7 +265,7 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 				}
 			}
 		})
-		body := &codexIncrementalBody{ctx: ctx, turn: t, pending: append(preamble, first), chatGPT: isCodexChatGPTBackend(execCtx.Auth, httpReq.URL), imageFiles: imgTurn}
+		body := &codexIncrementalBody{ctx: ctx, turn: t, pending: append(preamble, first), chatGPT: isCodexChatGPTBackend(execCtx.Auth, httpReq.URL)}
 		header := http.Header{}
 		header.Set("Content-Type", "text/event-stream")
 		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: header, Body: body, Request: httpReq}, true, nil
@@ -422,15 +426,14 @@ func codexIncrementalErrorResponse(payload []byte) *http.Response {
 // codexIncrementalBody serves one websocket turn as an SSE body. It ends after
 // the turn's final event, leaving the connection to the chain.
 type codexIncrementalBody struct {
-	ctx        context.Context
-	turn       *codexIncrementalTurn
-	pending    [][]byte
-	buf        bytes.Buffer
-	done       bool
-	err        error
-	chatGPT    bool
-	imageFiles *codexImageFilesTurn
-	closeOnce  sync.Once
+	ctx       context.Context
+	turn      *codexIncrementalTurn
+	pending   [][]byte
+	buf       bytes.Buffer
+	done      bool
+	err       error
+	chatGPT   bool
+	closeOnce sync.Once
 }
 
 func (b *codexIncrementalBody) Read(p []byte) (int, error) {
@@ -464,9 +467,6 @@ func (b *codexIncrementalBody) Read(p []byte) (int, error) {
 		case "response.failed", "error":
 			b.turn.terminal = true
 			b.done, b.err = true, io.EOF
-			if b.imageFiles != nil {
-				b.imageFiles.recordStreamRejection(payload)
-			}
 		}
 	}
 	return b.buf.Read(p)

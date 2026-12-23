@@ -51,6 +51,7 @@ type imageFilesE2EUpstream struct {
 	fileSeq       int
 	fileIDs       []string
 	httpResponder func(w http.ResponseWriter, r *http.Request, body string) bool
+	wsResponder   func(w http.ResponseWriter, r *http.Request) bool
 }
 
 func newImageFilesE2EUpstream(t *testing.T, replies ...[]string) *imageFilesE2EUpstream {
@@ -103,6 +104,12 @@ func (u *imageFilesE2EUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"success"}`))
 	case websocket.IsWebSocketUpgrade(r):
+		u.mu.Lock()
+		hook := u.wsResponder
+		u.mu.Unlock()
+		if hook != nil && hook(w, r) {
+			return
+		}
 		u.base.serveWebsocket(w, r)
 	default:
 		body, _ := io.ReadAll(r.Body)
@@ -762,19 +769,18 @@ func TestCodexImageFilesE2E_MidStreamFailureRecordsRejection(t *testing.T) {
 			waitImagePoolIdle(t, exec.imageFiles)
 			exec.incremental.closeAll()
 
-			ctx := incCtx()
-			execCtx := &ExecutionContext{Context: ctx, Auth: auth, SourceFormat: sdktranslator.FromString("openai-response")}
-			turn := exec.beginCodexIncrementalTurn(execCtx, []byte(`{"model":"gpt-5.4","prompt_cache_key":"conv-mid-2","input":[`+u1+`]}`))
-			httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, up.server.URL+"/backend-api/codex/responses", nil)
-			if err != nil {
-				t.Fatal(err)
+			var sawFileID atomic.Bool
+			up.mu.Lock()
+			up.wsResponder = wsMidStreamResponder(t, tc.event, &sawFileID)
+			up.mu.Unlock()
+			if _, err := runResponsesTurnE2E(t, exec, incCtx(), auth, "conv-mid-2", false, u1); err == nil {
+				t.Fatal("expected mid-stream failure error")
 			}
-			imgTurn := exec.beginCodexImageFilesTurn(execCtx, httpReq, turn.cur.body)
-			if _, refs := imgTurn.prepareFull(); len(refs) != 1 {
-				t.Fatalf("expected 1 replaced ref, got %d", len(refs))
+			if !sawFileID.Load() {
+				t.Fatal("expected websocket request to send file_id without inline image")
 			}
-			_, _ = io.ReadAll(&codexIncrementalBody{ctx: ctx, turn: turn, pending: [][]byte{[]byte(tc.event)}, imageFiles: imgTurn})
-			if got := exec.imageFiles.lookup(auth, []codexInlineImage{{digest: findCodexInlineImages(turn.cur.body)[0].digest}}); len(got) != 0 {
+			rawBody := []byte(`{"model":"gpt-5.4","prompt_cache_key":"conv-mid-2","input":[` + u1 + `]}`)
+			if got := exec.imageFiles.lookup(auth, []codexInlineImage{{digest: findCodexInlineImages(rawBody)[0].digest}}); len(got) != 0 {
 				t.Fatalf("mid-stream dead file failure must forget the id and pause, got %+v", got)
 			}
 		})

@@ -215,8 +215,8 @@ func (t *codexImageFilesTurn) enqueueAfterAccept(full bool, newItems []codexIncr
 	if queued > 0 {
 		t.record.update(func(r *codexImageFilesRecord) { r.Queued = queued })
 	}
-	// Release request-scoped references so a streaming codexIncrementalBody
-	// only retains the compact account key, usedRefs, and record.
+	// Release request-scoped references so a streaming turn only retains the
+	// compact account key, usedRefs, and record.
 	t.origBody = nil
 	t.reqHeaders = nil
 	t.ctx = nil

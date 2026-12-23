@@ -222,6 +222,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	for _, line := range codexResponsesSSEPayloads(lines) {
 		switch gjson.GetBytes(line, "type").String() {
 		case "response.failed", "error":
+			execCtx.codexImageFiles.recordStreamRejection(line)
 			streamErr = codexResponsesFailedStatusErr(line)
 			continue
 		}
@@ -496,6 +497,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 				case "response.completed", "response.incomplete":
 					terminal.observe(payload)
 				case "response.failed", "error":
+					execCtx.codexImageFiles.recordStreamRejection(payload)
 					terminalErr = codexResponsesFailedStatusErr(payload)
 				}
 			}
