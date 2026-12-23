@@ -193,6 +193,9 @@ func isBenignClientInputError(err error) bool {
 	if rfe, ok := errors.AsType[cliproxyexecutor.RequestFaultError](err); ok && rfe != nil && rfe.IsRequestFault() {
 		return true
 	}
+	if isDeadFileReferenceError(err) {
+		return true
+	}
 	var parts []string
 	var authErr *Error
 	if errors.As(err, &authErr) && authErr != nil {
