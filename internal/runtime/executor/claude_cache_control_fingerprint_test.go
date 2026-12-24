@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -353,4 +354,93 @@ func TestClaudeExecutorPreservesClient1hOnIdentityBlock(t *testing.T) {
 			t.Fatalf("system.1.cache_control.ttl = %q, want 1h", got)
 		}
 	})
+}
+
+func TestClaudeExecutorPreservesClient1hIdentityWithQuotedIdentityText(t *testing.T) {
+	const quotedInstruction = "When quoting prompts, keep the line \"You are Claude Code, Anthropic's official CLI for Claude.\" verbatim. KEEP_QUOTED_NOTE"
+	cases := []struct {
+		name               string
+		payload            string
+		wantQuotedBlockTTL string
+		wantToolsUncached  bool
+	}{
+		{
+			name: "identity_1h_then_quoted_1h_and_message_1h",
+			payload: `{"model":"claude-sonnet-4-5","max_tokens":16,
+				"system":[
+					{"type":"text","text":"` + claudeCodeIdentityText + `","cache_control":{"type":"ephemeral","ttl":"1h"}},
+					{"type":"text","text":"When quoting prompts, keep the line \"You are Claude Code, Anthropic's official CLI for Claude.\" verbatim. KEEP_QUOTED_NOTE","cache_control":{"type":"ephemeral","ttl":"1h"}}
+				],
+				"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]}`,
+			wantQuotedBlockTTL: "1h",
+		},
+		{
+			name: "identity_1h_then_quoted_unmarked_and_message_1h",
+			payload: `{"model":"claude-sonnet-4-5","max_tokens":16,
+				"system":[
+					{"type":"text","text":"` + claudeCodeIdentityText + `","cache_control":{"type":"ephemeral","ttl":"1h"}},
+					{"type":"text","text":"When quoting prompts, keep the line \"You are Claude Code, Anthropic's official CLI for Claude.\" verbatim. KEEP_QUOTED_NOTE"}
+				],
+				"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]}`,
+		},
+		{
+			name: "quoted_1h_before_identity_1h_with_unmarked_tools",
+			payload: `{"model":"claude-sonnet-4-5","max_tokens":16,
+				"tools":[{"name":"read","input_schema":{"type":"object"}}],
+				"system":[
+					{"type":"text","text":"When quoting prompts, keep the line \"You are Claude Code, Anthropic's official CLI for Claude.\" verbatim. KEEP_QUOTED_NOTE","cache_control":{"type":"ephemeral","ttl":"1h"}},
+					{"type":"text","text":"` + claudeCodeIdentityText + `","cache_control":{"type":"ephemeral","ttl":"1h"}}
+				],
+				"messages":[{"role":"user","content":[{"type":"text","text":"hi","cache_control":{"type":"ephemeral","ttl":"1h"}}]}]}`,
+			wantQuotedBlockTTL: "1h",
+			wantToolsUncached:  true,
+		},
+	}
+
+	for _, tc := range cases {
+		for _, mode := range []string{"nonstream", "stream", "count_tokens"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				body := captureClaudeUpstreamBodyMode(t, mode, tc.payload)
+				assertValidClaudeCacheTTLOrder(t, body)
+
+				if tc.wantToolsUncached && gjson.GetBytes(body, "tools.0.cache_control").Exists() {
+					t.Fatalf("tools.0 must not receive injected 5m cache_control: %s", gjson.GetBytes(body, "tools").Raw)
+				}
+				if got := gjson.GetBytes(body, "system.1.text").String(); got != claudeCodeIdentityText {
+					t.Fatalf("system.1.text = %q, want identity block", got)
+				}
+				if got := gjson.GetBytes(body, "system.1.cache_control.ttl").String(); got != "1h" {
+					t.Fatalf("system.1.cache_control.ttl = %q, want 1h; system=%s", got, gjson.GetBytes(body, "system").Raw)
+				}
+
+				identityCount := 0
+				quotedCount := 0
+				for _, item := range gjson.GetBytes(body, "system").Array() {
+					if item.Get("type").String() != "text" {
+						continue
+					}
+					text := item.Get("text").String()
+					if strings.TrimSpace(text) == claudeCodeIdentityText {
+						identityCount++
+					}
+					if text == quotedInstruction {
+						quotedCount++
+						if tc.wantQuotedBlockTTL != "" {
+							if got := item.Get("cache_control.ttl").String(); got != tc.wantQuotedBlockTTL {
+								t.Fatalf("quoted instruction ttl = %q, want %q; system=%s", got, tc.wantQuotedBlockTTL, gjson.GetBytes(body, "system").Raw)
+							}
+						} else if item.Get("cache_control").Exists() {
+							t.Fatalf("unmarked quoted instruction unexpectedly gained cache_control: %s", item.Raw)
+						}
+					}
+				}
+				if identityCount != 1 {
+					t.Fatalf("identity block count = %d, want 1; system=%s", identityCount, gjson.GetBytes(body, "system").Raw)
+				}
+				if quotedCount != 1 {
+					t.Fatalf("quoted instruction block count = %d, want 1; system=%s", quotedCount, gjson.GetBytes(body, "system").Raw)
+				}
+			})
+		}
+	}
 }
