@@ -498,7 +498,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			if err := execCtx.Context.Err(); err != nil {
 				return err
 			}
-			normalizeCodexResponseDoneLines(eventLines)
+			eventLines = normalizeCodexResponseDoneLines(eventLines)
 			// The framer preserves original multiline data fields. Inspect their
 			// joined JSON without changing the lines forwarded to the translator.
 			for _, payload := range codexResponsesSSEPayloads(eventLines) {

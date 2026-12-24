@@ -112,11 +112,25 @@ func (t *codexResponsesTerminal) publishFailure(ctx context.Context, reporter *u
 	reporter.publishWithOutcome(ctx, t.usage, true)
 }
 
+func formatCodexSSEFieldLine(field string, value []byte, hasCR bool) []byte {
+	out := make([]byte, 0, len(field)+2+len(value)+1)
+	out = append(out, field...)
+	out = append(out, ':', ' ')
+	out = append(out, value...)
+	if hasCR {
+		out = append(out, '\r')
+	}
+	return out
+}
+
 // normalizeCodexResponseDoneLines rewrites the response.done data frames of one
 // emitted SSE event in place and aligns an explicit "event: response.done" line
 // with the rewritten type so clients dispatching on either field recognize it.
-func normalizeCodexResponseDoneLines(eventLines [][]byte) {
-	rewrittenType := ""
+func normalizeCodexResponseDoneLines(eventLines [][]byte) [][]byte {
+	singleIdx := -1
+	singleHasCR := false
+	nonEmptyCount := 0
+	dataCount := 0
 	for i, eventLine := range eventLines {
 		hasCR := bytes.HasSuffix(eventLine, []byte{'\r'})
 		line := bytes.TrimSuffix(eventLine, []byte{'\r'})
@@ -124,19 +138,46 @@ func normalizeCodexResponseDoneLines(eventLines [][]byte) {
 		if !bytes.Equal(field, []byte("data")) {
 			continue
 		}
+		dataCount++
+		if len(bytes.TrimSpace(value)) > 0 {
+			nonEmptyCount++
+			singleIdx = i
+			singleHasCR = hasCR
+		}
+	}
+	if nonEmptyCount == 0 {
+		return eventLines
+	}
+	rewrittenType := ""
+	if nonEmptyCount == 1 {
+		line := bytes.TrimSuffix(eventLines[singleIdx], []byte{'\r'})
+		_, value := codexSSEField(line)
 		if normalized, ok := normalizeCodexResponseDone(value); ok {
 			rewrittenType = gjson.GetBytes(normalized, "type").String()
-			out := make([]byte, 0, len("data: ")+len(normalized)+1)
-			out = append(out, "data: "...)
-			out = append(out, normalized...)
-			if hasCR {
-				out = append(out, '\r')
+			eventLines[singleIdx] = formatCodexSSEFieldLine("data", normalized, singleHasCR)
+		}
+	} else {
+		// Join all data lines when multiple non-empty data fields exist so fragmented
+		// response.done JSON is rewritten while malformed multi-JSON stays untouched.
+		dataParts := make([][]byte, 0, dataCount)
+		dataHasCR := false
+		for _, eventLine := range eventLines {
+			hasCR := bytes.HasSuffix(eventLine, []byte{'\r'})
+			line := bytes.TrimSuffix(eventLine, []byte{'\r'})
+			field, value := codexSSEField(line)
+			if !bytes.Equal(field, []byte("data")) {
+				continue
 			}
-			eventLines[i] = out
+			dataParts = append(dataParts, value)
+			dataHasCR = dataHasCR || hasCR
+		}
+		if normalized, ok := normalizeCodexResponseDone(bytes.Join(dataParts, []byte{'\n'})); ok {
+			rewrittenType = gjson.GetBytes(normalized, "type").String()
+			eventLines = replaceCodexSSEData(eventLines, formatCodexSSEFieldLine("data", normalized, dataHasCR))
 		}
 	}
 	if rewrittenType == "" {
-		return
+		return eventLines
 	}
 	for i, eventLine := range eventLines {
 		hasCR := bytes.HasSuffix(eventLine, []byte{'\r'})
@@ -145,14 +186,9 @@ func normalizeCodexResponseDoneLines(eventLines [][]byte) {
 		if !bytes.Equal(field, []byte("event")) || !bytes.Equal(bytes.TrimSpace(value), []byte("response.done")) {
 			continue
 		}
-		out := make([]byte, 0, len("event: ")+len(rewrittenType)+1)
-		out = append(out, "event: "...)
-		out = append(out, rewrittenType...)
-		if hasCR {
-			out = append(out, '\r')
-		}
-		eventLines[i] = out
+		eventLines[i] = formatCodexSSEFieldLine("event", []byte(rewrittenType), hasCR)
 	}
+	return eventLines
 }
 
 // codexResponsesSSEPayloads inspects complete JSON emitted by the stream framer
