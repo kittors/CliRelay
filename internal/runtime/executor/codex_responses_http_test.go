@@ -213,3 +213,46 @@ func TestCodexResponsesHTTPMalformedTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexResponsesHTTPResponseDone(t *testing.T) {
+	t.Run("done_to_completed", func(t *testing.T) {
+		s := codexResponsesHTTPServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "event: response.done\ndata: {\"type\":\"response.done\",\"response\":{\"status\":\"done\",\"output\":[]}}\n\n")
+		})
+		resp := codexResponsesHTTPPost(t, s)
+		defer func() { _ = resp.Body.Close() }()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events := codexResponsesHTTPParseEvents(string(b))
+		if resp.StatusCode != 200 || len(events) != 1 || events[0].name != "response.completed" ||
+			gjson.Get(events[0].data, "type").String() != "response.completed" ||
+			gjson.Get(events[0].data, "response.status").String() != "completed" {
+			t.Fatalf("status=%d events=%+v wire=%q", resp.StatusCode, events, b)
+		}
+		if strings.Contains(string(b), "response.done") {
+			t.Fatalf("response.done leaked to client: %q", b)
+		}
+	})
+
+	t.Run("failed_to_response_failed_without_duplicate_error", func(t *testing.T) {
+		s := codexResponsesHTTPServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "event: response.done\ndata: {\"type\":\"response.done\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"upstream boom\"}}}\n\n")
+		})
+		resp := codexResponsesHTTPPost(t, s)
+		defer func() { _ = resp.Body.Close() }()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events := codexResponsesHTTPParseEvents(string(b))
+		if len(events) != 1 || events[0].name != "response.failed" ||
+			gjson.Get(events[0].data, "type").String() != "response.failed" ||
+			gjson.Get(events[0].data, "response.status").String() != "failed" {
+			t.Fatalf("status=%d events=%+v wire=%q", resp.StatusCode, events, b)
+		}
+	})
+}
