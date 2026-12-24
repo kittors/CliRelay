@@ -274,19 +274,11 @@ func ConvertGeminiRequestToClaude(modelName string, inputRawJSON []byte, stream 
 
 					// Inline media (inline_data / inlineData) conversion to Claude format
 					inlineData := part.Get("inline_data")
-					mimeKey := "mime_type"
 					if !inlineData.Exists() {
 						inlineData = part.Get("inlineData")
-						mimeKey = "mimeType"
 					}
 					if inlineData.Exists() {
-						mimeType := inlineData.Get(mimeKey).String()
-						if mimeType == "" {
-							mimeType = inlineData.Get("mime_type").String()
-						}
-						if mimeType == "" {
-							mimeType = inlineData.Get("mimeType").String()
-						}
+						mimeType := translatorcommon.GeminiInlineMime(inlineData)
 						data := inlineData.Get("data").String()
 						blockType := "image"
 						if strings.EqualFold(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]), "application/pdf") {
@@ -306,28 +298,11 @@ func ConvertGeminiRequestToClaude(modelName string, inputRawJSON []byte, stream 
 
 					// File data conversion to text content with file info
 					fileData := part.Get("file_data")
-					fileURIKey := "file_uri"
-					fileMimeKey := "mime_type"
 					if !fileData.Exists() {
 						fileData = part.Get("fileData")
-						fileURIKey = "fileUri"
-						fileMimeKey = "mimeType"
 					}
 					if fileData.Exists() {
-						fileURI := strings.TrimSpace(fileData.Get(fileURIKey).String())
-						if fileURI == "" {
-							fileURI = strings.TrimSpace(fileData.Get("file_uri").String())
-						}
-						if fileURI == "" {
-							fileURI = strings.TrimSpace(fileData.Get("fileUri").String())
-						}
-						mimeType := fileData.Get(fileMimeKey).String()
-						if mimeType == "" {
-							mimeType = fileData.Get("mime_type").String()
-						}
-						if mimeType == "" {
-							mimeType = fileData.Get("mimeType").String()
-						}
+						fileURI, mimeType := translatorcommon.GeminiFileDataFields(fileData)
 						baseMime := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
 						if translatorcommon.IsRemoteImageURL(fileURI) && (baseMime == "" || strings.HasPrefix(baseMime, "image/")) {
 							imageContent := `{"type":"image","source":{"type":"url","url":""}}`

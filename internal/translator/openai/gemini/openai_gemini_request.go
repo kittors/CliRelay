@@ -201,21 +201,13 @@ func ConvertGeminiRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 
 					// Handle inline data (images, PDFs, supported audio)
 					inlineData := part.Get("inlineData")
-					mimeKey := "mimeType"
 					if !inlineData.Exists() {
 						inlineData = part.Get("inline_data")
-						mimeKey = "mime_type"
 					}
 					if inlineData.Exists() {
 						onlyTextContent = false
 
-						mimeType := inlineData.Get(mimeKey).String()
-						if mimeType == "" {
-							mimeType = inlineData.Get("mimeType").String()
-						}
-						if mimeType == "" {
-							mimeType = inlineData.Get("mime_type").String()
-						}
+						mimeType := translatorcommon.GeminiInlineMime(inlineData)
 						if mimeType == "" {
 							mimeType = "application/octet-stream"
 						}
@@ -241,28 +233,11 @@ func ConvertGeminiRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 
 					// Handle file data (remote http(s) image URLs)
 					fileData := part.Get("fileData")
-					fileURIKey := "fileUri"
-					fileMimeKey := "mimeType"
 					if !fileData.Exists() {
 						fileData = part.Get("file_data")
-						fileURIKey = "file_uri"
-						fileMimeKey = "mime_type"
 					}
 					if fileData.Exists() {
-						fileURI := strings.TrimSpace(fileData.Get(fileURIKey).String())
-						if fileURI == "" {
-							fileURI = strings.TrimSpace(fileData.Get("fileUri").String())
-						}
-						if fileURI == "" {
-							fileURI = strings.TrimSpace(fileData.Get("file_uri").String())
-						}
-						mimeType := fileData.Get(fileMimeKey).String()
-						if mimeType == "" {
-							mimeType = fileData.Get("mimeType").String()
-						}
-						if mimeType == "" {
-							mimeType = fileData.Get("mime_type").String()
-						}
+						fileURI, mimeType := translatorcommon.GeminiFileDataFields(fileData)
 						baseMime := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
 						if translatorcommon.IsRemoteImageURL(fileURI) && (baseMime == "" || strings.HasPrefix(baseMime, "image/")) {
 							onlyTextContent = false

@@ -575,6 +575,29 @@ func validateClaudeAttachments(root gjson.Result, _, target string) error {
 	return retErr
 }
 
+// GeminiFileDataFields reads fileUri/file_uri and mimeType/mime_type from a
+// Gemini fileData/file_data object, accepting mixed camelCase and snake_case keys.
+func GeminiFileDataFields(fd gjson.Result) (uri, mime string) {
+	uri = strings.TrimSpace(fd.Get("fileUri").String())
+	if uri == "" {
+		uri = strings.TrimSpace(fd.Get("file_uri").String())
+	}
+	mime = fd.Get("mimeType").String()
+	if strings.TrimSpace(mime) == "" {
+		mime = fd.Get("mime_type").String()
+	}
+	return uri, mime
+}
+
+// GeminiInlineMime reads mimeType/mime_type from a Gemini inlineData/inline_data
+// object, accepting mixed camelCase and snake_case keys.
+func GeminiInlineMime(inline gjson.Result) string {
+	if mime := inline.Get("mimeType").String(); strings.TrimSpace(mime) != "" {
+		return mime
+	}
+	return inline.Get("mime_type").String()
+}
+
 func validateGeminiAttachments(root gjson.Result, dst, target string) error {
 	contents := root.Get("contents")
 	if !contents.IsArray() {
@@ -594,16 +617,12 @@ func validateGeminiAttachments(root gjson.Result, dst, target string) error {
 			}
 			inline := part.Get("inline_data")
 			partName := "inline_data"
-			mime := inline.Get("mime_type").String()
 			if !inline.Exists() {
 				inline = part.Get("inlineData")
 				partName = "inlineData"
-				mime = inline.Get("mimeType").String()
-				if mime == "" {
-					mime = inline.Get("mime_type").String()
-				}
 			}
 			if inline.Exists() {
+				mime := GeminiInlineMime(inline)
 				data := strings.TrimSpace(inline.Get("data").String())
 				if data == "" {
 					retErr = unsupportedPartErr(fmt.Sprintf(`%q (empty data)`, partName), msgNum, target)
@@ -628,22 +647,12 @@ func validateGeminiAttachments(root gjson.Result, dst, target string) error {
 
 			fileData := part.Get("file_data")
 			fileName := "file_data"
-			fileURI := fileData.Get("file_uri").String()
-			fileMime := fileData.Get("mime_type").String()
 			if !fileData.Exists() {
 				fileData = part.Get("fileData")
 				fileName = "fileData"
-				fileURI = fileData.Get("fileUri").String()
-				fileMime = fileData.Get("mimeType").String()
-			} else {
-				if fileURI == "" {
-					fileURI = fileData.Get("fileUri").String()
-				}
-				if fileMime == "" {
-					fileMime = fileData.Get("mimeType").String()
-				}
 			}
 			if fileData.Exists() && (dst == "openai" || dst == "codex") {
+				fileURI, fileMime := GeminiFileDataFields(fileData)
 				lowerMime := strings.ToLower(strings.TrimSpace(strings.SplitN(fileMime, ";", 2)[0]))
 				if !IsRemoteImageURL(fileURI) || (lowerMime != "" && !strings.HasPrefix(lowerMime, "image/")) {
 					retErr = unsupportedPartErr(fmt.Sprintf(`%q (%s)`, fileName, lowerMime), msgNum, target)

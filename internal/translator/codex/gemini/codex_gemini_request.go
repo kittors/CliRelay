@@ -171,19 +171,11 @@ func ConvertGeminiRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 
 				// inline data (image / PDF)
 				inlineData := p.Get("inlineData")
-				mimeKey := "mimeType"
 				if !inlineData.Exists() {
 					inlineData = p.Get("inline_data")
-					mimeKey = "mime_type"
 				}
 				if inlineData.Exists() {
-					mimeType := inlineData.Get(mimeKey).String()
-					if mimeType == "" {
-						mimeType = inlineData.Get("mimeType").String()
-					}
-					if mimeType == "" {
-						mimeType = inlineData.Get("mime_type").String()
-					}
+					mimeType := translatorcommon.GeminiInlineMime(inlineData)
 					data := strings.TrimSpace(inlineData.Get("data").String())
 					baseMime := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
 					if data != "" {
@@ -205,16 +197,12 @@ func ConvertGeminiRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 
 				// file data (remote image URL)
 				fileData := p.Get("fileData")
-				fileURIKey := "fileUri"
-				fileMimeKey := "mimeType"
 				if !fileData.Exists() {
 					fileData = p.Get("file_data")
-					fileURIKey = "file_uri"
-					fileMimeKey = "mime_type"
 				}
 				if fileData.Exists() {
-					fileURI := strings.TrimSpace(fileData.Get(fileURIKey).String())
-					baseMime := strings.ToLower(strings.TrimSpace(fileData.Get(fileMimeKey).String()))
+					fileURI, mimeType := translatorcommon.GeminiFileDataFields(fileData)
+					baseMime := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
 					if fileURI != "" && (baseMime == "" || strings.HasPrefix(baseMime, "image/")) {
 						part := `{"type":"input_image","image_url":""}`
 						part, _ = sjson.Set(part, "image_url", fileURI)

@@ -159,6 +159,42 @@ func TestAttachmentAuditEdgeConversions(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:    "gemini->codex/file_data_snake_outer_camel_inner",
+			from:    "gemini",
+			to:      "codex",
+			payload: `{"contents":[{"role":"user","parts":[{"file_data":{"mimeType":"image/png","fileUri":"` + testAttImageURL + `"}}]}]}`,
+			check: func(t *testing.T, out []byte) {
+				img := gjson.GetBytes(out, `input.0.content.0`)
+				if img.Get("type").String() != "input_image" || img.Get("image_url").String() != testAttImageURL {
+					t.Fatalf("mixed file_data dropped in codex: %s", out)
+				}
+			},
+		},
+		{
+			name:    "gemini->openai/file_data_camel_outer_snake_inner",
+			from:    "gemini",
+			to:      "openai",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mime_type":"image/png","file_uri":"` + testAttImageURL + `"}}]}]}`,
+			check: func(t *testing.T, out []byte) {
+				img := gjson.GetBytes(out, `messages.0.content.0`)
+				if img.Get("type").String() != "image_url" || img.Get("image_url.url").String() != testAttImageURL {
+					t.Fatalf("mixed fileData dropped in openai: %s", out)
+				}
+			},
+		},
+		{
+			name:    "gemini->codex/file_data_camel_outer_snake_inner",
+			from:    "gemini",
+			to:      "codex",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mime_type":"image/png","file_uri":"` + testAttImageURL + `"}}]}]}`,
+			check: func(t *testing.T, out []byte) {
+				img := gjson.GetBytes(out, `input.0.content.0`)
+				if img.Get("type").String() != "input_image" || img.Get("image_url").String() != testAttImageURL {
+					t.Fatalf("mixed fileData dropped in codex: %s", out)
+				}
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -334,6 +370,59 @@ func TestAttachmentAuditEdgeValidation(t *testing.T) {
 			from:    "openai-response",
 			to:      "gemini",
 			payload: `{"model":"m","input":[{"type":"message","role":"system","content":[{"type":"input_text","text":"rules"}]}]}`,
+		},
+		{
+			name:    "gemini->codex/file_data_snake_outer_camel_inner_image_allowed",
+			from:    "gemini",
+			to:      "codex",
+			payload: `{"contents":[{"role":"user","parts":[{"file_data":{"mimeType":"image/png","fileUri":"` + testAttImageURL + `"}}]}]}`,
+		},
+		{
+			name:    "gemini->openai/file_data_camel_outer_snake_inner_image_allowed",
+			from:    "gemini",
+			to:      "openai",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mime_type":"image/png","file_uri":"` + testAttImageURL + `"}}]}]}`,
+		},
+		{
+			name:    "gemini->codex/file_data_camel_outer_snake_inner_image_allowed",
+			from:    "gemini",
+			to:      "codex",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mime_type":"image/png","file_uri":"` + testAttImageURL + `"}}]}]}`,
+		},
+		{
+			name:    "gemini->openai/file_data_camel_outer_snake_inner_pdf",
+			from:    "gemini",
+			to:      "openai",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mime_type":"application/pdf","fileUri":"https://example.com/a.pdf"}}]}]}`,
+			wantErr: []string{"fileData", "application/pdf", "message 1"},
+		},
+		{
+			name:    "gemini->codex/file_data_camel_outer_snake_inner_pdf",
+			from:    "gemini",
+			to:      "codex",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mime_type":"application/pdf","fileUri":"https://example.com/a.pdf"}}]}]}`,
+			wantErr: []string{"fileData", "application/pdf", "message 1"},
+		},
+		{
+			name:    "gemini->claude/inline_data_snake_outer_camel_inner_audio_ogg",
+			from:    "gemini",
+			to:      "claude",
+			payload: `{"contents":[{"role":"user","parts":[{"inline_data":{"mimeType":"audio/ogg","data":"` + testAttAudioB64 + `"}}]}]}`,
+			wantErr: []string{"inline_data", "audio/ogg", "message 1"},
+		},
+		{
+			name:    "gemini->codex/inline_data_snake_outer_camel_inner_audio_ogg",
+			from:    "gemini",
+			to:      "codex",
+			payload: `{"contents":[{"role":"user","parts":[{"inline_data":{"mimeType":"audio/ogg","data":"` + testAttAudioB64 + `"}}]}]}`,
+			wantErr: []string{"inline_data", "audio/ogg", "message 1"},
+		},
+		{
+			name:    "gemini->openai/inline_data_snake_outer_camel_inner_audio_ogg",
+			from:    "gemini",
+			to:      "openai",
+			payload: `{"contents":[{"role":"user","parts":[{"inline_data":{"mimeType":"audio/ogg","data":"` + testAttAudioB64 + `"}}]}]}`,
+			wantErr: []string{"inline_data", "audio/ogg", "message 1"},
 		},
 	}
 
