@@ -53,3 +53,14 @@ func TestCodexResponsesFailedStatusErrKeepsOrdinaryFaultAsBadGateway(t *testing.
 		t.Fatalf("status = %d, want 502", err.code)
 	}
 }
+
+func TestCodexResponsesFailedStatusErrClassifiesServiceUnavailable(t *testing.T) {
+	payload := []byte(`{"type":"error","code":"service_unavailable","headers":{"retry-after":"45"},"message":"temporarily unavailable"}`)
+	err := codexResponsesFailedStatusErr(payload)
+	if err.code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", err.code)
+	}
+	if err.retryAfter == nil || *err.retryAfter != 45*time.Second {
+		t.Fatalf("retryAfter = %v, want 45s", err.retryAfter)
+	}
+}

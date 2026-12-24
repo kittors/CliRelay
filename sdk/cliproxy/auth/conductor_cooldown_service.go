@@ -523,6 +523,7 @@ func isTransientUpstreamOverloadError(err *Error) bool {
 	for _, signal := range []string{
 		"server_is_overloaded",
 		"service_unavailable_error",
+		"service_unavailable",
 		"overloaded",
 	} {
 		if strings.Contains(haystack, signal) {

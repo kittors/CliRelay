@@ -45,7 +45,12 @@ func applyAuthFailureState(auth *Auth, resultErr *Error, retryAfter *time.Durati
 		if quotaCooldownDisabledForAuth(auth) {
 			auth.NextRetryAfter = time.Time{}
 		} else if wait, ok := upstreamFailureCooldown(Result{RetryAfter: retryAfter}); ok {
+			if isTransientUpstreamOverloadError(resultErr) {
+				wait = min(wait, maxTransientOverloadCooldown)
+			}
 			auth.NextRetryAfter = now.Add(wait)
+		} else if isTransientUpstreamOverloadError(resultErr) {
+			auth.NextRetryAfter = now.Add(transientUpstreamOverloadCooldown)
 		} else {
 			auth.NextRetryAfter = now.Add(1 * time.Minute)
 		}
