@@ -175,6 +175,7 @@ func ConvertClaudeRequestToGemini(modelName string, inputRawJSON []byte, _ bool)
 		// contents included, per tool. The old code created the array right
 		// before the first append, so it sits at the same place either way.
 		var declarations translatorcommon.JSONArrayBuilder
+		var declaredNames map[string]struct{}
 		toolsResult.ForEach(func(_, toolResult gjson.Result) bool {
 			inputSchemaResult := toolResult.Get("input_schema")
 			if inputSchemaResult.Exists() && inputSchemaResult.IsObject() {
@@ -184,14 +185,23 @@ func ConvertClaudeRequestToGemini(modelName string, inputRawJSON []byte, _ bool)
 				tool = translatorcommon.StripAnthropicToolFieldsForGemini(tool)
 				if gjson.Valid(tool) && gjson.Parse(tool).IsObject() {
 					declarations.Append(tool)
+					if name := toolResult.Get("name").String(); name != "" {
+						if declaredNames == nil {
+							declaredNames = make(map[string]struct{})
+						}
+						declaredNames[name] = struct{}{}
+					}
 				}
 			}
 			return true
 		})
 		if declarations.Len() > 0 {
 			out, _ = sjson.SetRaw(out, "tools", `[{"functionDeclarations":`+declarations.String()+`}]`)
-			if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))); fcJSON != "" {
-				out, _ = sjson.SetRaw(out, "toolConfig.functionCallingConfig", fcJSON)
+			tcSpec := translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))
+			if _, ok := declaredNames[tcSpec.Name]; tcSpec.Kind != translatorcommon.ToolChoiceNamed || ok {
+				if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+					out, _ = sjson.SetRaw(out, "toolConfig.functionCallingConfig", fcJSON)
+				}
 			}
 		} else {
 			out, _ = sjson.Delete(out, "tools")

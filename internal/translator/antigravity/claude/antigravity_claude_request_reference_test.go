@@ -352,6 +352,7 @@ func convertClaudeRequestToAntigravityReference(modelName string, inputRawJSON [
 	// tools
 	toolsJSON := ""
 	toolDeclCount := 0
+	var declaredNames map[string]struct{}
 	allowedToolKeys := []string{"name", "description", "behavior", "parameters", "parametersJsonSchema", "response", "responseJsonSchema"}
 	toolsResult := gjson.GetBytes(rawJSON, "tools")
 	if toolsResult.IsArray() {
@@ -373,6 +374,12 @@ func convertClaudeRequestToAntigravityReference(modelName string, inputRawJSON [
 				}
 				toolsJSON, _ = sjson.SetRaw(toolsJSON, "0.functionDeclarations.-1", tool)
 				toolDeclCount++
+				if name := toolResult.Get("name").String(); name != "" {
+					if declaredNames == nil {
+						declaredNames = make(map[string]struct{})
+					}
+					declaredNames[name] = struct{}{}
+				}
 			}
 		}
 	}
@@ -414,8 +421,11 @@ func convertClaudeRequestToAntigravityReference(modelName string, inputRawJSON [
 	}
 	if toolDeclCount > 0 {
 		out, _ = sjson.SetRaw(out, "request.tools", toolsJSON)
-		if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))); fcJSON != "" {
-			out, _ = sjson.SetRaw(out, "request.toolConfig.functionCallingConfig", fcJSON)
+		tcSpec := translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))
+		if _, ok := declaredNames[tcSpec.Name]; tcSpec.Kind != translatorcommon.ToolChoiceNamed || ok {
+			if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+				out, _ = sjson.SetRaw(out, "request.toolConfig.functionCallingConfig", fcJSON)
+			}
 		}
 	}
 

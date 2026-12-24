@@ -245,6 +245,8 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 	toolsFirst := true
 	hasTools := false
 	var shortMap map[string]string
+	var builtinWebSearchNames map[string]struct{}
+	var functionNames map[string]struct{}
 	appendTool := func(raw string) {
 		if raw == "" {
 			return
@@ -271,6 +273,12 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 			toolResult := toolResults[i]
 			// Special handling: map Claude web search tool to Codex web_search
 			if toolResult.Get("type").String() == "web_search_20250305" {
+				if name := toolResult.Get("name").String(); name != "" {
+					if builtinWebSearchNames == nil {
+						builtinWebSearchNames = make(map[string]struct{}, 1)
+					}
+					builtinWebSearchNames[name] = struct{}{}
+				}
 				appendTool(`{"type":"web_search"}`)
 				continue
 			}
@@ -278,6 +286,12 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 			tool, _ = sjson.Set(tool, "type", "function")
 			if v := toolResult.Get("name"); v.Exists() {
 				name := v.String()
+				if name != "" {
+					if functionNames == nil {
+						functionNames = make(map[string]struct{}, len(toolResults))
+					}
+					functionNames[name] = struct{}{}
+				}
 				if short, ok := shortMap[name]; ok {
 					name = short
 				} else {
@@ -341,15 +355,31 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 			}
 			return shortenNameIfNeeded(name)
 		}
-		if val, isRaw, ok := common.CodexToolChoice(tcSpec, shorten); ok {
-			out.WriteString(`,"tool_choice":`)
+		out.WriteString(`,"tool_choice":`)
+		if tcSpec.Kind == common.ToolChoiceNamed {
+			if _, ok := builtinWebSearchNames[tcSpec.Name]; ok {
+				out.WriteString(`{"type":"web_search"}`)
+			} else if _, ok := functionNames[tcSpec.Name]; ok {
+				if val, isRaw, ok := common.CodexToolChoice(tcSpec, shorten); ok {
+					if isRaw {
+						out.WriteString(val)
+					} else {
+						out.Write(mustJSONString(val))
+					}
+				} else {
+					out.WriteString(`"auto"`)
+				}
+			} else {
+				out.WriteString(`"auto"`)
+			}
+		} else if val, isRaw, ok := common.CodexToolChoice(tcSpec, shorten); ok {
 			if isRaw {
 				out.WriteString(val)
 			} else {
 				out.Write(mustJSONString(val))
 			}
 		} else {
-			out.WriteString(`,"tool_choice":"auto"`)
+			out.WriteString(`"auto"`)
 		}
 	}
 	// Anthropic's opt-out is the inverse of the Responses parallel flag.

@@ -133,6 +133,7 @@ func convertClaudeRequestToCLIReference(modelName string, inputRawJSON []byte, _
 	// tools
 	if toolsResult := gjson.GetBytes(rawJSON, "tools"); toolsResult.IsArray() {
 		hasTools := false
+		var declaredNames map[string]struct{}
 		toolsResult.ForEach(func(_, toolResult gjson.Result) bool {
 			inputSchemaResult := toolResult.Get("input_schema")
 			if inputSchemaResult.Exists() && inputSchemaResult.IsObject() {
@@ -146,13 +147,22 @@ func convertClaudeRequestToCLIReference(modelName string, inputRawJSON []byte, _
 						hasTools = true
 					}
 					out, _ = sjson.SetRaw(out, "request.tools.0.functionDeclarations.-1", tool)
+					if name := toolResult.Get("name").String(); name != "" {
+						if declaredNames == nil {
+							declaredNames = make(map[string]struct{})
+						}
+						declaredNames[name] = struct{}{}
+					}
 				}
 			}
 			return true
 		})
 		if hasTools {
-			if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))); fcJSON != "" {
-				out, _ = sjson.SetRaw(out, "request.toolConfig.functionCallingConfig", fcJSON)
+			tcSpec := translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))
+			if _, ok := declaredNames[tcSpec.Name]; tcSpec.Kind != translatorcommon.ToolChoiceNamed || ok {
+				if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+					out, _ = sjson.SetRaw(out, "request.toolConfig.functionCallingConfig", fcJSON)
+				}
 			}
 		} else {
 			out, _ = sjson.Delete(out, "request.tools")
