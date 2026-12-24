@@ -182,6 +182,15 @@ func TestAPICallAllowlistPolicies(t *testing.T) {
 			"http://169.254.170.2/v2/credentials",
 			"http://100.100.100.200/latest/meta-data/",
 			"http://[fd00:ec2::254]/latest/meta-data/",
+			"http://[fd00:ec2::23]/v1/credentials",
+			"http://[fd20:ce::254]/computeMetadata/v1/",
+			"http://[fd00:c1::a9fe:a9fe]/opc/v2/instance/",
+			"http://[fd00:a9fe:a9fe::1]/v1/token",
+			"http://[fd00:42::42]/",
+			"http://[64:ff9b::a9fe:a9fe]/latest/meta-data/",
+			"http://[64:ff9b::7f00:1]/admin",
+			"http://[64:ff9b:1::a9fe:a9fe]/latest/meta-data/",
+			"http://[::ffff:0:a9fe:a9fe]/latest/meta-data/",
 		} {
 			status, payload := svc.APICall(context.Background(), APICallRequest{
 				Method: http.MethodGet,
@@ -303,19 +312,38 @@ func TestAPICallAllowlistPolicies(t *testing.T) {
 
 	t.Run("hostname allowlist still refuses unallowed loopback or metadata resolution", func(t *testing.T) {
 		t.Setenv("CLIRELAY_API_CALL_ALLOW", "sneaky.internal")
-		withMockAPICallLookup(t, func(_ context.Context, _ string) ([]netip.Addr, error) {
-			return []netip.Addr{netip.MustParseAddr("169.254.169.254")}, nil
-		})
-		svc := NewForTenant(identity.SystemTenantID, &config.Config{}, nil, Dependencies{})
-		status, payload := svc.APICall(context.Background(), APICallRequest{
-			Method: http.MethodGet,
-			URL:    "http://sneaky.internal/latest/meta-data/",
-		})
-		if status != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400; payload=%#v", status, payload)
+		for _, ip := range []string{"169.254.169.254", "fd20:ce::254", "64:ff9b::a9fe:a9fe"} {
+			withMockAPICallLookup(t, func(_ context.Context, _ string) ([]netip.Addr, error) {
+				return []netip.Addr{netip.MustParseAddr(ip)}, nil
+			})
+			svc := NewForTenant(identity.SystemTenantID, &config.Config{}, nil, Dependencies{})
+			status, payload := svc.APICall(context.Background(), APICallRequest{
+				Method: http.MethodGet,
+				URL:    "http://sneaky.internal/latest/meta-data/",
+			})
+			if status != http.StatusBadRequest {
+				t.Fatalf("ip %s: status = %d, want 400; payload=%#v", ip, status, payload)
+			}
+			if errPayload, ok := payload.(APIErrorPayload); !ok || errPayload.Error.Code != "blocked_private_address" {
+				t.Fatalf("ip %s: payload = %#v, want blocked_private_address", ip, payload)
+			}
 		}
-		if errPayload, ok := payload.(APIErrorPayload); !ok || errPayload.Error.Code != "blocked_private_address" {
-			t.Fatalf("payload = %#v, want blocked_private_address", payload)
+	})
+
+	t.Run("exact GCP IPv6 metadata IP literal passes SSRF check and logs WARN", func(t *testing.T) {
+		logs := captureLogrus(t)
+		t.Setenv(APICallAllowEnvVar, "fd20:ce::254")
+		svc := NewForTenant(identity.SystemTenantID, &config.Config{}, nil, Dependencies{})
+		status, payload := svc.APICall(canceledContext(), APICallRequest{
+			Method: http.MethodGet,
+			URL:    "http://[fd20:ce::254]/computeMetadata/v1/",
+		})
+		if status == http.StatusBadRequest {
+			t.Fatalf("expected exact fd20:ce::254 literal to pass allow-list check, got 400: %#v", payload)
+		}
+		out := logs.String()
+		if !strings.Contains(out, "level=warning") || !strings.Contains(out, "fd20:ce::254") {
+			t.Fatalf("expected WARN log for exact fd20:ce::254 allow, got: %s", out)
 		}
 	})
 

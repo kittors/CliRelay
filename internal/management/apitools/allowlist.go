@@ -28,8 +28,22 @@ var (
 	// 169.254.0.0/16 / fe80::/10 that must never be unlocked by broad CIDRs or
 	// hostnames.
 	extraExactIPOnlyAddrs = map[netip.Addr]struct{}{
-		netip.MustParseAddr("100.100.100.200"): {}, // Alibaba Cloud metadata
-		netip.MustParseAddr("fd00:ec2::254"):   {}, // AWS IMDSv2 IPv6
+		netip.MustParseAddr("100.100.100.200"):    {}, // Alibaba Cloud ECS metadata
+		netip.MustParseAddr("fd00:ec2::254"):      {}, // AWS EC2 IMDSv2 IPv6
+		netip.MustParseAddr("fd00:ec2::23"):       {}, // AWS EKS Pod Identity Agent IPv6
+		netip.MustParseAddr("fd20:ce::254"):       {}, // GCP Compute Engine metadata IPv6
+		netip.MustParseAddr("fd00:c1::a9fe:a9fe"): {}, // Oracle Cloud Infrastructure IMDS IPv6
+		netip.MustParseAddr("fd00:a9fe:a9fe::1"):  {}, // Linode / Akamai metadata IPv6
+		netip.MustParseAddr("fd00:42::42"):        {}, // Scaleway Instance Metadata IPv6
+	}
+
+	// NAT64 and IPv4-translated IPv6 prefixes can embed loopback or metadata
+	// IPv4 addresses (e.g. 64:ff9b::a9fe:a9fe, 64:ff9b::7f00:1), so require
+	// exact bare IP entries for every address inside them.
+	exactIPOnlyPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("64:ff9b::/96"),     // RFC 6052 NAT64 well-known
+		netip.MustParsePrefix("64:ff9b:1::/48"),   // RFC 8215 NAT64 local-use
+		netip.MustParsePrefix("::ffff:0:0:0/96"),  // RFC 2765 IPv4-translated
 	}
 
 	apiCallAllowlistMu      sync.RWMutex
@@ -113,8 +127,9 @@ func (a *apiCallAllowlist) matchAddr(addr netip.Addr) (string, bool) {
 
 // requiresExactIPAllow reports addresses that are never unlocked by a CIDR
 // (even /32 or /128) or a hostname match. Loopback, unspecified, link-local
-// (covering 169.254.169.254 and fe80::/10), and known cloud metadata endpoints
-// must be listed individually as bare IP literals.
+// (covering 169.254.169.254 and fe80::/10), NAT64 / IPv4-translated prefixes,
+// and known cloud metadata endpoints must be listed individually as bare IP
+// literals.
 func requiresExactIPAllow(addr netip.Addr) bool {
 	addr = addr.WithZone("").Unmap()
 	if !addr.IsValid() {
@@ -123,8 +138,15 @@ func requiresExactIPAllow(addr netip.Addr) bool {
 	if addr.IsLoopback() || addr.IsUnspecified() || addr.IsLinkLocalUnicast() {
 		return true
 	}
-	_, extra := extraExactIPOnlyAddrs[addr]
-	return extra
+	if _, extra := extraExactIPOnlyAddrs[addr]; extra {
+		return true
+	}
+	for _, prefix := range exactIPOnlyPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func normalizeAllowlistHost(raw string) string {

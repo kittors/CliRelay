@@ -101,10 +101,13 @@ trusted-proxies: []
 # (e.g. Ollama, vLLM, LiteLLM), set the process environment variable
 # CLIRELAY_API_CALL_ALLOW to a comma-separated list of hostnames, literal IPs,
 # or CIDRs (empty by default, keeping all private/reserved addresses blocked).
-# System tenant only. Loopback, unspecified, link-local, and cloud metadata IPs
-# (e.g. 127.0.0.1, ::1, 169.254.169.254, 100.100.100.200, fd00:ec2::254) are
-# unlocked ONLY when listed individually as bare IP literals, never by CIDRs or
-# hostnames. See docs/production-checklist.md for SSRF risks.
+# System tenant only. Loopback, unspecified, link-local, NAT64 /
+# IPv4-translated prefixes (64:ff9b::/96, 64:ff9b:1::/48, ::ffff:0:0:0/96),
+# and cloud metadata IPs (e.g. 127.0.0.1, ::1, 169.254.169.254, 169.254.170.2,
+# 169.254.170.23, 100.100.100.200, fd00:ec2::254, fd00:ec2::23, fd20:ce::254,
+# fd00:c1::a9fe:a9fe, fd00:a9fe:a9fe::1, fd00:42::42) are unlocked ONLY when
+# listed individually as bare IP literals, never by CIDRs or hostnames.
+# See docs/production-checklist.md for SSRF risks.
 remote-management:
   # Whether to allow remote (non-localhost) management access.
   # When false, only localhost can access management endpoints (a key is still required).
