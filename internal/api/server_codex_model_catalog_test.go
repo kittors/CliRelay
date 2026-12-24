@@ -325,4 +325,163 @@ func TestCodexModelCatalogRouteAuthScopingFastETagAndUnlisting(t *testing.T) {
 	if len(scopedBySlug[modelFast].AdditionalSpeedTiers) != 0 || len(scopedBySlug[modelFast].ServiceTiers) != 0 {
 		t.Fatalf("scoped catalog restricted to Drop Channel still exposed Fast: %#v / %#v", scopedBySlug[modelFast].AdditionalSpeedTiers, scopedBySlug[modelFast].ServiceTiers)
 	}
+
+	// 8. Empty scoped catalog returns {"models":[]} (never null) with ETag / 304.
+	emptyRouter := gin.New()
+	emptyRouter.GET("/v1/codex/model-catalog", func(c *gin.Context) {
+		c.Set("tenantID", identity.SystemTenantID)
+		c.Set("accessMetadata", map[string]string{
+			"allowed-models": "non-existent-model",
+		})
+		server.codexModelCatalogHandler(openaiHandler)(c)
+	})
+	emptyRec := httptest.NewRecorder()
+	emptyRouter.ServeHTTP(emptyRec, httptest.NewRequest(http.MethodGet, "/v1/codex/model-catalog", nil))
+	if emptyRec.Code != http.StatusOK {
+		t.Fatalf("empty catalog status = %d body = %s", emptyRec.Code, emptyRec.Body.String())
+	}
+	if emptyRec.Body.String() != `{"models":[]}` {
+		t.Fatalf("empty catalog body = %s, want {\"models\":[]}", emptyRec.Body.String())
+	}
+	emptyETag := emptyRec.Header().Get("ETag")
+	if emptyETag == "" {
+		t.Fatal("empty catalog missing ETag")
+	}
+	emptyReq304 := httptest.NewRequest(http.MethodGet, "/v1/codex/model-catalog", nil)
+	emptyReq304.Header.Set("If-None-Match", emptyETag)
+	emptyRec304 := httptest.NewRecorder()
+	emptyRouter.ServeHTTP(emptyRec304, emptyReq304)
+	if emptyRec304.Code != http.StatusNotModified {
+		t.Fatalf("empty catalog 304 status = %d, want 304", emptyRec304.Code)
+	}
+
+	// 9. Switching pass -> drop rotates ETag and removes Fast tier.
+	passAuth, ok := manager.GetByID(authPassID)
+	if !ok || passAuth == nil {
+		t.Fatalf("missing auth %s", authPassID)
+	}
+	droppedAuth := passAuth.Clone()
+	droppedAuth.Attributes["codex_service_tier"] = "drop"
+	if _, err := manager.Update(context.Background(), droppedAuth); err != nil {
+		t.Fatalf("update pass auth to drop: %v", err)
+	}
+	afterDropRec := doGet("/team-pass/v1/codex/model-catalog", "sk-catalog-valid", "", passRec.Header().Get("ETag"))
+	if afterDropRec.Code != http.StatusOK {
+		t.Fatalf("after drop status = %d, want 200 (ETag must change)", afterDropRec.Code)
+	}
+	if afterDropRec.Header().Get("ETag") == passRec.Header().Get("ETag") {
+		t.Fatal("team-pass ETag did not rotate after pass -> drop")
+	}
+	var afterDropResp codexCatalogTestResponse
+	if err := json.Unmarshal(afterDropRec.Body.Bytes(), &afterDropResp); err != nil {
+		t.Fatalf("unmarshal after-drop catalog: %v", err)
+	}
+	afterDropBySlug := codexCatalogBySlug(afterDropResp.Models)
+	if len(afterDropBySlug[modelFast].AdditionalSpeedTiers) != 0 || len(afterDropBySlug[modelFast].ServiceTiers) != 0 {
+		t.Fatalf("after pass -> drop modelFast still exposed Fast: %#v / %#v", afterDropBySlug[modelFast].AdditionalSpeedTiers, afterDropBySlug[modelFast].ServiceTiers)
+	}
+}
+
+func TestCodexModelCatalogTenantTierIsolationAndReasoningFallback(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	modeldiscovery.ResetForTest()
+	t.Cleanup(modeldiscovery.ResetForTest)
+
+	const (
+		modelShared = "gpt-codex-tenant-iso"
+		sysAuthID   = "codex-sys-iso-auth"
+		tenAuthID   = "codex-ten-iso-auth"
+		tenantID    = "tenant-isolated"
+	)
+
+	cfg := &proxyconfig.Config{AuthDir: t.TempDir()}
+	cfg.Routing.IncludeDefaultGroup = true
+	cfg.SanitizeRouting()
+
+	manager := auth.NewManager(nil, nil, nil)
+	manager.SetConfig(cfg)
+	reg := registry.GetGlobalRegistry()
+
+	sysAuth := &auth.Auth{
+		ID:         sysAuthID,
+		Label:      "Sys Pass Channel",
+		Provider:   "codex",
+		Status:     auth.StatusActive,
+		Attributes: map[string]string{"codex_service_tier": "pass"},
+		Metadata:   map[string]any{"access_token": "tok-sys"},
+	}
+	tenAuth := &auth.Auth{
+		ID:         tenAuthID,
+		TenantID:   tenantID,
+		Label:      "Tenant Pass Channel",
+		Provider:   "codex",
+		Status:     auth.StatusActive,
+		Attributes: map[string]string{"codex_service_tier": "pass"},
+		Metadata:   map[string]any{"access_token": "tok-ten"},
+	}
+	if _, err := manager.Register(context.Background(), sysAuth); err != nil {
+		t.Fatalf("register sys auth: %v", err)
+	}
+	if _, err := manager.Register(context.Background(), tenAuth); err != nil {
+		t.Fatalf("register tenant auth: %v", err)
+	}
+	reg.RegisterClient(sysAuthID, "codex", []*registry.ModelInfo{{ID: modelShared, Object: "model", OwnedBy: "openai", Type: "codex"}})
+	reg.RegisterClient(tenAuthID, "codex", []*registry.ModelInfo{{ID: modelShared, Object: "model", OwnedBy: "openai", Type: "codex"}})
+	t.Cleanup(func() {
+		reg.UnregisterClient(sysAuthID)
+		reg.UnregisterClient(tenAuthID)
+	})
+
+	modeldiscovery.Store(identity.SystemTenantID, "codex", []*sdkmodelcatalog.ModelInfo{
+		{
+			ID:                   modelShared,
+			AdditionalSpeedTiers: []string{"fast"},
+			ServiceTiers: []sdkmodelcatalog.CodexServiceTier{
+				{ID: "default", Name: "Standard", Description: "Standard speed"},
+				{ID: "priority", Name: "Fast", Description: "Fast priority speed"},
+			},
+			Thinking: &sdkmodelcatalog.ThinkingSupport{Levels: []string{"low", "high"}},
+		},
+	})
+
+	server := NewServer(cfg, manager, sdkaccess.NewManager(), filepath.Join(t.TempDir(), "config.yaml"), WithRequestLoggerFactory(nil))
+	openaiHandler := server.newTestOpenAIHandler()
+	fetchForTenant := func(tid string) codexCatalogTestResponse {
+		t.Helper()
+		router := gin.New()
+		router.GET("/v1/codex/model-catalog", func(c *gin.Context) {
+			c.Set("tenantID", tid)
+			server.codexModelCatalogHandler(openaiHandler)(c)
+		})
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/codex/model-catalog", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("tenant=%s status=%d body=%s", tid, rec.Code, rec.Body.String())
+		}
+		var resp codexCatalogTestResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("tenant=%s unmarshal: %v", tid, err)
+		}
+		return resp
+	}
+
+	// System tenant receives its discovery speed tiers and thinking levels.
+	sysEntry := codexCatalogBySlug(fetchForTenant(identity.SystemTenantID).Models)[modelShared]
+	if !slices.Equal(sysEntry.AdditionalSpeedTiers, []string{"fast"}) || len(sysEntry.ServiceTiers) != 2 {
+		t.Fatalf("system tenant tiers = %#v / %#v", sysEntry.AdditionalSpeedTiers, sysEntry.ServiceTiers)
+	}
+	var gotEfforts []string
+	for _, level := range sysEntry.SupportedReasoningLevels {
+		gotEfforts = append(gotEfforts, level.Effort)
+	}
+	if !slices.Equal(gotEfforts, []string{"low", "high"}) {
+		t.Fatalf("system tenant reasoning levels = %v, want [low high]", gotEfforts)
+	}
+
+	// Non-system tenant has no discovery snapshot of its own and must not inherit
+	// speed tier metadata from the system tenant or global registry.
+	tenEntry := codexCatalogBySlug(fetchForTenant(tenantID).Models)[modelShared]
+	if len(tenEntry.AdditionalSpeedTiers) != 0 || len(tenEntry.ServiceTiers) != 0 {
+		t.Fatalf("non-system tenant leaked speed tiers: %#v / %#v", tenEntry.AdditionalSpeedTiers, tenEntry.ServiceTiers)
+	}
 }

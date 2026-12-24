@@ -26,11 +26,12 @@ const (
 )
 
 type codexTierMetadata struct {
-	additional []string
-	service    []usage.CcSwitchCodexServiceTier
-	display    string
-	desc       string
-	contextLen int
+	additional      []string
+	service         []usage.CcSwitchCodexServiceTier
+	display         string
+	desc            string
+	contextLen      int
+	reasoningLevels []string
 }
 
 // codexModelCatalogHandler serves GET /v1/codex/model-catalog (and grouped
@@ -81,6 +82,10 @@ func (s *Server) codexModelCatalogHandler(openaiHandler *openai.OpenAIAPIHandler
 			if maxContextWindow <= 0 {
 				maxContextWindow = contextWindow
 			}
+			reasoningLevels := stringSliceValue(entry.model["supported_reasoning_levels"])
+			if len(reasoningLevels) == 0 {
+				reasoningLevels = tierMeta.reasoningLevels
+			}
 			specs = append(specs, usage.CodexModelCatalogSpec{
 				Model:                id,
 				TargetModel:          sourceID,
@@ -88,7 +93,7 @@ func (s *Server) codexModelCatalogHandler(openaiHandler *openai.OpenAIAPIHandler
 				Description:          description,
 				ContextWindow:        contextWindow,
 				MaxContextWindow:     maxContextWindow,
-				ReasoningLevels:      stringSliceValue(entry.model["supported_reasoning_levels"]),
+				ReasoningLevels:      reasoningLevels,
 				InputModalities:      stringSliceValue(entry.model["input_modalities"]),
 				AdditionalSpeedTiers: tierMeta.additional,
 				ServiceTiers:         tierMeta.service,
@@ -153,12 +158,17 @@ func lookupCodexTierMetadata(tenantID, sourceID string, discoveryByID map[string
 	key := strings.ToLower(strings.TrimSpace(sourceID))
 	if discoveryByID != nil {
 		if info := discoveryByID[key]; info != nil {
+			var levels []string
+			if info.Thinking != nil && len(info.Thinking.Levels) > 0 {
+				levels = append([]string(nil), info.Thinking.Levels...)
+			}
 			return codexTierMetadata{
-				additional: append([]string(nil), info.AdditionalSpeedTiers...),
-				service:    convertCodexServiceTiers(info.ServiceTiers),
-				display:    strings.TrimSpace(info.DisplayName),
-				desc:       strings.TrimSpace(info.Description),
-				contextLen: info.ContextLength,
+				additional:      append([]string(nil), info.AdditionalSpeedTiers...),
+				service:         convertCodexServiceTiers(info.ServiceTiers),
+				display:         strings.TrimSpace(info.DisplayName),
+				desc:            strings.TrimSpace(info.Description),
+				contextLen:      info.ContextLength,
+				reasoningLevels: levels,
 			}
 		}
 	}
@@ -168,12 +178,17 @@ func lookupCodexTierMetadata(tenantID, sourceID string, discoveryByID map[string
 		return codexTierMetadata{}
 	}
 	if info := registry.LookupModelInfo(sourceID, "codex"); info != nil {
+		var levels []string
+		if info.Thinking != nil && len(info.Thinking.Levels) > 0 {
+			levels = append([]string(nil), info.Thinking.Levels...)
+		}
 		return codexTierMetadata{
-			additional: append([]string(nil), info.AdditionalSpeedTiers...),
-			service:    convertCodexServiceTiers(info.ServiceTiers),
-			display:    strings.TrimSpace(info.DisplayName),
-			desc:       strings.TrimSpace(info.Description),
-			contextLen: info.ContextLength,
+			additional:      append([]string(nil), info.AdditionalSpeedTiers...),
+			service:         convertCodexServiceTiers(info.ServiceTiers),
+			display:         strings.TrimSpace(info.DisplayName),
+			desc:            strings.TrimSpace(info.Description),
+			contextLen:      info.ContextLength,
+			reasoningLevels: levels,
 		}
 	}
 	return codexTierMetadata{}

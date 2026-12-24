@@ -167,6 +167,14 @@ func (s *Server) resolveScopedModels(c *gin.Context, openaiHandler *openai.OpenA
 		openaiHandler.OpenAIModels(c)
 	}
 
+	if recorder.statusCode >= http.StatusBadRequest {
+		return scopedModelResolution{
+			rawBody:    recorder.body.Bytes(),
+			statusCode: recorder.statusCode,
+			isJSONList: false,
+		}
+	}
+
 	var resp struct {
 		Object string                   `json:"object"`
 		Data   []map[string]interface{} `json:"data"`
