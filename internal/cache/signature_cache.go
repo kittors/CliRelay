@@ -2,6 +2,7 @@ package cache
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"strings"
 	"sync"
@@ -192,4 +193,61 @@ func GetModelGroup(modelName string) string {
 		return "gemini"
 	}
 	return modelName
+}
+
+// ResolveGeminiThoughtSignature validates a client-replayed signature before
+// sending it to a Gemini upstream. It reuses GetModelGroup and
+// HasValidSignature so group-prefixed signatures ("gemini#...") and the Gemini
+// skip sentinel share the same rules as Antigravity replay paths, while
+// rejecting other vendors' tokens (Claude 0x08/0x12 envelopes,
+// "claude-redacted-thinking:", OpenAI Fernet "gAAAA...") and unrecognized data.
+func ResolveGeminiThoughtSignature(signature string) (string, bool) {
+	sig := strings.TrimSpace(signature)
+	if sig == "" {
+		return "", false
+	}
+	if group, rest, hasGroup := strings.Cut(sig, "#"); hasGroup {
+		if group != GetModelGroup("gemini") {
+			return "", false
+		}
+		sig = strings.TrimSpace(rest)
+		if sig == "" {
+			return "", false
+		}
+	}
+	if strings.HasPrefix(sig, "claude-redacted-thinking:") || strings.HasPrefix(sig, "gAAAA") {
+		return "", false
+	}
+	if sig == "skip_thought_signature_validator" {
+		return sig, HasValidSignature("gemini", sig)
+	}
+	if !HasValidSignature("gemini", sig) {
+		return "", false
+	}
+	decoded, ok := decodeSignatureBase64(sig)
+	if !ok || len(decoded) == 0 {
+		return "", false
+	}
+	switch decoded[0] {
+	case 0x0a:
+		return sig, true
+	case 0x08, 0x12:
+		// 0x08 is Anthropic's CAIS envelope; single-layer 0x12 overlaps with
+		// classic Claude signatures, so reject it conservatively.
+		return "", false
+	}
+	inner, ok := decodeSignatureBase64(string(decoded))
+	if ok && len(inner) > 0 && (inner[0] == 0x12 || inner[0] == 0x0a) {
+		return sig, true
+	}
+	return "", false
+}
+
+func decodeSignatureBase64(s string) ([]byte, bool) {
+	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+		if decoded, err := enc.DecodeString(s); err == nil {
+			return decoded, true
+		}
+	}
+	return nil, false
 }

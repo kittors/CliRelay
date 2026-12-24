@@ -139,6 +139,45 @@ func TestHasValidSignature(t *testing.T) {
 	}
 }
 
+func TestResolveGeminiThoughtSignature(t *testing.T) {
+	geminiDoubleB64 := "RXE0RENrZ0lDeEFDR0FJcVFOZDdjUzlleGFuRktRdFcvSzNyZ2MvWDNCcDQ4RmxSbGxOWUlOVU5kR1l1UHMrMGdkMVp0Vkg3ekdKU0g4YVljc2JjN3lNK0FrdGpTNUdqamI4T3Z0VVNETzdQd3pmcFhUOGl3U3hXUEJvTVFRQ09mWTFyMEtTWGZxUUlJakFqdmFGWk83RW1XRlBKckJVOVpkYzdDKw=="
+	geminiField1 := "CiQBjz1rX5mS3o8pQ0Zx7oRmqf3t0V2c1k8s9Hn6Gq0Yw1y2u3i4o5p6a7s8d9f0g1h2j3k4l5z6x7c8v9b0"
+	claudeCAIS := "CAISY2xhdWRlLXNpZ25hdHVyZS1ib2R5LWNsYXVkZS1zaWduYXR1cmUtYm9keS1jbGF1ZGUtc2lnbmF0dXJlLWJvZHkt"
+	claudeClassic := "EqQBCkYIAxgCKkD5mZ7kZ9vQ1Zx7oRmqf3t0V2c1k8s9Hn6Gq0Yw1y2u3i4o5p6a7s8d9f0g1h2j3k4l5z6x7c8v9b0"
+	gptFernet := "gAAAAABpAbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcdefghijklmnopqrstuvwxyzAAAA"
+
+	tests := []struct {
+		name   string
+		in     string
+		want   string
+		wantOK bool
+	}{
+		{"gemini double base64", geminiDoubleB64, geminiDoubleB64, true},
+		{"gemini field 1", geminiField1, geminiField1, true},
+		{"gemini prefixed", "gemini#" + geminiField1, geminiField1, true},
+		{"sentinel", "skip_thought_signature_validator", "skip_thought_signature_validator", true},
+		{"gemini prefixed sentinel", "gemini#skip_thought_signature_validator", "skip_thought_signature_validator", true},
+		{"claude CAIS", claudeCAIS, "", false},
+		{"claude classic 0x12", claudeClassic, "", false},
+		{"claude redacted", "claude-redacted-thinking:EmwKAhgBEgxmb29iYXI=", "", false},
+		{"claude prefix", "claude#" + geminiField1, "", false},
+		{"gpt fernet", gptFernet, "", false},
+		{"gpt prefix", "gpt#" + geminiField1, "", false},
+		{"garbled non-base64", "!!!not-base64-garbled-signature-longer-than-fifty-chars!!!", "", false},
+		{"empty", "   ", "", false},
+		{"short", "CiQB", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ResolveGeminiThoughtSignature(tt.in)
+			if ok != tt.wantOK || got != tt.want {
+				t.Errorf("ResolveGeminiThoughtSignature(%q) = (%q, %v), want (%q, %v)", tt.in, got, ok, tt.want, tt.wantOK)
+			}
+		})
+	}
+}
+
 func TestCacheSignature_TextHashCollisionResistance(t *testing.T) {
 	ClearSignatureCache("")
 
