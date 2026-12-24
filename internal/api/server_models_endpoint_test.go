@@ -452,6 +452,72 @@ func TestEnrichOpenAIModelsWithCatalogInheritsPrefixedPricing(t *testing.T) {
 	}
 }
 
+// The catalog's operator-curated context_length and max_completion_tokens must
+// reach the /v1/models payload: clients that build their model catalog from
+// this endpoint (Codex CLI, the pi provider, ...) otherwise fall back to
+// conservative defaults for models whose limits only live in model_configs.
+func TestEnrichOpenAIModelsWithCatalogPublishesContextLimits(t *testing.T) {
+	usage.CloseDB()
+	if err := usage.InitDB(filepath.Join(t.TempDir(), "usage.db"), config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("usage.InitDB() error = %v", err)
+	}
+	t.Cleanup(usage.CloseDB)
+
+	const contextLength = 131_072
+	const maxCompletionTokens = 8_192
+	if err := usage.UpsertModelConfig(usage.ModelConfigRow{
+		ModelID:             "catalog-limits-model",
+		Enabled:             true,
+		ContextLength:       contextLength,
+		MaxCompletionTokens: maxCompletionTokens,
+	}); err != nil {
+		t.Fatalf("UpsertModelConfig() error = %v", err)
+	}
+
+	models := []map[string]interface{}{{
+		"id":     "catalog-limits-model",
+		"object": "model",
+	}}
+	enrichOpenAIModelsWithCatalog("", models)
+	if got := models[0]["context_length"]; got != contextLength {
+		t.Fatalf("context_length = %v (%T), want %d", got, got, contextLength)
+	}
+	if got := models[0]["max_completion_tokens"]; got != maxCompletionTokens {
+		t.Fatalf("max_completion_tokens = %v (%T), want %d", got, got, maxCompletionTokens)
+	}
+}
+
+// A row that carries no limits (the DEFAULT 0 columns) must not publish zeros
+// that shadow the static registry's context window / completion cap, which the
+// sibling enrichment pass fills in afterwards.
+func TestEnrichOpenAIModelsWithCatalogOmitsZeroContextLimits(t *testing.T) {
+	usage.CloseDB()
+	if err := usage.InitDB(filepath.Join(t.TempDir(), "usage.db"), config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("usage.InitDB() error = %v", err)
+	}
+	t.Cleanup(usage.CloseDB)
+
+	if err := usage.UpsertModelConfig(usage.ModelConfigRow{
+		ModelID:     "no-limits-model",
+		Enabled:     true,
+		Description: "no limits configured",
+	}); err != nil {
+		t.Fatalf("UpsertModelConfig() error = %v", err)
+	}
+
+	models := []map[string]interface{}{{
+		"id":     "no-limits-model",
+		"object": "model",
+	}}
+	enrichOpenAIModelsWithCatalog("", models)
+	if _, hasContextLength := models[0]["context_length"]; hasContextLength {
+		t.Fatalf("unexpected context_length for a row without limits: %#v", models[0]["context_length"])
+	}
+	if _, hasMaxCompletion := models[0]["max_completion_tokens"]; hasMaxCompletion {
+		t.Fatalf("unexpected max_completion_tokens for a row without limits: %#v", models[0]["max_completion_tokens"])
+	}
+}
+
 func modelIDs(models []map[string]interface{}) []string {
 	ids := make([]string, 0, len(models))
 	for _, model := range models {
