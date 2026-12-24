@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	codexauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
@@ -501,16 +500,29 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			eventLines = normalizeCodexResponseDoneLines(eventLines)
 			// The framer preserves original multiline data fields. Inspect their
 			// joined JSON without changing the lines forwarded to the translator.
+			suppressForward := false
 			for _, payload := range codexResponsesSSEPayloads(eventLines) {
 				eventType := gjson.GetBytes(payload, "type").String()
 				incremental.observe(eventType, payload)
 				switch eventType {
 				case "response.completed", "response.incomplete":
 					terminal.observe(payload)
-				case "response.failed", "error":
+				case "response.failed":
 					execCtx.codexImageFiles.recordStreamRejection(payload)
 					terminalErr = codexResponsesFailedStatusErr(payload)
+				case "error":
+					// A bare upstream error frame is not a terminal Responses event.
+					// Forwarding it makes the client give up on this attempt before
+					// the relay can retry, and still leaves it without a
+					// response.completed. Let the handler publish the terminal
+					// failure once the retries are done.
+					execCtx.codexImageFiles.recordStreamRejection(payload)
+					terminalErr = codexResponsesFailedStatusErr(payload)
+					suppressForward = true
 				}
+			}
+			if suppressForward {
+				return terminalErr
 			}
 			var responseFrame bytes.Buffer
 			for _, eventLine := range eventLines {
@@ -726,68 +738,4 @@ func maybeStripCodexHistoryDataURLImagesOnRequest(req cliproxyexecutor.Request, 
 	}
 	req.Payload = stripped
 	return req, opts
-}
-
-func (e *CodexExecutor) cacheHelper(ctx context.Context, auth *cliproxyauth.Auth, from sdktranslator.Format, url string, req cliproxyexecutor.Request, rawJSON []byte, opts cliproxyexecutor.Options) (*http.Request, error) {
-	httpReq, _, err := e.cacheRequest(ctx, auth, from, url, req, rawJSON, opts)
-	return httpReq, err
-}
-
-// cacheRequest is cacheHelper also returning the body as sent, prompt_cache_key
-// included, for callers that read it again (codex_incremental.go).
-func (e *CodexExecutor) cacheRequest(ctx context.Context, auth *cliproxyauth.Auth, from sdktranslator.Format, url string, req cliproxyexecutor.Request, rawJSON []byte, opts cliproxyexecutor.Options) (*http.Request, []byte, error) {
-	var cache codexCache
-	if from == "claude" {
-		userIDResult := gjson.GetBytes(req.Payload, "metadata.user_id")
-		if userIDResult.Exists() {
-			key := codexPromptCacheMapKey(auth, req.Model, userIDResult.String())
-			cache.ID = getOrCreateCodexCacheID(key, codexClaudePromptCacheTTL, uuid.NewString)
-		}
-	} else if from == "openai-response" {
-		promptCacheKey := gjson.GetBytes(req.Payload, "prompt_cache_key")
-		if promptCacheKey.Exists() {
-			cache.ID = codexAccountScopedExplicitSessionID(auth, promptCacheKey.String())
-		} else {
-			// Third-party Responses clients often send no session identifier at
-			// all. Leaving the key off costs them most of the prefix cache, so
-			// derive one the same way selection derives the sticky binding.
-			cache.ID = codexSyntheticSessionID(auth, req.Model, codexSessionPromptCacheSeed(opts, req.Payload))
-		}
-	} else if from == "openai" {
-		// Chat Completions carries no Codex session identity of its own; see
-		// codex_chat_cache_key.go for how one is derived and why only part of the
-		// usual header set goes with it.
-		cache.ID = codexChatPromptCacheKey(ctx, auth, req.Model, opts, req.Payload)
-	}
-
-	if cache.ID != "" {
-		rawJSON, _ = sjson.SetBytes(rawJSON, "prompt_cache_key", cache.ID)
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(rawJSON))
-	if err != nil {
-		return nil, nil, err
-	}
-	for key, values := range codexPromptCacheSessionHeaders(e.cfg, from, cache.ID) {
-		httpReq.Header[key] = values
-	}
-	return httpReq, rawJSON, nil
-}
-
-// codexPromptCacheSessionHeaders are the session headers that go with a prompt
-// cache key. The incremental websocket handshake sends the same ones, so a turn
-// moved onto the socket keeps the cache routing it had over HTTP.
-func codexPromptCacheSessionHeaders(cfg *config.Config, from sdktranslator.Format, cacheID string) http.Header {
-	headers := http.Header{}
-	if cacheID == "" {
-		return headers
-	}
-	if from == "openai" {
-		if codexChatSessionHeaderApplies(cfg) {
-			headers.Set("Session_id", cacheID)
-		}
-		return headers
-	}
-	headers.Set("Conversation_id", cacheID)
-	headers.Set("Session_id", cacheID)
-	return headers
 }
