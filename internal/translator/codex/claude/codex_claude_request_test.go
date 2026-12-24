@@ -80,3 +80,64 @@ func TestConvertClaudeRequestToCodex_InlineSystemBecomesDeveloper(t *testing.T) 
 		t.Fatalf("input[3].content[0].text = %q, want follow up note: %s", got, out)
 	}
 }
+
+func TestConvertClaudeRequestToCodex_SystemForms(t *testing.T) {
+	t.Run("string_matches_single_text_block", func(t *testing.T) {
+		strReq := []byte(`{"model":"gpt-6.2-astra","system":"WORKSPACE_AGENT_POLICY_R2 <a>&b","messages":[{"role":"user","content":"ping"}]}`)
+		arrReq := []byte(`{"model":"gpt-6.2-astra","system":[{"type":"text","text":"WORKSPACE_AGENT_POLICY_R2 <a>&b"}],"messages":[{"role":"user","content":"ping"}]}`)
+
+		strOut := ConvertClaudeRequestToCodex("gpt-6.2-astra", strReq, false)
+		arrOut := ConvertClaudeRequestToCodex("gpt-6.2-astra", arrReq, false)
+
+		if got, want := gjson.GetBytes(strOut, "input").Raw, gjson.GetBytes(arrOut, "input").Raw; got != want {
+			t.Fatalf("string system input = %s, want identical to single block %s", got, want)
+		}
+		items := gjson.GetBytes(strOut, "input").Array()
+		if len(items) != 2 {
+			t.Fatalf("expected 2 input items, got %d: %s", len(items), strOut)
+		}
+		if items[0].Get("role").String() != "developer" ||
+			items[0].Get("content.0.type").String() != "input_text" ||
+			items[0].Get("content.0.text").String() != "WORKSPACE_AGENT_POLICY_R2 <a>&b" {
+			t.Fatalf("unexpected developer system item: %s", items[0].Raw)
+		}
+	})
+
+	t.Run("multiple_text_blocks_and_non_text_skipped", func(t *testing.T) {
+		req := []byte(`{
+			"model": "gpt-6.2-astra",
+			"system": [
+				{"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.300.abc; cc_entrypoint=cli;"},
+				{"type": "custom", "data": "ignored"},
+				{"type": "text", "text": "SECOND_BLOCK", "cache_control": {"type": "ephemeral", "ttl": "1h"}}
+			],
+			"messages": [{"role": "user", "content": "ping"}]
+		}`)
+		out := ConvertClaudeRequestToCodex("gpt-6.2-astra", req, false)
+		items := gjson.GetBytes(out, "input").Array()
+		if len(items) != 2 {
+			t.Fatalf("expected 2 input items, got %d: %s", len(items), out)
+		}
+		parts := items[0].Get("content").Array()
+		if len(parts) != 2 {
+			t.Fatalf("expected 2 compacted text parts (no null hole), got %d: %s", len(parts), items[0].Raw)
+		}
+		if parts[0].Get("text").String() != "x-anthropic-billing-header: cc_version=2.1.300.abc; cc_entrypoint=cli;" {
+			t.Fatalf("parts[0] = %s, want billing text kept under existing codex translator rule", parts[0].Raw)
+		}
+		if parts[1].Get("text").String() != "SECOND_BLOCK" {
+			t.Fatalf("parts[1] = %s, want SECOND_BLOCK", parts[1].Raw)
+		}
+	})
+
+	t.Run("empty_string_and_empty_array_omit_developer_message", func(t *testing.T) {
+		for _, systemJSON := range []string{`""`, `[]`} {
+			req := []byte(`{"model":"gpt-6.2-astra","system":` + systemJSON + `,"messages":[{"role":"user","content":"ping"}]}`)
+			out := ConvertClaudeRequestToCodex("gpt-6.2-astra", req, false)
+			items := gjson.GetBytes(out, "input").Array()
+			if len(items) != 1 || items[0].Get("role").String() != "user" {
+				t.Fatalf("system=%s produced unexpected input: %s", systemJSON, out)
+			}
+		}
+	})
+}

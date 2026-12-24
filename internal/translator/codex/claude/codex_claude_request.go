@@ -57,23 +57,46 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 	}
 
 	// Process system messages and convert them to input content format.
+	// Assemble with bytes.Buffer to avoid sjson full-object copies and null holes
+	// when non-text blocks appear in the array.
+	appendSystemTextRaw := func(buf *bytes.Buffer, first *bool, textResult gjson.Result) {
+		if !*first {
+			buf.WriteByte(',')
+		}
+		*first = false
+		buf.WriteString(`{"type":"input_text","text":`)
+		if textRaw := textResult.Raw; strings.HasPrefix(textRaw, `"`) {
+			buf.WriteString(textRaw)
+		} else {
+			buf.Write(mustJSONString(textResult.String()))
+		}
+		buf.WriteByte('}')
+	}
 	systemsResult := rootResult.Get("system")
 	if systemsResult.IsArray() {
 		systemResults := systemsResult.Array()
-		message := `{"type":"message","role":"developer","content":[]}`
+		var contentBuf bytes.Buffer
+		contentFirst := true
 		for i := 0; i < len(systemResults); i++ {
 			systemResult := systemResults[i]
-			systemTypeResult := systemResult.Get("type")
-			if systemTypeResult.String() == "text" {
-				message, _ = sjson.Set(message, fmt.Sprintf("content.%d.type", i), "input_text")
-				if textRaw := systemResult.Get("text").Raw; strings.HasPrefix(textRaw, `"`) {
-					message, _ = sjson.SetRaw(message, fmt.Sprintf("content.%d.text", i), textRaw)
-				} else {
-					message, _ = sjson.Set(message, fmt.Sprintf("content.%d.text", i), systemResult.Get("text").String())
-				}
+			if systemResult.Get("type").String() == "text" {
+				appendSystemTextRaw(&contentBuf, &contentFirst, systemResult.Get("text"))
 			}
 		}
-		appendInput(message)
+		if !contentFirst {
+			var msgBuf bytes.Buffer
+			msgBuf.WriteString(`{"type":"message","role":"developer","content":[`)
+			msgBuf.Write(contentBuf.Bytes())
+			msgBuf.WriteString(`]}`)
+			appendInput(msgBuf.String())
+		}
+	} else if systemsResult.Type == gjson.String && systemsResult.String() != "" {
+		var msgBuf bytes.Buffer
+		contentFirst := true
+		msgBuf.WriteString(`{"type":"message","role":"developer","content":[`)
+		appendSystemTextRaw(&msgBuf, &contentFirst, systemsResult)
+		msgBuf.WriteString(`]}`)
+		appendInput(msgBuf.String())
 	}
 
 	// Build tool short-name map once for tool_use renames (avoid rescanning tools per call).
