@@ -400,3 +400,45 @@ func TestExecutionContextVirtualModelResponsesUsesRoutedModel(t *testing.T) {
 		}
 	}
 }
+
+func TestExecutionContextNonVirtualResponsesPreservesPayloadBytes(t *testing.T) {
+	// Deliberately use non-canonical formatting and key order so any accidental
+	// rewrite via MutateTopLevelObject fails the byte-for-byte comparison.
+	payload := []byte("{\n  \"input\" : \"hello\",\n  \"model\" : \"gpt-5.5\"\n}\n")
+	original := []byte("{\n  \"instructions\" : \"keep exact bytes\",\n  \"model\" : \"gpt-5.5\"\n}\n")
+
+	for _, tc := range []struct {
+		name     string
+		metadata map[string]any
+		separate bool
+	}{
+		{name: "unset_shared"},
+		{name: "unset_separate", separate: true},
+		{name: "false_shared", metadata: map[string]any{cliproxyexecutor.VirtualModelMemberMetadataKey: false}},
+		{name: "false_separate", metadata: map[string]any{cliproxyexecutor.VirtualModelMemberMetadataKey: false}, separate: true},
+	} {
+		for _, stream := range []bool{false, true} {
+			orig := payload
+			if tc.separate {
+				orig = original
+			}
+			execCtx := newExecutionContext(context.Background(), "openai-compatibility", &config.Config{}, nil,
+				cliproxyexecutor.Request{Model: "different-base-model", Payload: payload},
+				cliproxyexecutor.Options{
+					Stream:          stream,
+					SourceFormat:    sdktranslator.FormatOpenAIResponse,
+					OriginalRequest: orig,
+					Metadata:        tc.metadata,
+				},
+				ExecutionOptions{TargetFormat: sdktranslator.FormatOpenAIResponse, TranslateAsStream: stream},
+			)
+			got, gotOriginal := execCtx.TranslateRequestPair(payload)
+			if !bytes.Equal(got, payload) {
+				t.Fatalf("%s stream=%v: translated bytes changed: got %q want %q", tc.name, stream, got, payload)
+			}
+			if !bytes.Equal(gotOriginal, orig) {
+				t.Fatalf("%s stream=%v: original translated bytes changed: got %q want %q", tc.name, stream, gotOriginal, orig)
+			}
+		}
+	}
+}
