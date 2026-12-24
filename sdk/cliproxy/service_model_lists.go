@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	sdkmodelcatalog "github.com/router-for-me/CLIProxyAPI/v6/sdk/modelcatalog"
 	serviceapp "github.com/router-for-me/CLIProxyAPI/v6/sdkbridge/service"
 	log "github.com/sirupsen/logrus"
 )
