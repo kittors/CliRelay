@@ -41,9 +41,9 @@ var (
 	// IPv4 addresses (e.g. 64:ff9b::a9fe:a9fe, 64:ff9b::7f00:1), so require
 	// exact bare IP entries for every address inside them.
 	exactIPOnlyPrefixes = []netip.Prefix{
-		netip.MustParsePrefix("64:ff9b::/96"),     // RFC 6052 NAT64 well-known
-		netip.MustParsePrefix("64:ff9b:1::/48"),   // RFC 8215 NAT64 local-use
-		netip.MustParsePrefix("::ffff:0:0:0/96"),  // RFC 2765 IPv4-translated
+		netip.MustParsePrefix("64:ff9b::/96"),    // RFC 6052 NAT64 well-known
+		netip.MustParsePrefix("64:ff9b:1::/48"),  // RFC 8215 NAT64 local-use
+		netip.MustParsePrefix("::ffff:0:0:0/96"), // RFC 2765 IPv4-translated
 	}
 
 	apiCallAllowlistMu      sync.RWMutex

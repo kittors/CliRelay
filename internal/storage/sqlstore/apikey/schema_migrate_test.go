@@ -152,9 +152,11 @@ type recordingConn struct {
 	parent *recordingConnector
 }
 
-func (c *recordingConn) Prepare(string) (driver.Stmt, error) { return nil, errUnexpectedLegacyDriverCall }
-func (c *recordingConn) Close() error                        { return nil }
-func (c *recordingConn) Begin() (driver.Tx, error)           { return nil, errUnexpectedLegacyDriverCall }
+func (c *recordingConn) Prepare(string) (driver.Stmt, error) {
+	return nil, errUnexpectedLegacyDriverCall
+}
+func (c *recordingConn) Close() error              { return nil }
+func (c *recordingConn) Begin() (driver.Tx, error) { return nil, errUnexpectedLegacyDriverCall }
 
 func (c *recordingConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
 	c.parent.record(query)

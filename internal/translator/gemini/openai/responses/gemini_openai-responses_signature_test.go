@@ -57,13 +57,13 @@ func buildReasoningRequest(model, summary, encrypted string) []byte {
 
 func TestConvertOpenAIResponsesRequestToGemini_ThoughtSignatureValidation(t *testing.T) {
 	cases := []struct {
-		name        string
-		model       string
-		summary     string
-		encrypted   string
-		wantKept    bool
-		wantSig     string
-		wantAbsent  bool
+		name       string
+		model      string
+		summary    string
+		encrypted  string
+		wantKept   bool
+		wantSig    string
+		wantAbsent bool
 	}{
 		{
 			name:      "gemini single-layer 0x12 signature preserved",
