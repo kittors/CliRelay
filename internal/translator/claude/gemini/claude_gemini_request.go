@@ -314,10 +314,31 @@ func ConvertGeminiRequestToClaude(modelName string, inputRawJSON []byte, stream 
 						fileMimeKey = "mimeType"
 					}
 					if fileData.Exists() {
-						// For file data, we'll convert to text content with file info
+						fileURI := strings.TrimSpace(fileData.Get(fileURIKey).String())
+						if fileURI == "" {
+							fileURI = strings.TrimSpace(fileData.Get("file_uri").String())
+						}
+						if fileURI == "" {
+							fileURI = strings.TrimSpace(fileData.Get("fileUri").String())
+						}
+						mimeType := fileData.Get(fileMimeKey).String()
+						if mimeType == "" {
+							mimeType = fileData.Get("mime_type").String()
+						}
+						if mimeType == "" {
+							mimeType = fileData.Get("mimeType").String()
+						}
+						baseMime := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
+						if translatorcommon.IsRemoteImageURL(fileURI) && (baseMime == "" || strings.HasPrefix(baseMime, "image/")) {
+							imageContent := `{"type":"image","source":{"type":"url","url":""}}`
+							imageContent, _ = sjson.Set(imageContent, "source.url", fileURI)
+							msg, _ = sjson.SetRaw(msg, "content.-1", imageContent)
+							return true
+						}
+						// For non-image or non-http file data, preserve existing text summary.
 						textContent := `{"type":"text","text":""}`
-						fileInfo := "File: " + fileData.Get(fileURIKey).String()
-						if mimeType := fileData.Get(fileMimeKey).String(); mimeType != "" {
+						fileInfo := "File: " + fileURI
+						if mimeType != "" {
 							fileInfo += " (Type: " + mimeType + ")"
 						}
 						textContent, _ = sjson.Set(textContent, "text", fileInfo)

@@ -126,19 +126,26 @@ func ConvertGeminiRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 				continue
 			}
 			parr := parts.Array()
-			var pendingMsg string
+			hasMedia := false
+			for j := 0; j < len(parr); j++ {
+				p := parr[j]
+				if p.Get("inlineData").Exists() || p.Get("inline_data").Exists() || p.Get("fileData").Exists() || p.Get("file_data").Exists() {
+					hasMedia = true
+					break
+				}
+			}
+			var pendingParts translatorcommon.JSONArrayBuilder
 			flushPendingMsg := func() {
-				if pendingMsg != "" {
-					inputItems.Append(pendingMsg)
-					pendingMsg = ""
+				if pendingParts.Len() > 0 {
+					msg := `{"type":"message","role":"","content":[]}`
+					msg, _ = sjson.Set(msg, "role", role)
+					msg, _ = sjson.SetRaw(msg, "content", pendingParts.String())
+					inputItems.Append(msg)
+					pendingParts = translatorcommon.JSONArrayBuilder{}
 				}
 			}
 			appendMsgPart := func(part string) {
-				if pendingMsg == "" {
-					pendingMsg = `{"type":"message","role":"","content":[]}`
-					pendingMsg, _ = sjson.Set(pendingMsg, "role", role)
-				}
-				pendingMsg, _ = sjson.SetRaw(pendingMsg, "content.-1", part)
+				pendingParts.Append(part)
 			}
 			for j := 0; j < len(parr); j++ {
 				p := parr[j]
@@ -151,7 +158,14 @@ func ConvertGeminiRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 					part := `{}`
 					part, _ = sjson.Set(part, "type", partType)
 					part, _ = sjson.Set(part, "text", t.String())
-					appendMsgPart(part)
+					if !hasMedia {
+						msg := `{"type":"message","role":"","content":[]}`
+						msg, _ = sjson.Set(msg, "role", role)
+						msg, _ = sjson.SetRaw(msg, "content.-1", part)
+						inputItems.Append(msg)
+					} else {
+						appendMsgPart(part)
+					}
 					continue
 				}
 

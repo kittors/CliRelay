@@ -239,6 +239,40 @@ func ConvertGeminiRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 						contentPartsCount++
 					}
 
+					// Handle file data (remote http(s) image URLs)
+					fileData := part.Get("fileData")
+					fileURIKey := "fileUri"
+					fileMimeKey := "mimeType"
+					if !fileData.Exists() {
+						fileData = part.Get("file_data")
+						fileURIKey = "file_uri"
+						fileMimeKey = "mime_type"
+					}
+					if fileData.Exists() {
+						fileURI := strings.TrimSpace(fileData.Get(fileURIKey).String())
+						if fileURI == "" {
+							fileURI = strings.TrimSpace(fileData.Get("fileUri").String())
+						}
+						if fileURI == "" {
+							fileURI = strings.TrimSpace(fileData.Get("file_uri").String())
+						}
+						mimeType := fileData.Get(fileMimeKey).String()
+						if mimeType == "" {
+							mimeType = fileData.Get("mimeType").String()
+						}
+						if mimeType == "" {
+							mimeType = fileData.Get("mime_type").String()
+						}
+						baseMime := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
+						if translatorcommon.IsRemoteImageURL(fileURI) && (baseMime == "" || strings.HasPrefix(baseMime, "image/")) {
+							onlyTextContent = false
+							contentPart := `{"type":"image_url","image_url":{"url":""}}`
+							contentPart, _ = sjson.Set(contentPart, "image_url.url", fileURI)
+							contentWrapper, _ = sjson.SetRaw(contentWrapper, "arr.-1", contentPart)
+							contentPartsCount++
+						}
+					}
+
 					// Handle function calls (Gemini) -> tool calls (OpenAI)
 					if functionCall := part.Get("functionCall"); functionCall.Exists() {
 						toolCallID := genToolCallID()

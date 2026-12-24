@@ -236,6 +236,10 @@ func ValidateRequestAttachments(from, to string, rawJSON []byte) error {
 	case "claude":
 		return validateClaudeAttachments(root, dst, to)
 	case "gemini":
+		lowerFrom := strings.ToLower(strings.TrimSpace(from))
+		if (lowerFrom == "gemini-cli" || lowerFrom == "antigravity") && root.Get("request").IsObject() {
+			root = root.Get("request")
+		}
 		return validateGeminiAttachments(root, dst, to)
 	default:
 		return nil
@@ -383,12 +387,20 @@ func validateOpenAIResponsesAttachments(root gjson.Result, dst, target string) e
 			return true
 		}
 		msgNum++
+		role := strings.ToLower(strings.TrimSpace(item.Get("role").String()))
 		content := item.Get("content")
 		if !content.IsArray() {
 			return true
 		}
 		content.ForEach(func(_, part gjson.Result) bool {
 			partType := part.Get("type").String()
+			if role == "system" && (dst == "claude" || dst == "gemini") {
+				switch partType {
+				case "input_image", "input_file", "input_audio":
+					retErr = unsupportedRolePartErr(fmt.Sprintf(`%q`, partType), role, msgNum, target)
+					return false
+				}
+			}
 			switch partType {
 			case "", "input_text", "output_text", "text":
 				return true
@@ -623,10 +635,17 @@ func validateGeminiAttachments(root gjson.Result, dst, target string) error {
 				fileName = "fileData"
 				fileURI = fileData.Get("fileUri").String()
 				fileMime = fileData.Get("mimeType").String()
+			} else {
+				if fileURI == "" {
+					fileURI = fileData.Get("fileUri").String()
+				}
+				if fileMime == "" {
+					fileMime = fileData.Get("mimeType").String()
+				}
 			}
-			if fileData.Exists() && dst == "codex" {
-				lowerMime := strings.ToLower(strings.TrimSpace(fileMime))
-				if strings.TrimSpace(fileURI) == "" || (lowerMime != "" && !strings.HasPrefix(lowerMime, "image/")) {
+			if fileData.Exists() && (dst == "openai" || dst == "codex") {
+				lowerMime := strings.ToLower(strings.TrimSpace(strings.SplitN(fileMime, ";", 2)[0]))
+				if !IsRemoteImageURL(fileURI) || (lowerMime != "" && !strings.HasPrefix(lowerMime, "image/")) {
 					retErr = unsupportedPartErr(fmt.Sprintf(`%q (%s)`, fileName, lowerMime), msgNum, target)
 					return false
 				}

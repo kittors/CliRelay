@@ -1,6 +1,8 @@
 package translator_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 
@@ -108,6 +110,55 @@ func TestAttachmentAuditEdgeConversions(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:    "gemini->openai/file_data_http_image",
+			from:    "gemini",
+			to:      "openai",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"image/png","fileUri":"` + testAttImageURL + `"}}]}]}`,
+			check: func(t *testing.T, out []byte) {
+				msg := gjson.GetBytes(out, `messages.0`)
+				img := msg.Get(`content.0`)
+				if img.Get("type").String() != "image_url" || img.Get("image_url.url").String() != testAttImageURL {
+					t.Fatalf("gemini fileData http image dropped in openai: %s", out)
+				}
+			},
+		},
+		{
+			name:    "gemini->claude/file_data_http_image",
+			from:    "gemini",
+			to:      "claude",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"image/png","fileUri":"` + testAttImageURL + `"}}]}]}`,
+			check: func(t *testing.T, out []byte) {
+				img := gjson.GetBytes(out, `messages.0.content.0`)
+				if img.Get("type").String() != "image" || img.Get("source.type").String() != "url" || img.Get("source.url").String() != testAttImageURL {
+					t.Fatalf("gemini fileData http image not converted to url image in claude: %s", out)
+				}
+			},
+		},
+		{
+			name:    "gemini->codex/file_data_http_image",
+			from:    "gemini",
+			to:      "codex",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"image/png","fileUri":"` + testAttImageURL + `"}}]}]}`,
+			check: func(t *testing.T, out []byte) {
+				img := gjson.GetBytes(out, `input.0.content.0`)
+				if img.Get("type").String() != "input_image" || img.Get("image_url").String() != testAttImageURL {
+					t.Fatalf("gemini fileData http image lost in codex: %s", out)
+				}
+			},
+		},
+		{
+			name:    "gemini->claude/file_data_non_image_stays_text",
+			from:    "gemini",
+			to:      "claude",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"application/pdf","fileUri":"gs://bucket/a.pdf"}}]}]}`,
+			check: func(t *testing.T, out []byte) {
+				txt := gjson.GetBytes(out, `messages.0.content.0`)
+				if txt.Get("type").String() != "text" || txt.Get("text").String() != "File: gs://bucket/a.pdf (Type: application/pdf)" {
+					t.Fatalf("non-image fileData changed in claude: %s", out)
+				}
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -118,6 +169,25 @@ func TestAttachmentAuditEdgeConversions(t *testing.T) {
 			}
 			tc.check(t, out)
 		})
+	}
+}
+
+func TestAttachmentPlainTextMultiTextGeminiToCodex(t *testing.T) {
+	payload := `{"contents":[{"role":"user","parts":[{"text":"a"},{"text":"b"}]}]}`
+	out := translator.Request("gemini", "codex", "test-model", []byte(payload), false)
+	items := gjson.GetBytes(out, "input").Array()
+	if len(items) != 2 {
+		t.Fatalf("gemini->codex multi-text content changed: got %d input messages, want 2: %s", len(items), out)
+	}
+	if items[0].Get("content.0.text").String() != "a" || items[1].Get("content.0.text").String() != "b" {
+		t.Fatalf("unexpected message texts: %s", out)
+	}
+	// Baseline SHA256 captured directly from 7cd66fc702 ConvertGeminiRequestToCodex.
+	const wantHash7cd66fc702 = "7e6fb6eabebbfbf0fb79e9d21c47fc7a7ca362d76ff7d6b4d0e36fa2e2156f72"
+	sum := sha256.Sum256(out)
+	gotHash := hex.EncodeToString(sum[:])
+	if gotHash != wantHash7cd66fc702 {
+		t.Fatalf("gemini->codex multi-text bytes changed:\ngot  %s\nwant %s\nout=%s", gotHash, wantHash7cd66fc702, out)
 	}
 }
 
@@ -177,11 +247,105 @@ func TestAttachmentAuditEdgeValidation(t *testing.T) {
 			payload: `{"model":"m","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,` + testAttPDFB64 + `"}}]}]}`,
 			wantErr: []string{"file", "assistant", "message 2"},
 		},
+		{
+			name:    "gemini-cli->claude/audio_ogg_wrapped_request",
+			from:    "gemini-cli",
+			to:      "claude",
+			payload: `{"model":"m","request":{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"audio/ogg","data":"` + testAttAudioB64 + `"}}]}]}}`,
+			wantErr: []string{"inlineData", "audio/ogg", "message 1"},
+		},
+		{
+			name:    "gemini-cli->codex/audio_ogg_wrapped_request",
+			from:    "gemini-cli",
+			to:      "codex",
+			payload: `{"model":"m","request":{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"audio/ogg","data":"` + testAttAudioB64 + `"}}]}]}}`,
+			wantErr: []string{"inlineData", "audio/ogg", "message 1"},
+		},
+		{
+			name:    "gemini-cli->openai/audio_ogg_wrapped_request",
+			from:    "gemini-cli",
+			to:      "openai",
+			payload: `{"model":"m","request":{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"audio/ogg","data":"` + testAttAudioB64 + `"}}]}]}}`,
+			wantErr: []string{"inlineData", "audio/ogg", "message 1"},
+		},
+		{
+			name:    "gemini-cli->openai/audio_wav_wrapped_request_allowed",
+			from:    "gemini-cli",
+			to:      "openai",
+			payload: `{"model":"m","request":{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"audio/wav","data":"` + testAttAudioB64 + `"}}]}]}}`,
+		},
+		{
+			name:    "antigravity->claude/audio_ogg_wrapped_request",
+			from:    "antigravity",
+			to:      "claude",
+			payload: `{"model":"m","request":{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"audio/ogg","data":"` + testAttAudioB64 + `"}}]}]}}`,
+			wantErr: []string{"inlineData", "audio/ogg", "message 1"},
+		},
+		{
+			name:    "gemini->openai/file_data_gs_image",
+			from:    "gemini",
+			to:      "openai",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"image/png","fileUri":"gs://bucket/a.png"}}]}]}`,
+			wantErr: []string{"fileData", "image/png", "message 1"},
+		},
+		{
+			name:    "gemini->openai/file_data_pdf",
+			from:    "gemini",
+			to:      "openai",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"application/pdf","fileUri":"https://example.com/a.pdf"}}]}]}`,
+			wantErr: []string{"fileData", "application/pdf", "message 1"},
+		},
+		{
+			name:    "gemini->codex/file_data_gs_image",
+			from:    "gemini",
+			to:      "codex",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"image/png","fileUri":"gs://bucket/a.png"}}]}]}`,
+			wantErr: []string{"fileData", "image/png", "message 1"},
+		},
+		{
+			name:    "gemini->codex/file_data_pdf",
+			from:    "gemini",
+			to:      "codex",
+			payload: `{"contents":[{"role":"user","parts":[{"fileData":{"mimeType":"application/pdf","fileUri":"https://example.com/a.pdf"}}]}]}`,
+			wantErr: []string{"fileData", "application/pdf", "message 1"},
+		},
+		{
+			name:    "openai-response->claude/system_text_and_image",
+			from:    "openai-response",
+			to:      "claude",
+			payload: `{"model":"m","input":[{"type":"message","role":"system","content":[{"type":"input_text","text":"rules"},{"type":"input_image","image_url":"` + testAttImageURL + `"}]}]}`,
+			wantErr: []string{"input_image", "system", "message 1"},
+		},
+		{
+			name:    "openai-response->gemini/system_text_and_image",
+			from:    "openai-response",
+			to:      "gemini",
+			payload: `{"model":"m","input":[{"type":"message","role":"System","content":[{"type":"input_text","text":"rules"},{"type":"input_image","image_url":"` + testAttImageURL + `"}]}]}`,
+			wantErr: []string{"input_image", "system", "message 1"},
+		},
+		{
+			name:    "openai-response->claude/system_text_only_allowed",
+			from:    "openai-response",
+			to:      "claude",
+			payload: `{"model":"m","input":[{"type":"message","role":"system","content":[{"type":"input_text","text":"rules"}]}]}`,
+		},
+		{
+			name:    "openai-response->gemini/system_text_only_allowed",
+			from:    "openai-response",
+			to:      "gemini",
+			payload: `{"model":"m","input":[{"type":"message","role":"system","content":[{"type":"input_text","text":"rules"}]}]}`,
+		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := common.ValidateRequestAttachments(tc.from, tc.to, []byte(tc.payload))
+			if len(tc.wantErr) == 0 {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
 			if err == nil {
 				t.Fatalf("expected error containing %v, got nil", tc.wantErr)
 			}
