@@ -144,33 +144,9 @@ func BuildErrorResponseBody(status int, errText string) []byte {
 		return []byte(trimmed)
 	}
 
-	errType := "invalid_request_error"
-	var code string
-	switch status {
-	case http.StatusUnauthorized:
-		errType = "authentication_error"
-		code = "invalid_api_key"
-	case http.StatusForbidden:
-		errType = "permission_error"
-		if coreauth.IsSandboxLockdown(status, errText) {
-			code = "permission_denied"
-		} else {
-			code = "insufficient_quota"
-		}
-	case http.StatusTooManyRequests:
-		errType = "rate_limit_error"
-		code = "rate_limit_exceeded"
-	case http.StatusNotFound:
-		errType = "invalid_request_error"
-		code = "model_not_found"
-	case http.StatusRequestTimeout:
-		errType = "request_timeout"
-		code = "request_timeout"
-	default:
-		if status >= http.StatusInternalServerError {
-			errType = "server_error"
-			code = "internal_server_error"
-		}
+	errType, code := openAIErrorTypeAndCode(status)
+	if coreauth.IsSandboxLockdown(status, errText) {
+		code = "permission_denied"
 	}
 
 	payload, err := json.Marshal(ErrorResponse{
