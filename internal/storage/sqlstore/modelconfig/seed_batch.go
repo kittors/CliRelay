@@ -199,56 +199,107 @@ func insertOwnerPresetBatch(db *sql.DB, presets []ModelOwnerPresetRow, now strin
 	return firstErr
 }
 
+type legacyPricingRow struct {
+	modelID, tenantID     string
+	input, output, cached float64
+}
+
 // mergeLegacyPricingIntoModelConfigs folds the legacy price table into the
 // system catalog on startup. The system tenant's legacy rows are its own prices
 // and update its rows. Another tenant's legacy row only seeds a model the system
 // catalog lacks: it used to overwrite the system price on every start, which made
 // one tenant's own price the price of every tenant inheriting the system catalog.
 func mergeLegacyPricingIntoModelConfigs(db *sql.DB) {
+	rows, err := db.Query("SELECT model_id, input_price_per_million, output_price_per_million, cached_price_per_million, CAST(tenant_id AS TEXT) FROM model_pricing")
+	if err != nil {
+		log.Warnf("sqlite/modelconfig: load legacy pricing: %v", err)
+		return
+	}
+
+	systemRows := make([]legacyPricingRow, 0)
+	systemIndex := make(map[string]int)
+	nonSystemRows := make([]legacyPricingRow, 0)
+	nonSystemSeen := make(map[string]struct{})
+	for rows.Next() {
+		var row legacyPricingRow
+		if err := rows.Scan(&row.modelID, &row.input, &row.output, &row.cached, &row.tenantID); err != nil {
+			continue
+		}
+		row.modelID = strings.TrimSpace(row.modelID)
+		if row.modelID == "" {
+			continue
+		}
+		// Match the legacy row-by-row semantics without ORDER BY: system rows ran
+		// DO UPDATE (last seen wins) and non-system rows ran DO NOTHING (first seen wins).
+		// Deduplicating in Go also avoids PostgreSQL's "cannot affect row a second time".
+		if strings.TrimSpace(row.tenantID) == systemTenantID {
+			if idx, ok := systemIndex[row.modelID]; ok {
+				systemRows[idx] = row
+			} else {
+				systemIndex[row.modelID] = len(systemRows)
+				systemRows = append(systemRows, row)
+			}
+			continue
+		}
+		if _, ok := nonSystemSeen[row.modelID]; ok {
+			continue
+		}
+		nonSystemSeen[row.modelID] = struct{}{}
+		nonSystemRows = append(nonSystemRows, row)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		log.Warnf("sqlite/modelconfig: iterate legacy pricing: %v", err)
+		return
+	}
+	_ = rows.Close()
+
 	now := nowRFC3339()
-	// Run the system tenant update first, then non-system inserts with DO NOTHING.
-	// Deduplicate by TRIM(model_id) so PostgreSQL never raises "cannot affect row a
-	// second time" when legacy rows differ only by surrounding spaces.
-	const systemSQL = `INSERT INTO model_configs
-		 (tenant_id, model_id, owned_by, description, enabled, pricing_mode, input_price_per_million, output_price_per_million, cached_price_per_million, price_per_call, source, updated_at)
-		 SELECT '00000000-0000-0000-0000-000000000001', model_id, '', '', 1, 'token', input_price_per_million, output_price_per_million, cached_price_per_million, 0, 'legacy-pricing', ?
-		 FROM (
-		   SELECT TRIM(model_id) AS model_id,
-		          input_price_per_million,
-		          output_price_per_million,
-		          cached_price_per_million,
-		          ROW_NUMBER() OVER (PARTITION BY TRIM(model_id) ORDER BY model_id) AS rn
-		   FROM model_pricing
-		   WHERE tenant_id = '00000000-0000-0000-0000-000000000001'
-		     AND TRIM(model_id) != ''
-		 ) AS legacy_rows
-		 WHERE rn = 1
-		 ON CONFLICT(tenant_id, model_id) DO UPDATE SET
+	insertLegacyPricingBatch(db, systemRows, now, true)
+	insertLegacyPricingBatch(db, nonSystemRows, now, false)
+}
+
+func insertLegacyPricingBatch(db *sql.DB, rows []legacyPricingRow, now string, updateOnConflict bool) {
+	if len(rows) == 0 {
+		return
+	}
+	const paramsPerRow = 6
+	batchSize := maxBatchParams / paramsPerRow
+	const tuple = "(?, ?, '', '', 1, 'token', ?, ?, ?, 0, 'legacy-pricing', ?)"
+	conflictSQL := " ON CONFLICT(tenant_id, model_id) DO NOTHING"
+	kind := "non-system"
+	if updateOnConflict {
+		conflictSQL = ` ON CONFLICT(tenant_id, model_id) DO UPDATE SET
 		   pricing_mode = 'token',
 		   input_price_per_million = excluded.input_price_per_million,
 		   output_price_per_million = excluded.output_price_per_million,
 		   cached_price_per_million = excluded.cached_price_per_million,
 		   updated_at = excluded.updated_at`
-	if _, err := db.Exec(systemSQL, now); err != nil {
-		return
+		kind = "system"
 	}
-
-	const nonSystemSQL = `INSERT INTO model_configs
-		 (tenant_id, model_id, owned_by, description, enabled, pricing_mode, input_price_per_million, output_price_per_million, cached_price_per_million, price_per_call, source, updated_at)
-		 SELECT '00000000-0000-0000-0000-000000000001', model_id, '', '', 1, 'token', input_price_per_million, output_price_per_million, cached_price_per_million, 0, 'legacy-pricing', ?
-		 FROM (
-		   SELECT TRIM(model_id) AS model_id,
-		          input_price_per_million,
-		          output_price_per_million,
-		          cached_price_per_million,
-		          ROW_NUMBER() OVER (PARTITION BY TRIM(model_id) ORDER BY tenant_id, model_id) AS rn
-		   FROM model_pricing
-		   WHERE tenant_id != '00000000-0000-0000-0000-000000000001'
-		     AND TRIM(model_id) != ''
-		 ) AS legacy_rows
-		 WHERE rn = 1
-		 ON CONFLICT(tenant_id, model_id) DO NOTHING`
-	_, _ = db.Exec(nonSystemSQL, now)
+	for start := 0; start < len(rows); start += batchSize {
+		end := start + batchSize
+		if end > len(rows) {
+			end = len(rows)
+		}
+		batch := rows[start:end]
+		var b strings.Builder
+		b.WriteString(`INSERT INTO model_configs
+			 (tenant_id, model_id, owned_by, description, enabled, pricing_mode, input_price_per_million, output_price_per_million, cached_price_per_million, price_per_call, source, updated_at)
+			 VALUES `)
+		args := make([]any, 0, len(batch)*paramsPerRow)
+		for i, row := range batch {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(tuple)
+			args = append(args, systemTenantID, row.modelID, row.input, row.output, row.cached, now)
+		}
+		b.WriteString(conflictSQL)
+		if _, err := db.Exec(b.String(), args...); err != nil {
+			log.Warnf("sqlite/modelconfig: merge legacy pricing (%s) batch [%d:%d]: %v", kind, start, end, err)
+		}
+	}
 }
 
 func repairDefaultPerCallModelConfigRows(db *sql.DB) {

@@ -167,6 +167,10 @@ func TestSeedAndRepairMatchesLegacyPostgres(t *testing.T) {
 			VALUES (?, 'new-after-restart', 2.0, 4.0, 0.2, '2026-01-02T00:00:00Z')`, systemTenantID); err != nil {
 			t.Fatalf("insert pricing: %v", err)
 		}
+		if _, err := db.Exec(`INSERT INTO model_pricing (tenant_id, model_id, input_price_per_million, output_price_per_million, cached_price_per_million, updated_at)
+			VALUES ('11111111-1111-1111-1111-111111111101', 'legacy-sys-only', 999, 999, 999, '2026-01-02T00:00:00Z')`); err != nil {
+			t.Fatalf("insert tenant pricing: %v", err)
+		}
 	}
 
 	legacySeedAndRepairModelConfigRows(legacyDB)

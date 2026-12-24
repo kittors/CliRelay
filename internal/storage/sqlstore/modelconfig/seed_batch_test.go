@@ -561,9 +561,18 @@ func seedDifferentialFixture(t *testing.T, db *sql.DB) {
 		{tC, "custom-chat-1", 88, 88, 88},
 		// System pricing for legacy-pricing media row (before media repair promotes it).
 		{systemTenantID, "grok-imagine-image", 4.0, 8.0, 0.4},
-		// Duplicate trimmed model_id within system tenant.
+		// Duplicate trimmed model_id within system tenant (different prices, both orders).
 		{systemTenantID, "trimmed-dup", 5.0, 6.0, 0.5},
-		{systemTenantID, " trimmed-dup ", 5.0, 6.0, 0.5},
+		{systemTenantID, " trimmed-dup ", 7.5, 9.5, 0.75},
+		{systemTenantID, " trimmed-rev ", 11.0, 12.0, 1.1},
+		{systemTenantID, "trimmed-rev", 13.0, 14.0, 1.3},
+		// Tab-wrapped model_id (TrimSpace trims tabs; SQL TRIM only trims ASCII spaces).
+		{systemTenantID, "\ttrimmed-tab\t", 2.5, 3.5, 0.2},
+		// Two non-system tenants racing on the same catalog-missing model: tB is
+		// inserted first with a larger UUID than tA, so insertion order and UUID
+		// order disagree.
+		{tB, "legacy-race-model", 3.0, 6.0, 0.3},
+		{tA, "legacy-race-model", 9.0, 18.0, 0.9},
 	}
 	for _, r := range pricingRows {
 		if _, err := db.Exec(`INSERT INTO model_pricing

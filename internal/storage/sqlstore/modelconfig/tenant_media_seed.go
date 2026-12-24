@@ -41,6 +41,17 @@ func seedAndRepairModelConfigRows(db *sql.DB) {
 	seedMediaGenerationModelsForTenants(db)
 }
 
+type mediaFamilyRow struct {
+	modelID string
+	ownedBy string
+}
+
+type pendingTenantMediaRow struct {
+	tenantID string
+	ownedBy  string
+	row      ModelConfigRow
+}
+
 // seedMediaGenerationModelsForTenants adds newly released media models to the
 // tenants that already use that model family.
 //
@@ -54,17 +65,6 @@ func seedAndRepairModelConfigRows(db *sql.DB) {
 // Existing rows are never touched: an operator's pricing, owner and enabled state
 // on a model they already have must survive this, which matters because this runs
 // on every startup.
-type mediaFamilyRow struct {
-	modelID string
-	ownedBy string
-}
-
-type pendingTenantMediaRow struct {
-	tenantID string
-	ownedBy  string
-	row      ModelConfigRow
-}
-
 func seedMediaGenerationModelsForTenants(db *sql.DB) {
 	if db == nil {
 		return
@@ -188,6 +188,10 @@ func loadTenantMediaSeedState(db *sql.DB) ([]string, map[string]map[string]struc
 			})
 		}
 	}
+	if err := rows.Err(); err != nil {
+		log.Warnf("sqlite/modelconfig: iterate media seed state: %v", err)
+		return nil, nil, nil, false
+	}
 	return tenants, existingKeys, familyRows, true
 }
 
@@ -242,9 +246,25 @@ func hasMediaFamilySibling(rows []mediaFamilyRow, prefix, modelID string) bool {
 	return false
 }
 
-// resolveMediaModelOwner mirrors tenantMediaModelOwner over the DESC-ordered
-// family slice: the newest sibling whose owner differs from the catalog default
-// wins, and a whitespace-only owner falls back rather than looking further.
+// resolveMediaModelOwner picks the owner a new media model should carry in a tenant
+// by scanning the tenant's DESC-ordered family slice.
+//
+// Owner drives the console's owner-group mapping, and operators retarget it per
+// tenant: on this deployment two tenants moved gpt-image-2 from "openai" to "codex"
+// so it would show under their Codex credential group. A new model in the same
+// family that kept the catalog default would silently land outside that group,
+// leaving the operator to rediscover and repeat the change for every release.
+//
+// Only a sibling whose owner *differs* from the catalog default is followed, since
+// that difference is the operator's decision recorded in data. Following any
+// sibling would pick the wrong one: this deployment's tenant holds gpt-image-1 and
+// gpt-image-1-mini on the default "openai" alongside gpt-image-2 on "codex", so the
+// first sibling by id reproduces the default and misses the retarget entirely.
+//
+// The newest such sibling wins, on the grounds that a retarget applied to a recent
+// model reflects the current intent better than one left on an older entry. A
+// whitespace-only owner falls back rather than looking further, matching the
+// legacy query.
 func resolveMediaModelOwner(rows []mediaFamilyRow, prefix, modelID, fallback string) string {
 	if prefix == "" {
 		return fallback
