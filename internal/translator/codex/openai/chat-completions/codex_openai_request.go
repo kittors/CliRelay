@@ -206,72 +206,76 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 
 	// Map tools (flatten function fields) once.
 	hasTools := false
+	var tcSpec common.ToolChoiceSpec
 	tools := fields.tools
 	if tools.IsArray() && len(tools.Array()) > 0 {
-		var toolsBuf bytes.Buffer
-		toolsBuf.WriteByte('[')
-		toolsFirst := true
-		appendTool := func(raw string) {
-			if raw == "" {
-				return
-			}
-			if !toolsFirst {
-				toolsBuf.WriteByte(',')
-			}
-			toolsFirst = false
-			toolsBuf.WriteString(raw)
-			hasTools = true
-		}
-		arr := tools.Array()
-		for i := 0; i < len(arr); i++ {
-			t := arr[i]
-			toolType := t.Get("type").String()
-			if toolType != "" && toolType != "function" && t.IsObject() {
-				appendTool(t.Raw)
-				continue
-			}
-			if toolType == "function" {
-				item := `{}`
-				item, _ = sjson.Set(item, "type", "function")
-				fn := t.Get("function")
-				if fn.Exists() {
-					if v := fn.Get("name"); v.Exists() {
-						name := v.String()
-						if short, ok := originalToolNameMap[name]; ok {
-							name = short
-						} else {
-							name = shortenNameIfNeeded(name)
-						}
-						item, _ = sjson.Set(item, "name", name)
-					}
-					if v := fn.Get("description"); v.Exists() {
-						item, _ = sjson.Set(item, "description", v.Value())
-					}
-					if v := fn.Get("parameters"); v.Exists() {
-						item, _ = sjson.SetRaw(item, "parameters", v.Raw)
-					}
-					// Chat Completions treats a function without strict (or
-					// with strict null) as non-strict. The Responses API
-					// treats a missing strict as a request to try strict
-					// mode. On 2026-11-11 the Codex backend fell back to
-					// non-strict only when the request had no Version
-					// header; with the one Codex clients send (the executor
-					// forwards it), gpt-6-astra rejected Codex App's
-					// automation_update (root "properties":{} beside a oneOf
-					// of $ref branches) with "required property 'id' is
-					// unsatisfiable". Write the Chat default out, as the
-					// Claude and Gemini translators to Codex already do.
-					if v := fn.Get("strict"); v.Exists() && v.Type != gjson.Null {
-						item, _ = sjson.Set(item, "strict", v.Value())
-					} else {
-						item, _ = sjson.Set(item, "strict", false)
-					}
+		tcSpec = common.ParseOpenAIToolChoice(fields.toolChoice)
+		if tcSpec.Kind != common.ToolChoiceAllowed || len(tcSpec.AllowedOrder) > 0 {
+			var toolsBuf bytes.Buffer
+			toolsBuf.WriteByte('[')
+			toolsFirst := true
+			appendTool := func(raw string) {
+				if raw == "" {
+					return
 				}
-				appendTool(item)
+				if !toolsFirst {
+					toolsBuf.WriteByte(',')
+				}
+				toolsFirst = false
+				toolsBuf.WriteString(raw)
+				hasTools = true
 			}
+			arr := tools.Array()
+			for i := 0; i < len(arr); i++ {
+				t := arr[i]
+				toolType := t.Get("type").String()
+				if toolType != "" && toolType != "function" && t.IsObject() {
+					appendTool(t.Raw)
+					continue
+				}
+				if toolType == "function" {
+					item := `{}`
+					item, _ = sjson.Set(item, "type", "function")
+					fn := t.Get("function")
+					if fn.Exists() {
+						if v := fn.Get("name"); v.Exists() {
+							name := v.String()
+							if short, ok := originalToolNameMap[name]; ok {
+								name = short
+							} else {
+								name = shortenNameIfNeeded(name)
+							}
+							item, _ = sjson.Set(item, "name", name)
+						}
+						if v := fn.Get("description"); v.Exists() {
+							item, _ = sjson.Set(item, "description", v.Value())
+						}
+						if v := fn.Get("parameters"); v.Exists() {
+							item, _ = sjson.SetRaw(item, "parameters", v.Raw)
+						}
+						// Chat Completions treats a function without strict (or
+						// with strict null) as non-strict. The Responses API
+						// treats a missing strict as a request to try strict
+						// mode. On 2026-11-11 the Codex backend fell back to
+						// non-strict only when the request had no Version
+						// header; with the one Codex clients send (the executor
+						// forwards it), gpt-6-astra rejected Codex App's
+						// automation_update (root "properties":{} beside a oneOf
+						// of $ref branches) with "required property 'id' is
+						// unsatisfiable". Write the Chat default out, as the
+						// Claude and Gemini translators to Codex already do.
+						if v := fn.Get("strict"); v.Exists() && v.Type != gjson.Null {
+							item, _ = sjson.Set(item, "strict", v.Value())
+						} else {
+							item, _ = sjson.Set(item, "strict", false)
+						}
+					}
+					appendTool(item)
+				}
+			}
+			toolsBuf.WriteByte(']')
+			out, _ = sjson.SetRaw(out, "tools", toolsBuf.String())
 		}
-		toolsBuf.WriteByte(']')
-		out, _ = sjson.SetRaw(out, "tools", toolsBuf.String())
 	}
 
 	// Map tool_choice only when at least one tool is forwarded.
@@ -283,7 +287,6 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 			}
 			return shortenNameIfNeeded(name)
 		}
-		tcSpec := common.ParseOpenAIToolChoice(tc)
 		if val, isRaw, ok := common.CodexToolChoice(tcSpec, shorten); ok {
 			if isRaw {
 				out, _ = sjson.SetRaw(out, "tool_choice", val)

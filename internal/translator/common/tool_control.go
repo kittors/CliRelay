@@ -272,8 +272,12 @@ func ClaudeToolChoiceJSON(spec ToolChoiceSpec, disableParallel, hasTools bool) s
 	case ToolChoiceAny:
 		out = `{"type":"any"}`
 	case ToolChoiceNamed:
-		out = `{"type":"tool","name":""}`
-		out, _ = sjson.Set(out, "name", spec.Name)
+		if spec.Name == "" {
+			out = `{"type":"auto"}`
+		} else {
+			out = `{"type":"tool","name":""}`
+			out, _ = sjson.Set(out, "name", spec.Name)
+		}
 	case ToolChoiceAllowed:
 		switch spec.AllowedMode {
 		case "none":

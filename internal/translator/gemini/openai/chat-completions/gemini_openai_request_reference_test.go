@@ -293,9 +293,9 @@ func convertOpenAIRequestToGeminiReference(modelName string, inputRawJSON []byte
 	}
 
 	// tools -> tools[].functionDeclarations + tools[].googleSearch/codeExecution/urlContext passthrough
-	tcSpec := translatorcommon.ParseOpenAIToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))
 	tools := gjson.GetBytes(rawJSON, "tools")
 	if tools.IsArray() && len(tools.Array()) > 0 {
+		tcSpec := translatorcommon.ParseOpenAIToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))
 		functionToolNode := []byte(`{}`)
 		hasFunction := false
 		googleSearchNodes := make([][]byte, 0)
