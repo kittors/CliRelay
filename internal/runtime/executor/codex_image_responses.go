@@ -334,6 +334,7 @@ func codexResponsesRetryAfterHint(payload []byte) time.Duration {
 		return 0
 	}
 	for _, path := range []string{
+		"response.error.headers.retry-after-ms", "response.error.headers.retry_after_ms",
 		"error.headers.retry-after-ms", "error.headers.retry_after_ms",
 		"headers.retry-after-ms", "headers.retry_after_ms",
 	} {
@@ -344,6 +345,7 @@ func codexResponsesRetryAfterHint(payload []byte) time.Duration {
 		}
 	}
 	for _, path := range []string{
+		"response.error.headers.retry-after", "response.error.headers.retry_after",
 		"error.headers.retry-after", "error.headers.retry_after",
 		"headers.retry-after", "headers.retry_after",
 	} {

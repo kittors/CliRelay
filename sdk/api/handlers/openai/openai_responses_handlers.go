@@ -240,7 +240,7 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flush
 			writeResponsesSSEChunk(c.Writer, chunk)
 		},
 		WriteTerminalError: func(errMsg *interfaces.ErrorMessage) {
-			if errMsg == nil || terminalErrorForwarded {
+			if errMsg == nil || terminalErrorForwarded || identity.terminal {
 				return
 			}
 			status := http.StatusInternalServerError
@@ -255,10 +255,8 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flush
 			// event. Without it Codex reports "stream closed before
 			// response.completed" and hides the real reason (for example an
 			// overloaded upstream), so send the failure as a terminal event too.
-			if !identity.terminal {
-				if failed := handlers.BuildOpenAIResponsesStreamFailedChunk(status, errText, identity.id, identity.model, identity.createdAt, 0); len(failed) > 0 {
-					_, _ = fmt.Fprintf(c.Writer, "event: response.failed\ndata: %s\n\n", string(failed))
-				}
+			if failed := handlers.BuildOpenAIResponsesStreamFailedChunk(status, errText, identity.id, identity.model, identity.createdAt, 0); len(failed) > 0 {
+				_, _ = fmt.Fprintf(c.Writer, "event: response.failed\ndata: %s\n\n", string(failed))
 			}
 			chunk := handlers.BuildOpenAIResponsesStreamErrorChunk(status, errText, 0)
 			_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", string(chunk))

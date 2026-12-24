@@ -64,3 +64,14 @@ func TestCodexResponsesFailedStatusErrClassifiesServiceUnavailable(t *testing.T)
 		t.Fatalf("retryAfter = %v, want 45s", err.retryAfter)
 	}
 }
+
+func TestCodexResponsesFailedStatusErrReadsResponseErrorHeaders(t *testing.T) {
+	payload := []byte(`{"type":"response.failed","response":{"error":{"code":"service_unavailable","headers":{"retry-after-ms":"2500"},"message":"temporarily unavailable"}}}`)
+	err := codexResponsesFailedStatusErr(payload)
+	if err.code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", err.code)
+	}
+	if err.retryAfter == nil || *err.retryAfter != 2500*time.Millisecond {
+		t.Fatalf("retryAfter = %v, want 2500ms", err.retryAfter)
+	}
+}

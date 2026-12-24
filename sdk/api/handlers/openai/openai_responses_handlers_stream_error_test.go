@@ -103,8 +103,13 @@ func TestForwardResponsesStreamTerminalErrorUsesResponsesErrorChunk(t *testing.T
 	// A Responses client only finishes a turn on a response.* event: without
 	// this terminal event Codex hides the reason behind "stream closed before
 	// response.completed".
-	if !strings.Contains(body, "event: response.failed") || !strings.Contains(body, `"status":"failed"`) {
+	failedIdx := strings.Index(body, "event: response.failed")
+	errorIdx := strings.Index(body, "event: error")
+	if failedIdx < 0 || !strings.Contains(body, `"status":"failed"`) {
 		t.Fatalf("expected terminal response.failed event, got: %q", body)
+	}
+	if errorIdx < 0 || failedIdx >= errorIdx {
+		t.Fatalf("expected response.failed before event: error, got failedIdx=%d errorIdx=%d body=%q", failedIdx, errorIdx, body)
 	}
 }
 
@@ -129,8 +134,9 @@ func TestForwardResponsesStreamSkipsFailureEventAfterTerminalReply(t *testing.T)
 	}()
 
 	h.forwardResponsesStream(c, flusher, func(error) {}, data, errs)
-	if strings.Contains(recorder.Body.String(), "event: response.failed") {
-		t.Fatalf("terminal reply must not be followed by response.failed: %q", recorder.Body.String())
+	body := recorder.Body.String()
+	if strings.Contains(body, "event: response.failed") || strings.Contains(body, "event: error") {
+		t.Fatalf("terminal reply must not be followed by failure events: %q", body)
 	}
 }
 
