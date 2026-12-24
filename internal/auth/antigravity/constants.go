@@ -22,6 +22,25 @@ const (
 	UserInfoEndpoint = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json"
 )
 
+// Antigravity CloudCode daily base URLs.
+// DailyBaseURL is tried first; SandboxDailyBaseURL is kept last as a fallback
+// because production logs showed sandbox still serving requests when daily
+// throttles with 429, while APIEndpoint (cloudcode-pa.googleapis.com) stays
+// out because free-tier accounts hit 429 Resource has been exhausted there.
+const (
+	DailyBaseURL        = "https://daily-cloudcode-pa.googleapis.com"
+	SandboxDailyBaseURL = "https://daily-cloudcode-pa.sandbox.googleapis.com"
+)
+
+// DefaultBaseURLFallbackOrder returns the shared CloudCode host order used by
+// both the request executor and the account status probe.
+func DefaultBaseURLFallbackOrder() []string {
+	return []string{
+		DailyBaseURL,
+		SandboxDailyBaseURL,
+	}
+}
+
 // Antigravity API configuration
 const (
 	APIEndpoint = "https://cloudcode-pa.googleapis.com"

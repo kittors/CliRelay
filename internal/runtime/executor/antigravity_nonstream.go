@@ -141,6 +141,14 @@ attemptLoop:
 				// attempt are both worth taking before failing the client —
 				// within the antigravityLocationGateMaxAttempts budget, so an
 				// account that is really blocked still fails fast.
+				if antigravityShouldRetrySandboxLockdown(httpResp.StatusCode, bodyBytes) {
+					if idx+1 < len(baseURLs) {
+						log.Debugf("antigravity executor: sandbox lockdown 403 on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
+						continue
+					}
+					err = statusErr{code: httpResp.StatusCode, msg: string(bodyBytes)}
+					return resp, err
+				}
 				retryNoCapacity := antigravityShouldRetryNoCapacity(httpResp.StatusCode, bodyBytes)
 				retryLocation := !retryNoCapacity && antigravityShouldRetryHost(httpResp.StatusCode, bodyBytes)
 				if retryNoCapacity || retryLocation {

@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	antigravityauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	managementapitools "github.com/router-for-me/CLIProxyAPI/v6/internal/management/apitools"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	"github.com/tidwall/gjson"
@@ -803,5 +807,61 @@ func TestParseXAIWeeklyBillingKeepsFractionalPercent(t *testing.T) {
 	}
 	if weekly.Value != "98%" {
 		t.Fatalf("weekly display value=%q, want 98%%", weekly.Value)
+	}
+}
+
+func TestAntigravityProbeHostOrderAndSandboxLockdown(t *testing.T) {
+	wantOrder := []string{
+		"https://daily-cloudcode-pa.googleapis.com",
+		"https://daily-cloudcode-pa.sandbox.googleapis.com",
+	}
+	if !reflect.DeepEqual(antigravityHosts, wantOrder) {
+		t.Fatalf("antigravityHosts = %#v, want %#v (shared with executor)", antigravityHosts, wantOrder)
+	}
+	if !reflect.DeepEqual(antigravityHosts, antigravityauth.DefaultBaseURLFallbackOrder()) {
+		t.Fatalf("antigravityHosts diverged from antigravityauth.DefaultBaseURLFallbackOrder()")
+	}
+
+	var sandboxCalls atomic.Int32
+	sandboxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sandboxCalls.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`<html><body>ÜberProxy: Error 403 Error Code 69: Access to this sandbox service has been restricted to Google-internal users under Sandbox Service Lockdown.</body></html>`))
+	}))
+	t.Cleanup(sandboxSrv.Close)
+
+	dailySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"groups":[{"displayName":"Gemini","buckets":[{"bucketId":"gemini-5h","window":"5h","remainingFraction":0.75}]}]}`))
+	}))
+	t.Cleanup(dailySrv.Close)
+
+	prevHosts := antigravityHosts
+	antigravityHosts = []string{sandboxSrv.URL, dailySrv.URL}
+	t.Cleanup(func() { antigravityHosts = prevHosts })
+
+	svc := managementapitools.NewForTenant("", &config.Config{}, nil, managementapitools.Dependencies{})
+	auth := &coreauth.Auth{
+		ID:       "ag-probe-lockdown",
+		Provider: "antigravity",
+		Metadata: map[string]any{
+			"access_token": "tok",
+			"expired":      time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+		},
+	}
+
+	quotas := fetchAntigravityQuotaSummary(context.Background(), svc, auth, "proj-1")
+	if len(quotas) != 1 || quotas[0].Percent == nil || *quotas[0].Percent != 75 {
+		t.Fatalf("quotas = %+v, want fallback to daily host with 75%%", quotas)
+	}
+	if got := sandboxCalls.Load(); got != 1 {
+		t.Fatalf("sandboxCalls = %d, want 1 (must not retry projectless body on sandbox lockdown)", got)
+	}
+
+	// All hosts returning sandbox lockdown 403 keep a safe non-quota summary.
+	antigravityHosts = []string{sandboxSrv.URL}
+	if _, err := fetchAntigravityModelQuotas(context.Background(), svc, auth, "proj-1"); err == nil || !strings.Contains(strings.ToLower(err.Error()), "sandbox service lockdown") {
+		t.Fatalf("all-lockdown error = %v, want fixed sandbox service lockdown summary", err)
 	}
 }

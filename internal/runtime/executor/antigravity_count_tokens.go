@@ -96,6 +96,10 @@ func (e *AntigravityExecutor) CountTokens(ctx context.Context, auth *cliproxyaut
 		// The location gate is the opposite: it is a per-attempt draw
 		// (antigravityShouldRetryHost), so the other daily host is worth a
 		// try before the rejection reaches the client.
+		if antigravityShouldRetrySandboxLockdown(httpResp.StatusCode, bodyBytes) && idx+1 < len(baseURLs) {
+			log.Debugf("antigravity executor: sandbox lockdown 403 on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
+			continue
+		}
 		if antigravityShouldRetryHost(httpResp.StatusCode, bodyBytes) && idx+1 < len(baseURLs) {
 			log.Debugf("antigravity executor: retryable upstream status %d on base url %s, retrying with fallback base url: %s", httpResp.StatusCode, baseURL, baseURLs[idx+1])
 			continue

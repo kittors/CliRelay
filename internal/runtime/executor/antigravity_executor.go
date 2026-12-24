@@ -22,9 +22,9 @@ import (
 )
 
 const (
-	antigravityBaseURLDaily        = "https://daily-cloudcode-pa.googleapis.com"
-	antigravitySandboxBaseURLDaily = "https://daily-cloudcode-pa.sandbox.googleapis.com"
-	antigravityBaseURLProd         = "https://cloudcode-pa.googleapis.com"
+	antigravityBaseURLDaily        = antigravityauth.DailyBaseURL
+	antigravitySandboxBaseURLDaily = antigravityauth.SandboxDailyBaseURL
+	antigravityBaseURLProd         = antigravityauth.APIEndpoint
 	antigravityCountTokensPath     = "/v1internal:countTokens"
 	antigravityStreamPath          = "/v1internal:streamGenerateContent"
 	antigravityGeneratePath        = "/v1internal:generateContent"
@@ -255,6 +255,14 @@ attemptLoop:
 				// attempt are both worth taking before failing the client —
 				// within the antigravityLocationGateMaxAttempts budget, so an
 				// account that is really blocked still fails fast.
+				if antigravityShouldRetrySandboxLockdown(httpResp.StatusCode, bodyBytes) {
+					if idx+1 < len(baseURLs) {
+						log.Debugf("antigravity executor: sandbox lockdown 403 on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
+						continue
+					}
+					err = statusErr{code: httpResp.StatusCode, msg: string(bodyBytes)}
+					return nil, err
+				}
 				retryNoCapacity := antigravityShouldRetryNoCapacity(httpResp.StatusCode, bodyBytes)
 				retryLocation := !retryNoCapacity && antigravityShouldRetryHost(httpResp.StatusCode, bodyBytes)
 				if retryNoCapacity || retryLocation {

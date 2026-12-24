@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	antigravityauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
@@ -238,6 +239,13 @@ func antigravityShouldRetryNoCapacity(statusCode int, body []byte) bool {
 // minutes later. The gate is a per-attempt draw, so it is worth another host and
 // another attempt — treating it as request-fatal (the previous behaviour) turned
 // it into a user-visible failure instead.
+func antigravityShouldRetrySandboxLockdown(statusCode int, body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	return cliproxyauth.IsSandboxLockdown(statusCode, string(body))
+}
+
 func antigravityShouldRetryHost(statusCode int, body []byte) bool {
 	if statusCode != http.StatusBadRequest || len(body) == 0 {
 		return false
@@ -315,20 +323,9 @@ func antigravityBaseURLFallbackOrder(auth *cliproxyauth.Auth) []string {
 	if base := resolveCustomAntigravityBaseURL(auth); base != "" {
 		return []string{base}
 	}
-	// Sandbox first: the non-sandbox daily host throttles far more readily, and
-	// every 429 it returns costs a retry and risks being read as an exhausted
-	// quota. Production logs showed the daily host rate-limiting requests that
-	// the sandbox host then served without complaint.
-	//
-	// Production stays out on purpose: it answers every request for a free-tier
-	// account with `429 Resource has been exhausted` (6/6 measured), and a 429 is
-	// read as an account-level signal that trips the credential cool-down — which
-	// then fails the requests that follow. A host that only ever says "quota" can
-	// never serve the caller that just got gated.
-	return []string{
-		antigravitySandboxBaseURLDaily,
-		antigravityBaseURLDaily,
-	}
+	// Shared with the account status probe: daily first, sandbox last as a
+	// fallback for daily 429 throttling, excluding prod (free-tier 429).
+	return antigravityauth.DefaultBaseURLFallbackOrder()
 }
 
 func resolveCustomAntigravityBaseURL(auth *cliproxyauth.Auth) string {

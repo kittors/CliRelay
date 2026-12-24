@@ -241,6 +241,9 @@ func (s cooldownService) applyFailureLocked(auth *Auth, result Result, now time.
 	if auth == nil {
 		return
 	}
+	if result.Error != nil && isSandboxLockdownError(result.Error) {
+		return
+	}
 	// Client request errors (400 invalid payload/image/etc.) are not auth health
 	// signals, so single occurrences do not start a cooldown. However, repeated
 	// upstream safety blocks (such as misalignment_policy_violation) or repeated

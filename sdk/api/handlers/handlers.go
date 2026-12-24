@@ -152,7 +152,11 @@ func BuildErrorResponseBody(status int, errText string) []byte {
 		code = "invalid_api_key"
 	case http.StatusForbidden:
 		errType = "permission_error"
-		code = "insufficient_quota"
+		if coreauth.IsSandboxLockdown(status, errText) {
+			code = "permission_denied"
+		} else {
+			code = "insufficient_quota"
+		}
 	case http.StatusTooManyRequests:
 		errType = "rate_limit_error"
 		code = "rate_limit_exceeded"
