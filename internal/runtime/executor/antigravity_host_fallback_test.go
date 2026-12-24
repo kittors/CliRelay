@@ -183,6 +183,15 @@ func agForbiddenResponse(req *http.Request, body string) *http.Response {
 	}
 }
 
+func agStatusResponse(req *http.Request, status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request:    req,
+	}
+}
+
 func TestAntigravitySandboxLockdownFallbackAndErrors(t *testing.T) {
 	req := cliproxyexecutor.Request{
 		Model:   "gemini-4-neon-medium",
@@ -281,12 +290,7 @@ func TestAntigravitySandboxLockdownFallbackAndErrors(t *testing.T) {
 			if len(seen) == 1 {
 				return agForbiddenResponse(r, agTestSandboxLockdownHTML), nil
 			}
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": []string{"application/json"}},
-				Body:       io.NopCloser(strings.NewReader(`{"totalTokens":42}`)),
-				Request:    r,
-			}, nil
+			return agStatusResponse(r, http.StatusOK, `{"totalTokens":42}`), nil
 		}))
 		_, err := NewAntigravityExecutor(&config.Config{}).CountTokens(ctx, agTestAuth(""), req, cliproxyexecutor.Options{
 			SourceFormat: sdktranslator.FromString("openai"),
@@ -296,6 +300,145 @@ func TestAntigravitySandboxLockdownFallbackAndErrors(t *testing.T) {
 		}
 		if len(seen) != 2 {
 			t.Fatalf("CountTokens hosts = %v, want 2 hosts tried", seen)
+		}
+	})
+
+	t.Run("nonstream_all_lockdown_403_returns_403_without_backoff_retry", func(t *testing.T) {
+		var seen []string
+		ctx := cliproxyexecutor.WithRoundTripper(context.Background(), agRoundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			seen = append(seen, r.URL.Scheme+"://"+r.URL.Host)
+			return agForbiddenResponse(r, agTestSandboxLockdownHTML), nil
+		}))
+		_, err := NewAntigravityExecutor(&config.Config{RequestRetry: 3}).Execute(ctx, agTestAuth(""), req, cliproxyexecutor.Options{
+			SourceFormat: sdktranslator.FromString("openai"),
+		})
+		if err == nil {
+			t.Fatal("expected 403 error, got nil")
+		}
+		se, ok := err.(interface{ StatusCode() int })
+		if !ok || se.StatusCode() != http.StatusForbidden {
+			t.Fatalf("err = %v (%T), want StatusCode 403", err, err)
+		}
+		if len(seen) != 2 {
+			t.Fatalf("calls = %d (%v), want 2", len(seen), seen)
+		}
+	})
+
+	const noCapacityBody = `{"error":{"code":503,"message":"No capacity available for model","status":"UNAVAILABLE"}}`
+	const locationGateBody = `{"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}`
+
+	for _, mode := range []string{"stream", "nonstream"} {
+		for _, tc := range []struct {
+			name   string
+			status int
+			body   string
+		}{
+			{name: "no_capacity_503", status: http.StatusServiceUnavailable, body: noCapacityBody},
+			{name: "location_gate_400", status: http.StatusBadRequest, body: locationGateBody},
+		} {
+			t.Run(mode+"_lockdown_does_not_mask_"+tc.name+"_retry_success", func(t *testing.T) {
+				var seen []string
+				ctx := cliproxyexecutor.WithRoundTripper(context.Background(), agRoundTripperFunc(func(r *http.Request) (*http.Response, error) {
+					host := r.URL.Scheme + "://" + r.URL.Host
+					seen = append(seen, host)
+					switch len(seen) {
+					case 1:
+						return agStatusResponse(r, tc.status, tc.body), nil
+					case 2:
+						return agForbiddenResponse(r, agTestSandboxLockdownHTML), nil
+					default:
+						return agSSEResponse(r), nil
+					}
+				}))
+				exec := NewAntigravityExecutor(&config.Config{RequestRetry: 2})
+				if mode == "stream" {
+					res, err := exec.ExecuteStream(ctx, agTestAuth(""), req, opts)
+					if err != nil {
+						t.Fatalf("ExecuteStream error = %v, want retry success", err)
+					}
+					for range res.Chunks {
+					}
+				} else {
+					if _, err := exec.Execute(ctx, agTestAuth(""), req, cliproxyexecutor.Options{
+						SourceFormat: sdktranslator.FromString("openai"),
+					}); err != nil {
+						t.Fatalf("Execute error = %v, want retry success", err)
+					}
+				}
+				want := []string{antigravityBaseURLDaily, antigravitySandboxBaseURLDaily, antigravityBaseURLDaily}
+				if strings.Join(seen, ",") != strings.Join(want, ",") {
+					t.Fatalf("hosts = %v, want %v", seen, want)
+				}
+			})
+		}
+
+		t.Run(mode+"_persistent_503_with_sandbox_lockdown_returns_503", func(t *testing.T) {
+			var seen []string
+			ctx := cliproxyexecutor.WithRoundTripper(context.Background(), agRoundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				host := r.URL.Scheme + "://" + r.URL.Host
+				seen = append(seen, host)
+				if host == antigravitySandboxBaseURLDaily {
+					return agForbiddenResponse(r, agTestSandboxLockdownHTML), nil
+				}
+				return agStatusResponse(r, http.StatusServiceUnavailable, noCapacityBody), nil
+			}))
+			exec := NewAntigravityExecutor(&config.Config{RequestRetry: 2})
+			var err error
+			if mode == "stream" {
+				_, err = exec.ExecuteStream(ctx, agTestAuth(""), req, opts)
+			} else {
+				_, err = exec.Execute(ctx, agTestAuth(""), req, cliproxyexecutor.Options{
+					SourceFormat: sdktranslator.FromString("openai"),
+				})
+			}
+			if err == nil {
+				t.Fatal("expected 503 error, got nil")
+			}
+			se, ok := err.(interface{ StatusCode() int })
+			if !ok || se.StatusCode() != http.StatusServiceUnavailable {
+				t.Fatalf("err = %v (%T), want StatusCode 503", err, err)
+			}
+			if len(seen) != 6 {
+				t.Fatalf("calls = %d (%v), want 6 (3 attempts x 2 hosts)", len(seen), seen)
+			}
+		})
+	}
+
+	t.Run("count_tokens_location_gate_400_not_masked_by_sandbox_lockdown", func(t *testing.T) {
+		var seen []string
+		ctx := cliproxyexecutor.WithRoundTripper(context.Background(), agRoundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			host := r.URL.Scheme + "://" + r.URL.Host
+			seen = append(seen, host)
+			if host == antigravitySandboxBaseURLDaily {
+				return agForbiddenResponse(r, agTestSandboxLockdownHTML), nil
+			}
+			return agStatusResponse(r, http.StatusBadRequest, locationGateBody), nil
+		}))
+		_, err := NewAntigravityExecutor(&config.Config{}).CountTokens(ctx, agTestAuth(""), req, cliproxyexecutor.Options{
+			SourceFormat: sdktranslator.FromString("openai"),
+		})
+		if err == nil {
+			t.Fatal("expected 400 error, got nil")
+		}
+		se, ok := err.(interface{ StatusCode() int })
+		if !ok || se.StatusCode() != http.StatusBadRequest {
+			t.Fatalf("err = %v (%T), want StatusCode 400", err, err)
+		}
+		if len(seen) != 2 {
+			t.Fatalf("calls = %d (%v), want 2", len(seen), seen)
+		}
+	})
+
+	t.Run("discover_models_429_not_masked_by_sandbox_lockdown", func(t *testing.T) {
+		ctx := cliproxyexecutor.WithRoundTripper(context.Background(), agRoundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Scheme+"://"+r.URL.Host == antigravitySandboxBaseURLDaily {
+				return agForbiddenResponse(r, agTestSandboxLockdownHTML), nil
+			}
+			return agStatusResponse(r, http.StatusTooManyRequests, `{"error":{"code":429,"message":"quota_exhausted"}}`), nil
+		}))
+		_, err := DiscoverAntigravityModels(ctx, agTestAuth(""), &config.Config{})
+		if err == nil || !strings.Contains(err.Error(), "429") {
+			t.Fatalf("DiscoverAntigravityModels err = %v, want status 429 preserved", err)
 		}
 	})
 }

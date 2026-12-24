@@ -14,6 +14,7 @@ import (
 
 	antigravityauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	managementapitools "github.com/router-for-me/CLIProxyAPI/v6/internal/management/apitools"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
@@ -863,5 +864,38 @@ func TestAntigravityProbeHostOrderAndSandboxLockdown(t *testing.T) {
 	antigravityHosts = []string{sandboxSrv.URL}
 	if _, err := fetchAntigravityModelQuotas(context.Background(), svc, auth, "proj-1"); err == nil || !strings.Contains(strings.ToLower(err.Error()), "sandbox service lockdown") {
 		t.Fatalf("all-lockdown error = %v, want fixed sandbox service lockdown summary", err)
+	}
+
+	// Daily host 429 or 401 must not be masked by sandbox lockdown 403.
+	for _, tc := range []struct {
+		name     string
+		status   int
+		wantCode string
+	}{
+		{name: "429_rate_limited", status: http.StatusTooManyRequests, wantCode: errclassify.CodeUpstreamRateLimited},
+		{name: "401_unauthorized", status: http.StatusUnauthorized, wantCode: errclassify.CodeUpstreamUnauthorized},
+	} {
+		t.Run("daily_"+tc.name+"_not_masked_by_sandbox_lockdown", func(t *testing.T) {
+			primarySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`{"error":{"message":"upstream failure"}}`))
+			}))
+			t.Cleanup(primarySrv.Close)
+
+			antigravityHosts = []string{primarySrv.URL, sandboxSrv.URL}
+			_, err := fetchAntigravityModelQuotas(context.Background(), svc, auth, "proj-1")
+			if err == nil {
+				t.Fatalf("expected HTTP %d error, got nil", tc.status)
+			}
+			httpErr, ok := errclassify.AsHTTPStatusError(err)
+			if !ok || httpErr.StatusCode != tc.status {
+				t.Fatalf("err = %v, want HTTPStatusError %d", err, tc.status)
+			}
+			classified := errclassify.Classify(err, errclassify.Context{})
+			if classified.Code != tc.wantCode {
+				t.Fatalf("classified.Code = %q, want %q (summary=%q)", classified.Code, tc.wantCode, classified.Summary)
+			}
+		})
 	}
 }

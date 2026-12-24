@@ -227,6 +227,13 @@ func antigravityShouldRetryNoCapacity(statusCode int, body []byte) bool {
 	return strings.Contains(msg, "no capacity available")
 }
 
+func antigravityShouldRetrySandboxLockdown(statusCode int, body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	return cliproxyauth.IsSandboxLockdown(statusCode, string(body))
+}
+
 // antigravityShouldRetryHost reports whether an upstream response is a verdict on
 // this attempt rather than on the request itself.
 //
@@ -239,13 +246,6 @@ func antigravityShouldRetryNoCapacity(statusCode int, body []byte) bool {
 // minutes later. The gate is a per-attempt draw, so it is worth another host and
 // another attempt — treating it as request-fatal (the previous behaviour) turned
 // it into a user-visible failure instead.
-func antigravityShouldRetrySandboxLockdown(statusCode int, body []byte) bool {
-	if len(body) == 0 {
-		return false
-	}
-	return cliproxyauth.IsSandboxLockdown(statusCode, string(body))
-}
-
 func antigravityShouldRetryHost(statusCode int, body []byte) bool {
 	if statusCode != http.StatusBadRequest || len(body) == 0 {
 		return false
@@ -323,8 +323,9 @@ func antigravityBaseURLFallbackOrder(auth *cliproxyauth.Auth) []string {
 	if base := resolveCustomAntigravityBaseURL(auth); base != "" {
 		return []string{base}
 	}
-	// Shared with the account status probe: daily first, sandbox last as a
-	// fallback for daily 429 throttling, excluding prod (free-tier 429).
+	// Shared with the account status probe: daily first, sandbox last for probe
+	// and model-list fallback (including 429) and request-path capacity,
+	// location-gate, lockdown, or transport errors; prod stays out (free-tier 429).
 	return antigravityauth.DefaultBaseURLFallbackOrder()
 }
 

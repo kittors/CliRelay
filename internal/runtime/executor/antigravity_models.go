@@ -124,6 +124,8 @@ func DiscoverAntigravityModels(ctx context.Context, auth *cliproxyauth.Auth, cfg
 
 	baseURLs := antigravityBaseURLFallbackOrder(auth)
 	httpClient := newProxyAwareHTTPClient(ctx, cfg, auth, 0)
+	var lastStatus int
+	var lastErr error
 
 	for idx, baseURL := range baseURLs {
 		modelsURL := baseURL + antigravityModelsPath
@@ -143,6 +145,8 @@ func DiscoverAntigravityModels(ctx context.Context, auth *cliproxyauth.Auth, cfg
 			if errors.Is(errDo, context.Canceled) || errors.Is(errDo, context.DeadlineExceeded) {
 				return nil, errDo
 			}
+			lastStatus = 0
+			lastErr = errDo
 			if idx+1 < len(baseURLs) {
 				log.Debugf("antigravity executor: models request error on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
 				continue
@@ -161,6 +165,8 @@ func DiscoverAntigravityModels(ctx context.Context, auth *cliproxyauth.Auth, cfg
 			log.Errorf("antigravity executor: close response body error: %v", errClose)
 		}
 		if errRead != nil {
+			lastStatus = 0
+			lastErr = errRead
 			if idx+1 < len(baseURLs) {
 				log.Debugf("antigravity executor: models read error on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
 				continue
@@ -168,13 +174,28 @@ func DiscoverAntigravityModels(ctx context.Context, auth *cliproxyauth.Auth, cfg
 			return nil, errRead
 		}
 		if httpResp.StatusCode < http.StatusOK || httpResp.StatusCode >= http.StatusMultipleChoices {
-			if httpResp.StatusCode == http.StatusTooManyRequests && idx+1 < len(baseURLs) {
-				log.Debugf("antigravity executor: models request rate limited on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
-				continue
+			isLockdown := antigravityShouldRetrySandboxLockdown(httpResp.StatusCode, bodyBytes)
+			if !isLockdown {
+				lastStatus = httpResp.StatusCode
+				lastErr = nil
 			}
 			if idx+1 < len(baseURLs) {
-				log.Debugf("antigravity executor: models request failed with status %d on base url %s, retrying with fallback base url: %s", httpResp.StatusCode, baseURL, baseURLs[idx+1])
+				if isLockdown {
+					log.Debugf("antigravity executor: sandbox lockdown 403 on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
+				} else if httpResp.StatusCode == http.StatusTooManyRequests {
+					log.Debugf("antigravity executor: models request rate limited on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
+				} else {
+					log.Debugf("antigravity executor: models request failed with status %d on base url %s, retrying with fallback base url: %s", httpResp.StatusCode, baseURL, baseURLs[idx+1])
+				}
 				continue
+			}
+			if isLockdown {
+				if lastErr != nil {
+					return nil, lastErr
+				}
+				if lastStatus != 0 {
+					return nil, fmt.Errorf("antigravity models: upstream answered status %d", lastStatus)
+				}
 			}
 			return nil, fmt.Errorf("antigravity models: upstream answered status %d", httpResp.StatusCode)
 		}

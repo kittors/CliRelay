@@ -116,9 +116,31 @@ attemptLoop:
 					return resp, err
 				}
 				recorder.AppendResponseChunk(bodyBytes)
-				lastStatus = httpResp.StatusCode
-				lastBody = append([]byte(nil), bodyBytes...)
-				lastErr = nil
+				if antigravityShouldRetrySandboxLockdown(httpResp.StatusCode, bodyBytes) {
+					if idx+1 < len(baseURLs) {
+						if lastStatus == 0 && lastErr == nil {
+							lastStatus = httpResp.StatusCode
+							lastBody = append([]byte(nil), bodyBytes...)
+						}
+						log.Debugf("antigravity executor: sandbox lockdown 403 on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
+						continue
+					}
+					if lastErr != nil {
+						err = lastErr
+						return resp, err
+					}
+					if lastStatus != 0 && !antigravityShouldRetrySandboxLockdown(lastStatus, lastBody) {
+						httpResp.StatusCode = lastStatus
+						bodyBytes = lastBody
+					} else {
+						err = statusErr{code: httpResp.StatusCode, msg: string(bodyBytes)}
+						return resp, err
+					}
+				} else {
+					lastStatus = httpResp.StatusCode
+					lastBody = append([]byte(nil), bodyBytes...)
+					lastErr = nil
+				}
 				// A long tool-loop eventually pushes the server-side session past
 				// the 1,048,576-token ceiling, after which every request on that
 				// session id fails 400. Rotate the session id and retry on a fresh
@@ -141,14 +163,6 @@ attemptLoop:
 				// attempt are both worth taking before failing the client —
 				// within the antigravityLocationGateMaxAttempts budget, so an
 				// account that is really blocked still fails fast.
-				if antigravityShouldRetrySandboxLockdown(httpResp.StatusCode, bodyBytes) {
-					if idx+1 < len(baseURLs) {
-						log.Debugf("antigravity executor: sandbox lockdown 403 on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
-						continue
-					}
-					err = statusErr{code: httpResp.StatusCode, msg: string(bodyBytes)}
-					return resp, err
-				}
 				retryNoCapacity := antigravityShouldRetryNoCapacity(httpResp.StatusCode, bodyBytes)
 				retryLocation := !retryNoCapacity && antigravityShouldRetryHost(httpResp.StatusCode, bodyBytes)
 				if retryNoCapacity || retryLocation {

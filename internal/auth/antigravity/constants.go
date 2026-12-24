@@ -24,9 +24,11 @@ const (
 
 // Antigravity CloudCode daily base URLs.
 // DailyBaseURL is tried first; SandboxDailyBaseURL is kept last as a fallback
-// because production logs showed sandbox still serving requests when daily
-// throttles with 429, while APIEndpoint (cloudcode-pa.googleapis.com) stays
-// out because free-tier accounts hit 429 Resource has been exhausted there.
+// for probe and model-list calls when daily fails (including 429) and for
+// request calls on capacity, location-gate, lockdown, or transport errors.
+// Request paths return 429 directly without switching hosts. APIEndpoint
+// (cloudcode-pa.googleapis.com) stays out because free-tier accounts hit
+// 429 Resource has been exhausted there.
 const (
 	DailyBaseURL        = "https://daily-cloudcode-pa.googleapis.com"
 	SandboxDailyBaseURL = "https://daily-cloudcode-pa.sandbox.googleapis.com"

@@ -238,8 +238,11 @@ func fetchAntigravityQuotaSummary(ctx context.Context, svc *managementapitools.S
 func fetchAntigravityModelQuotas(ctx context.Context, svc *managementapitools.Service, auth *coreauth.Auth, projectID string) ([]usage.QuotaWindowDTO, error) {
 	var lastErr error
 	for _, host := range antigravityHosts {
-		body, _, err := antigravityPost(ctx, svc, auth, host+antigravityModelsPath, projectID)
+		body, status, err := antigravityPost(ctx, svc, auth, host+antigravityModelsPath, projectID)
 		if err != nil {
+			if coreauth.IsSandboxLockdown(status, err.Error()) && lastErr != nil {
+				continue
+			}
 			lastErr = err
 			continue
 		}
