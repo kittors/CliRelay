@@ -10,6 +10,31 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
+// CodexServiceTierPolicy returns the normalized per-account service_tier policy
+// configured in auth attributes or metadata (attributes take precedence).
+func CodexServiceTierPolicy(auth *cliproxyauth.Auth) string {
+	if auth == nil {
+		return ""
+	}
+	for _, key := range []string{"codex_service_tier", "service_tier", "codex-service-tier"} {
+		if auth.Attributes != nil {
+			if v := strings.TrimSpace(strings.ToLower(auth.Attributes[key])); v != "" {
+				return v
+			}
+		}
+		if auth.Metadata != nil {
+			if raw, ok := auth.Metadata[key]; ok {
+				if s, isStr := raw.(string); isStr {
+					if v := strings.TrimSpace(strings.ToLower(s)); v != "" {
+						return v
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // applyCodexServiceTierPolicy adjusts the top-level "service_tier" on an outbound Codex request body
 // based on per-account settings and incoming client payload. Upstream remains
 // authoritative for model/account tier eligibility; never silently downgrade it.
@@ -17,27 +42,7 @@ func applyCodexServiceTierPolicy(body []byte, originalClientPayload []byte, auth
 	if len(body) == 0 {
 		return body
 	}
-	tierPolicy := ""
-	if auth != nil {
-		for _, key := range []string{"codex_service_tier", "service_tier", "codex-service-tier"} {
-			if auth.Attributes != nil {
-				if v := strings.TrimSpace(strings.ToLower(auth.Attributes[key])); v != "" {
-					tierPolicy = v
-					break
-				}
-			}
-			if auth.Metadata != nil {
-				if raw, ok := auth.Metadata[key]; ok {
-					if s, isStr := raw.(string); isStr {
-						if v := strings.TrimSpace(strings.ToLower(s)); v != "" {
-							tierPolicy = v
-							break
-						}
-					}
-				}
-			}
-		}
-	}
+	tierPolicy := CodexServiceTierPolicy(auth)
 
 	switch tierPolicy {
 	case "priority", "fast":

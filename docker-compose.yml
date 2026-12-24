@@ -35,6 +35,10 @@ services:
       DEPLOY: ${DEPLOY:-}
       CLIRELAY_LOCALE: ${CLIRELAY_LOCALE:-zh}
       CLIRELAY_UPDATE_CHANNEL: ${CLIRELAY_UPDATE_CHANNEL:-main}
+      # Optional SSRF allow-list for POST /v0/management/api-call (system tenant only).
+      # Comma-separated hostnames, literal IPs, or CIDRs; empty keeps all private/reserved targets blocked.
+      # Loopback and cloud metadata IPs require bare IP literals (CIDRs/hostnames never unlock them).
+      # CLIRELAY_API_CALL_ALLOW: "ollama.internal,10.20.0.0/16"
       AUTH_PATH: ${AUTH_PATH:-/CLIProxyAPI/auths}
       LANG: ${CLIRELAY_LANG:-C.UTF-8}
       LANGUAGE: ${CLIRELAY_LANGUAGE:-en_US:en}

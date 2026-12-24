@@ -87,10 +87,22 @@ type CcSwitchCodexModelCatalogEntry struct {
 const ccSwitchCodexDefaultContextWindow = 128000
 const ccSwitchCodexBaseInstructions = "You are Codex, a coding agent."
 
-type ccSwitchCodexCatalogModelSpec struct {
-	Model         string
-	TargetModel   string
-	ContextWindow int
+// CodexModelCatalogSpec describes one model entry for BuildCodexModelCatalog.
+// Both the static CC Switch export and the live /v1/codex/model-catalog endpoint
+// share this input and builder.
+type CodexModelCatalogSpec struct {
+	Model                string
+	TargetModel          string
+	DisplayName          string
+	Description          string
+	ContextWindow        int
+	MaxContextWindow     int
+	ReasoningLevels      []string
+	DefaultReasoning     string
+	InputModalities      []string
+	AdditionalSpeedTiers []string
+	ServiceTiers         []CcSwitchCodexServiceTier
+	AllowFast            bool
 }
 
 var ccSwitchCodexFallbackReasoningLevels = []CcSwitchCodexReasoningLevel{
@@ -100,35 +112,11 @@ var ccSwitchCodexFallbackReasoningLevels = []CcSwitchCodexReasoningLevel{
 	{Effort: "xhigh", Description: "Extra high reasoning depth for complex problems"},
 }
 
-func BuildCcSwitchCodexModelCatalog(row CcSwitchImportConfigRow) *CcSwitchCodexModelCatalog {
-	if !strings.EqualFold(strings.TrimSpace(row.ClientType), "codex") {
-		return nil
-	}
-
-	models := make([]ccSwitchCodexCatalogModelSpec, 0, len(row.ModelMappings)+1)
-	for _, mapping := range row.ModelMappings {
-		if strings.TrimSpace(mapping.Role) != "" {
-			continue
-		}
-		model := strings.TrimSpace(mapping.RequestModel)
-		if model == "" {
-			model = strings.TrimSpace(mapping.TargetModel)
-		}
-		if model != "" {
-			models = append(models, ccSwitchCodexCatalogModelSpec{
-				Model:         model,
-				TargetModel:   strings.TrimSpace(mapping.TargetModel),
-				ContextWindow: mapping.ContextWindow,
-			})
-		}
-	}
-	if model := strings.TrimSpace(row.DefaultModel); model != "" {
-		models = append(models, ccSwitchCodexCatalogModelSpec{Model: model})
-	}
-
-	seen := make(map[string]struct{}, len(models))
-	entries := make([]CcSwitchCodexModelCatalogEntry, 0, len(models))
-	for _, spec := range models {
+// BuildCodexModelCatalog renders a Codex-native models catalog from specs.
+func BuildCodexModelCatalog(specs []CodexModelCatalogSpec) *CcSwitchCodexModelCatalog {
+	seen := make(map[string]struct{}, len(specs))
+	entries := make([]CcSwitchCodexModelCatalogEntry, 0, len(specs))
+	for _, spec := range specs {
 		spec.Model = strings.TrimSpace(spec.Model)
 		key := strings.ToLower(spec.Model)
 		if spec.Model == "" {
@@ -145,6 +133,34 @@ func BuildCcSwitchCodexModelCatalog(row CcSwitchImportConfigRow) *CcSwitchCodexM
 	}
 
 	return &CcSwitchCodexModelCatalog{Models: entries}
+}
+
+func BuildCcSwitchCodexModelCatalog(row CcSwitchImportConfigRow) *CcSwitchCodexModelCatalog {
+	if !strings.EqualFold(strings.TrimSpace(row.ClientType), "codex") {
+		return nil
+	}
+
+	specs := make([]CodexModelCatalogSpec, 0, len(row.ModelMappings)+1)
+	for _, mapping := range row.ModelMappings {
+		if strings.TrimSpace(mapping.Role) != "" {
+			continue
+		}
+		model := strings.TrimSpace(mapping.RequestModel)
+		if model == "" {
+			model = strings.TrimSpace(mapping.TargetModel)
+		}
+		if model != "" {
+			specs = append(specs, CodexModelCatalogSpec{
+				Model:         model,
+				TargetModel:   strings.TrimSpace(mapping.TargetModel),
+				ContextWindow: mapping.ContextWindow,
+			})
+		}
+	}
+	if model := strings.TrimSpace(row.DefaultModel); model != "" {
+		specs = append(specs, CodexModelCatalogSpec{Model: model})
+	}
+	return BuildCodexModelCatalog(specs)
 }
 
 func AttachCcSwitchCodexModelCatalog(row CcSwitchImportConfigRow) CcSwitchImportConfigRow {
@@ -168,21 +184,25 @@ func AttachCcSwitchCodexModelCatalogs(rows []CcSwitchImportConfigRow) []CcSwitch
 	return out
 }
 
-func resolveCcSwitchCodexCapability(spec ccSwitchCodexCatalogModelSpec) (registry.CodexModelCapability, bool) {
+func resolveCcSwitchCodexCapability(spec CodexModelCatalogSpec) (registry.CodexModelCapability, bool) {
 	if capability, ok := registry.GetCodexModelCapability(spec.Model); ok {
 		return capability, true
 	}
 	return registry.GetCodexModelCapability(spec.TargetModel)
 }
 
-func resolveCcSwitchCodexContextWindows(spec ccSwitchCodexCatalogModelSpec) (int, int) {
+func resolveCcSwitchCodexContextWindows(spec CodexModelCatalogSpec) (int, int) {
 	capability, known := resolveCcSwitchCodexCapability(spec)
 	if !known {
 		contextWindow := spec.ContextWindow
 		if contextWindow <= 0 {
 			contextWindow = ccSwitchCodexDefaultContextWindow
 		}
-		return contextWindow, contextWindow
+		maxContextWindow := spec.MaxContextWindow
+		if maxContextWindow < contextWindow {
+			maxContextWindow = contextWindow
+		}
+		return contextWindow, maxContextWindow
 	}
 
 	contextWindow := spec.ContextWindow
@@ -218,7 +238,102 @@ func ccSwitchCodexReasoningLevels(levels []string) []CcSwitchCodexReasoningLevel
 	return result
 }
 
-func buildCcSwitchCodexModelCatalogEntry(spec ccSwitchCodexCatalogModelSpec, priority int) CcSwitchCodexModelCatalogEntry {
+func isFastTierToken(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "fast", "priority":
+		return true
+	default:
+		return false
+	}
+}
+
+func resolveCatalogSpeedTiers(additional []string, serviceTiers []CcSwitchCodexServiceTier, allowFast bool) ([]string, []CcSwitchCodexServiceTier) {
+	normAdditional := make([]string, 0, len(additional))
+	seenAdditional := make(map[string]struct{}, len(additional))
+	for _, item := range additional {
+		value := strings.ToLower(strings.TrimSpace(item))
+		if value == "" || (!allowFast && isFastTierToken(value)) {
+			continue
+		}
+		if _, dup := seenAdditional[value]; dup {
+			continue
+		}
+		seenAdditional[value] = struct{}{}
+		normAdditional = append(normAdditional, value)
+	}
+
+	normService := make([]CcSwitchCodexServiceTier, 0, len(serviceTiers))
+	seenService := make(map[string]struct{}, len(serviceTiers))
+	for _, tier := range serviceTiers {
+		id := strings.ToLower(strings.TrimSpace(tier.ID))
+		if id == "" || (!allowFast && isFastTierToken(id)) {
+			continue
+		}
+		if _, dup := seenService[id]; dup {
+			continue
+		}
+		seenService[id] = struct{}{}
+		normService = append(normService, CcSwitchCodexServiceTier{
+			ID:          id,
+			Name:        strings.TrimSpace(tier.Name),
+			Description: strings.TrimSpace(tier.Description),
+		})
+	}
+
+	if !allowFast {
+		if len(normAdditional) == 0 && len(normService) == 1 && normService[0].ID == "default" {
+			normService = []CcSwitchCodexServiceTier{}
+		}
+		return normAdditional, normService
+	}
+
+	hasFastAdditional := false
+	for _, value := range normAdditional {
+		if isFastTierToken(value) {
+			hasFastAdditional = true
+			break
+		}
+	}
+	hasFastService := false
+	for _, tier := range normService {
+		if isFastTierToken(tier.ID) {
+			hasFastService = true
+			break
+		}
+	}
+	if hasFastAdditional && len(normService) == 0 {
+		normService = []CcSwitchCodexServiceTier{
+			{ID: "default", Name: "Standard", Description: "Standard speed"},
+			{ID: "priority", Name: "Fast", Description: "Fast priority speed"},
+		}
+	}
+	if hasFastService && len(normAdditional) == 0 {
+		normAdditional = []string{"fast"}
+	}
+	return normAdditional, normService
+}
+
+func normalizeCodexCatalogInputModalities(values []string) []string {
+	out := make([]string, 0, 2)
+	seen := make(map[string]struct{}, 2)
+	for _, raw := range values {
+		modality := strings.ToLower(strings.TrimSpace(raw))
+		switch modality {
+		case "text", "image":
+			if _, dup := seen[modality]; dup {
+				continue
+			}
+			seen[modality] = struct{}{}
+			out = append(out, modality)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"text", "image"}
+	}
+	return out
+}
+
+func buildCcSwitchCodexModelCatalogEntry(spec CodexModelCatalogSpec, priority int) CcSwitchCodexModelCatalogEntry {
 	model := strings.TrimSpace(spec.Model)
 	contextWindow, maxContextWindow := resolveCcSwitchCodexContextWindows(spec)
 	defaultReasoningLevel := "medium"
@@ -230,7 +345,44 @@ func buildCcSwitchCodexModelCatalogEntry(spec ccSwitchCodexCatalogModelSpec, pri
 		supportedReasoningLevels = ccSwitchCodexReasoningLevels(capability.CatalogReasoningLevels)
 		displayName = capability.DisplayName
 		description = capability.Description
+	} else {
+		if custom := strings.TrimSpace(spec.DisplayName); custom != "" {
+			displayName = custom
+		}
+		if custom := strings.TrimSpace(spec.Description); custom != "" {
+			description = custom
+		}
+		if len(spec.ReasoningLevels) > 0 {
+			levels := make([]string, 0, len(spec.ReasoningLevels))
+			seenLevels := make(map[string]struct{}, len(spec.ReasoningLevels))
+			for _, raw := range spec.ReasoningLevels {
+				level := strings.ToLower(strings.TrimSpace(raw))
+				if level == "" {
+					continue
+				}
+				if _, dup := seenLevels[level]; dup {
+					continue
+				}
+				seenLevels[level] = struct{}{}
+				levels = append(levels, level)
+			}
+			if len(levels) > 0 {
+				supportedReasoningLevels = ccSwitchCodexReasoningLevels(levels)
+				defaultReasoningLevel = levels[0]
+				for _, level := range levels {
+					if level == "medium" {
+						defaultReasoningLevel = "medium"
+						break
+					}
+				}
+			}
+		}
+		if customDefault := strings.ToLower(strings.TrimSpace(spec.DefaultReasoning)); customDefault != "" {
+			defaultReasoningLevel = customDefault
+		}
 	}
+	inputModalities := normalizeCodexCatalogInputModalities(spec.InputModalities)
+	additionalSpeedTiers, serviceTiers := resolveCatalogSpeedTiers(spec.AdditionalSpeedTiers, spec.ServiceTiers, spec.AllowFast)
 	messages := CcSwitchCodexModelMessages{
 		InstructionsTemplate:          ccSwitchCodexBaseInstructions,
 		InstructionsVariables:         map[string]string{},
@@ -247,7 +399,7 @@ func buildCcSwitchCodexModelCatalogEntry(spec ccSwitchCodexCatalogModelSpec, pri
 		MaxContextWindow:              maxContextWindow,
 		EffectiveContextWindowPercent: 95,
 		ExperimentalSupportedTools:    []string{},
-		InputModalities:               []string{"text", "image"},
+		InputModalities:               append([]string(nil), inputModalities...),
 		SupportsSearchTool:            true,
 		UseResponsesLite:              false,
 	}
@@ -263,8 +415,8 @@ func buildCcSwitchCodexModelCatalogEntry(spec ccSwitchCodexCatalogModelSpec, pri
 		Visibility:                    "list",
 		SupportedInAPI:                true,
 		Priority:                      1000 + priority,
-		AdditionalSpeedTiers:          []string{},
-		ServiceTiers:                  []CcSwitchCodexServiceTier{},
+		AdditionalSpeedTiers:          additionalSpeedTiers,
+		ServiceTiers:                  serviceTiers,
 		AvailabilityNUX:               nil,
 		Upgrade:                       nil,
 		BaseInstructions:              ccSwitchCodexBaseInstructions,
@@ -282,7 +434,7 @@ func buildCcSwitchCodexModelCatalogEntry(spec ccSwitchCodexCatalogModelSpec, pri
 		MaxContextWindow:              maxContextWindow,
 		EffectiveContextWindowPercent: 95,
 		ExperimentalSupportedTools:    []string{},
-		InputModalities:               []string{"text", "image"},
+		InputModalities:               append([]string(nil), inputModalities...),
 		SupportsSearchTool:            true,
 		UseResponsesLite:              false,
 	}

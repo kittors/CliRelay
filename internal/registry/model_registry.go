@@ -52,6 +52,11 @@ type ModelInfo struct {
 	// This is optional and currently used for Gemini thinking budget normalization.
 	Thinking *ThinkingSupport `json:"thinking,omitempty"`
 
+	// AdditionalSpeedTiers and ServiceTiers carry upstream Codex manifest speed
+	// tier metadata (for example "fast" / "priority") without hard-coding a model list.
+	AdditionalSpeedTiers []string           `json:"additional_speed_tiers,omitempty"`
+	ServiceTiers         []CodexServiceTier `json:"service_tiers,omitempty"`
+
 	// ClaudeRequest lists the request fields a Claude catalog model rejects.
 	// Only static catalog entries set it; executors look it up by upstream
 	// name with LookupClaudeModelInfo, so copies made for the dynamic registry
@@ -506,6 +511,12 @@ func cloneModelInfo(model *ModelInfo) *ModelInfo {
 	}
 	if len(model.SupportedParameters) > 0 {
 		copyModel.SupportedParameters = append([]string(nil), model.SupportedParameters...)
+	}
+	if len(model.AdditionalSpeedTiers) > 0 {
+		copyModel.AdditionalSpeedTiers = append([]string(nil), model.AdditionalSpeedTiers...)
+	}
+	if len(model.ServiceTiers) > 0 {
+		copyModel.ServiceTiers = append([]CodexServiceTier(nil), model.ServiceTiers...)
 	}
 	return &copyModel
 }

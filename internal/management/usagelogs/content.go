@@ -34,6 +34,15 @@ func NormalizeLogContentPartValue(part string) string {
 	}
 }
 
+// NormalizePublicLogContentPartValue keeps "route" for portal and public lookup
+// callers without widening management's LogContent part contract.
+func NormalizePublicLogContentPartValue(part string) string {
+	if strings.EqualFold(strings.TrimSpace(part), "route") {
+		return "route"
+	}
+	return NormalizeLogContentPartValue(part)
+}
+
 func (s *Service) LogContent(id int64, part, format string) LogContentResponse {
 	if format == "text" && part == "both" {
 		return LogContentResponse{Status: http.StatusBadRequest, Payload: errorPayload("invalid_log_content_format", "以纯文本（format=text）读取日志内容时，必须明确指定 part=input、part=output 或 part=details")}
@@ -83,6 +92,17 @@ func (s *Service) PublicLogContent(id int64, apiKey, part, format string) LogCon
 	if part == "details" {
 		return LogContentResponse{Status: http.StatusForbidden, Payload: errorPayload("log_details_forbidden", "请求诊断详情（part=details）仅限管理后台访问，公开查询接口不支持查看")}
 	}
+	if part == "route" {
+		return buildPublicRouteContentResponse(
+			id,
+			format,
+			func() (usage.LogContentPartResult, error) {
+				return usage.QueryLogContentPartForKey(id, apiKey, "details")
+			},
+			"未找到该 API Key 对应的请求日志内容，可能已被清理或无权访问",
+			"查询公开请求路由摘要",
+		)
+	}
 	if format == "text" && part == "both" {
 		return LogContentResponse{Status: http.StatusBadRequest, Payload: errorPayload("invalid_log_content_format", "以纯文本（format=text）读取日志内容时，必须明确指定 part=input 或 part=output")}
 	}
@@ -127,6 +147,17 @@ func (s *Service) PublicLogContent(id int64, apiKey, part, format string) LogCon
 func (s *Service) PublicLogContentForEndUser(id int64, endUserID, part, format string) LogContentResponse {
 	if part == "details" {
 		return LogContentResponse{Status: http.StatusForbidden, Payload: errorPayload("log_details_forbidden", "请求诊断详情（part=details）仅限管理后台访问，用户门户不支持查看")}
+	}
+	if part == "route" {
+		return buildPublicRouteContentResponse(
+			id,
+			format,
+			func() (usage.LogContentPartResult, error) {
+				return usage.QueryLogContentPartForEndUser(s.tenantID, endUserID, id, "details")
+			},
+			"未找到该账号对应的请求日志内容，可能已被清理或无权访问",
+			"查询门户请求路由摘要",
+		)
 	}
 	if format == "text" && part == "both" {
 		return LogContentResponse{Status: http.StatusBadRequest, Payload: errorPayload("invalid_log_content_format", "以纯文本（format=text）读取日志内容时，必须明确指定 part=input 或 part=output")}

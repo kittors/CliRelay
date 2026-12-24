@@ -10,24 +10,34 @@ import (
 
 // ModelInfo represents SDK-visible model metadata.
 type ModelInfo struct {
-	ID                         string           `json:"id"`
-	Object                     string           `json:"object"`
-	Created                    int64            `json:"created"`
-	OwnedBy                    string           `json:"owned_by"`
-	Type                       string           `json:"type"`
-	DisplayName                string           `json:"display_name,omitempty"`
-	UpstreamModelID            string           `json:"upstream_model_id,omitempty"`
-	Name                       string           `json:"name,omitempty"`
-	Version                    string           `json:"version,omitempty"`
-	Description                string           `json:"description,omitempty"`
-	InputTokenLimit            int              `json:"inputTokenLimit,omitempty"`
-	OutputTokenLimit           int              `json:"outputTokenLimit,omitempty"`
-	SupportedGenerationMethods []string         `json:"supportedGenerationMethods,omitempty"`
-	ContextLength              int              `json:"context_length,omitempty"`
-	MaxCompletionTokens        int              `json:"max_completion_tokens,omitempty"`
-	SupportedParameters        []string         `json:"supported_parameters,omitempty"`
-	Thinking                   *ThinkingSupport `json:"thinking,omitempty"`
-	UserDefined                bool             `json:"-"`
+	ID                         string             `json:"id"`
+	Object                     string             `json:"object"`
+	Created                    int64              `json:"created"`
+	OwnedBy                    string             `json:"owned_by"`
+	Type                       string             `json:"type"`
+	DisplayName                string             `json:"display_name,omitempty"`
+	UpstreamModelID            string             `json:"upstream_model_id,omitempty"`
+	Name                       string             `json:"name,omitempty"`
+	Version                    string             `json:"version,omitempty"`
+	Description                string             `json:"description,omitempty"`
+	InputTokenLimit            int                `json:"inputTokenLimit,omitempty"`
+	OutputTokenLimit           int                `json:"outputTokenLimit,omitempty"`
+	SupportedGenerationMethods []string           `json:"supportedGenerationMethods,omitempty"`
+	ContextLength              int                `json:"context_length,omitempty"`
+	MaxCompletionTokens        int                `json:"max_completion_tokens,omitempty"`
+	SupportedParameters        []string           `json:"supported_parameters,omitempty"`
+	Thinking                   *ThinkingSupport   `json:"thinking,omitempty"`
+	AdditionalSpeedTiers       []string           `json:"additional_speed_tiers,omitempty"`
+	ServiceTiers               []CodexServiceTier `json:"service_tiers,omitempty"`
+	UserDefined                bool               `json:"-"`
+}
+
+// CodexServiceTier describes one selectable service tier advertised by an
+// upstream Codex models manifest (for example "default" or "priority").
+type CodexServiceTier struct {
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // ThinkingSupport describes a model family's supported reasoning budget range.
