@@ -71,6 +71,27 @@ func (a *apiCallAllowlist) matchHost(normHost string) (string, bool) {
 	return "", false
 }
 
+// canDeferBlockedHostToCIDR reports whether a .internal/.local hostname may
+// proceed to DNS resolution so CIDR rules can evaluate its resolved IPs.
+// localhost, metadata.google.internal, and non-standard numeric hosts stay
+// blocked before DNS lookup, and resolved IPs still obey requiresExactIPAllow.
+func canDeferBlockedHostToCIDR(normHost string, allowlist *apiCallAllowlist) bool {
+	if allowlist == nil || len(allowlist.cidrs) == 0 || normHost == "" {
+		return false
+	}
+	if normHost == "localhost" ||
+		strings.HasSuffix(normHost, ".localhost") ||
+		normHost == "metadata.google.internal" ||
+		strings.HasSuffix(normHost, ".metadata.google.internal") {
+		return false
+	}
+	if !strings.HasSuffix(normHost, ".internal") && !strings.HasSuffix(normHost, ".local") {
+		return false
+	}
+	_, invalidReason := validateAllowlistHostname(normHost)
+	return invalidReason == ""
+}
+
 func (a *apiCallAllowlist) matchAddr(addr netip.Addr) (string, bool) {
 	if a == nil || !addr.IsValid() {
 		return "", false

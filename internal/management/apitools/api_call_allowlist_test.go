@@ -107,9 +107,25 @@ func TestAPICallAllowlistPolicies(t *testing.T) {
 	})
 
 	t.Run("exact IPv6 loopback literal allows system tenant", func(t *testing.T) {
+		logs := captureLogrus(t)
+		t.Setenv("CLIRELAY_API_CALL_ALLOW", "[::1]")
+		svc := NewForTenant(identity.SystemTenantID, &config.Config{}, nil, Dependencies{})
+
 		ln, err := net.Listen("tcp6", "[::1]:0")
 		if err != nil {
-			t.Skipf("IPv6 loopback unavailable: %v", err)
+			// Verify SSRF validation and WARN logging without skipping on IPv4-only hosts.
+			status, payload := svc.APICall(canceledContext(), APICallRequest{
+				Method: http.MethodGet,
+				URL:    "http://[::1]:1/v1/models",
+			})
+			if status == http.StatusBadRequest {
+				t.Fatalf("expected exact IPv6 loopback literal to pass allow-list check, got 400: %#v", payload)
+			}
+			out := logs.String()
+			if !strings.Contains(out, "level=warning") || !strings.Contains(out, "::1") {
+				t.Fatalf("expected WARN log for exact IPv6 loopback allow, got: %s", out)
+			}
+			return
 		}
 		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
@@ -120,15 +136,16 @@ func TestAPICallAllowlistPolicies(t *testing.T) {
 		t.Cleanup(srv.Close)
 
 		u, _ := url.Parse(srv.URL)
-		t.Setenv("CLIRELAY_API_CALL_ALLOW", "[::1]")
-
-		svc := NewForTenant(identity.SystemTenantID, &config.Config{}, nil, Dependencies{})
 		status, payload := svc.APICall(context.Background(), APICallRequest{
 			Method: http.MethodGet,
 			URL:    fmt.Sprintf("http://[::1]:%s/v1/models", u.Port()),
 		})
 		if status != http.StatusOK {
 			t.Fatalf("status = %d, want 200; payload=%#v", status, payload)
+		}
+		out := logs.String()
+		if !strings.Contains(out, "level=warning") || !strings.Contains(out, "::1") {
+			t.Fatalf("expected WARN log for exact IPv6 loopback allow, got: %s", out)
 		}
 	})
 
@@ -427,6 +444,63 @@ func TestAPICallAllowlistPolicies(t *testing.T) {
 		}
 		if strings.Contains(out, "proxy-secret-do-not-log") {
 			t.Fatalf("WARN log leaked secret header: %s", out)
+		}
+	})
+
+	t.Run("CIDR rule resolves .internal and .local hosts while still blocking metadata and localhost", func(t *testing.T) {
+		logs := captureLogrus(t)
+		t.Setenv(APICallAllowEnvVar, "10.20.0.0/16,169.254.0.0/16,127.0.0.0/8")
+		withMockAPICallLookup(t, func(_ context.Context, host string) ([]netip.Addr, error) {
+			switch host {
+			case "ollama.internal":
+				return []netip.Addr{netip.MustParseAddr("10.20.3.4")}, nil
+			case "vllm.local":
+				return []netip.Addr{netip.MustParseAddr("10.20.3.5")}, nil
+			case "outside.internal":
+				return []netip.Addr{netip.MustParseAddr("10.99.0.1")}, nil
+			case "imds.internal":
+				return []netip.Addr{netip.MustParseAddr("169.254.169.254")}, nil
+			case "loopback.local":
+				return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+			case "metadata.google.internal", "localhost":
+				t.Errorf("host %q must be blocked before DNS lookup", host)
+				return []netip.Addr{netip.MustParseAddr("10.20.3.6")}, nil
+			default:
+				return nil, &net.DNSError{Err: "unexpected host", Name: host}
+			}
+		})
+
+		svc := NewForTenant(identity.SystemTenantID, &config.Config{}, nil, Dependencies{})
+		for _, tc := range []struct {
+			rawURL    string
+			wantBlock bool
+		}{
+			{"http://ollama.internal/v1/models", false},
+			{"http://vllm.local/v1/models", false},
+			{"http://outside.internal/v1/models", true},
+			{"http://imds.internal/latest/meta-data/", true},
+			{"http://loopback.local/v1/models", true},
+			{"http://metadata.google.internal/computeMetadata/v1/", true},
+			{"http://localhost/v1/models", true},
+		} {
+			status, payload := svc.APICall(canceledContext(), APICallRequest{
+				Method: http.MethodGet,
+				URL:    tc.rawURL,
+			})
+			if tc.wantBlock {
+				if status != http.StatusBadRequest {
+					t.Fatalf("%s: status = %d, want 400; payload=%#v", tc.rawURL, status, payload)
+				}
+				if errPayload, ok := payload.(APIErrorPayload); !ok || errPayload.Error.Code != "blocked_private_address" {
+					t.Fatalf("%s: payload = %#v, want blocked_private_address", tc.rawURL, payload)
+				}
+			} else if status == http.StatusBadRequest {
+				t.Fatalf("%s: expected CIDR allow-list to pass SSRF check, got 400: %#v", tc.rawURL, payload)
+			}
+		}
+		out := logs.String()
+		if !strings.Contains(out, "level=warning") || !strings.Contains(out, "ollama.internal") || !strings.Contains(out, "10.20.0.0/16") {
+			t.Fatalf("expected WARN log mentioning ollama.internal and 10.20.0.0/16, got: %s", out)
 		}
 	})
 }

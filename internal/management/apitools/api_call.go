@@ -335,7 +335,7 @@ func validateAPICallURLWithAllowlist(ctx context.Context, parsedURL *url.URL, ha
 	}
 	normHost := normalizeAllowlistHost(host)
 	hostRule, hostMatched := allowlist.matchHost(normHost)
-	if !hostMatched && util.IsBlockedPrivateHost(host) {
+	if !hostMatched && util.IsBlockedPrivateHost(host) && (hasExplicitProxy || !canDeferBlockedHostToCIDR(normHost, allowlist)) {
 		return apiCallAllowResult{}, &apiCallURLBlockError{
 			Code:    "blocked_private_address",
 			Message: fmt.Sprintf("出于安全策略，已拦截对本机或内网/保留网段地址 %q 的请求", host),
