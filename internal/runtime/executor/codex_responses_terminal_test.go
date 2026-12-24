@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -279,5 +280,239 @@ func TestCodexTerminalScannerLimitRemainsFailure(t *testing.T) {
 				t.Errorf("detail=%+v", records[0].Detail)
 			}
 		})
+	}
+}
+
+// Codex upstream may close a turn with response.done. The relay must forward it
+// as response.completed; otherwise the client reports
+// "stream disconnected before completion: stream closed before response.completed".
+func TestCodexResponseDoneIsForwardedAsCompleted(t *testing.T) {
+	done := codexTerminalJSON("done", true)
+	body := "data: " + `{"type":"response.output_text.delta","delta":"hi"}` + "\n\n" +
+		"data: " + done + "\n\n"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(body))
+	}))
+	defer server.Close()
+
+	p := &usageCapturePlugin{records: make(chan coreusage.Record, 32)}
+	coreusage.RegisterPlugin(p)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, opts := codexTerminalRequest()
+	stream, err := NewCodexExecutor(&config.Config{}).ExecuteStream(ctx, codexTerminalAuth(t.Name(), server.URL), req, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var forwarded strings.Builder
+	var chunkErr error
+	for chunk := range stream.Chunks {
+		forwarded.Write(chunk.Payload)
+		if chunk.Err != nil {
+			chunkErr = chunk.Err
+		}
+	}
+	if chunkErr != nil {
+		t.Fatalf("a response.done turn must end without an error, got %v", chunkErr)
+	}
+	if !strings.Contains(forwarded.String(), `"response.completed"`) || strings.Contains(forwarded.String(), `"response.done"`) {
+		t.Fatalf("client stream must carry response.completed instead of response.done: %s", forwarded.String())
+	}
+	records := codexTerminalRecords(t, p, t.Name())
+	if len(records) != 1 || records[0].Failed || records[0].Detail.TotalTokens != 5 {
+		t.Fatalf("records=%+v, want one successful record with 5 tokens", records)
+	}
+}
+
+func TestNormalizeCodexResponseDone(t *testing.T) {
+	for _, tc := range []struct {
+		name, payload string
+		wantChanged   bool
+		wantType      string
+		wantStatus    string
+	}{
+		{"done", `{"type":"response.done","response":{"status":"done","output":[],"usage":{}}}`, true, "response.completed", "completed"},
+		{"completed_status", `{"type":"response.done","response":{"status":"completed","output":[],"usage":{}}}`, true, "response.completed", "completed"},
+		{"missing_status", `{"type":"response.done","response":{"output":[]}}`, true, "response.completed", ""},
+		{"null_status", `{"type":"response.done","response":{"status":null,"output":[]}}`, true, "response.completed", ""},
+		{"incomplete", `{"type":"response.done","response":{"status":"incomplete","output":[]}}`, true, "response.incomplete", "incomplete"},
+		{"failed", `{"type":"response.done","response":{"status":"failed","error":{"message":"boom"}}}`, true, "response.failed", "failed"},
+		{"cancelled", `{"type":"response.done","response":{"status":"cancelled"}}`, true, "response.failed", "cancelled"},
+		{"canceled", `{"type":"response.done","response":{"status":"canceled"}}`, true, "response.failed", "canceled"},
+		{"in_progress", `{"type":"response.done","response":{"status":"in_progress"}}`, false, "response.done", "in_progress"},
+		{"nonstring_status", `{"type":"response.done","response":{"status":123}}`, false, "response.done", "123"},
+		{"completed", `{"type":"response.completed","response":{"status":"completed"}}`, false, "response.completed", "completed"},
+		{"bare_done", `{"type":"response.done"}`, false, "response.done", ""},
+		{"malformed", `{"type":"response.done"`, false, "", ""},
+		{"not_object", `[{"type":"response.done","response":{}}]`, false, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, changed := normalizeCodexResponseDone([]byte(tc.payload))
+			if changed != tc.wantChanged {
+				t.Fatalf("changed=%t want=%t", changed, tc.wantChanged)
+			}
+			if tc.wantType != "" {
+				if typ := gjson.GetBytes(got, "type").String(); typ != tc.wantType {
+					t.Fatalf("type=%q want %q", typ, tc.wantType)
+				}
+			}
+			if !changed && string(got) != tc.payload {
+				t.Fatalf("an untouched payload must be returned as is: %s", got)
+			}
+			if tc.wantStatus != "" {
+				if status := gjson.GetBytes(got, "response.status").String(); status != tc.wantStatus {
+					t.Fatalf("response.status=%q want %q; body=%s", status, tc.wantStatus, got)
+				}
+			}
+		})
+	}
+}
+
+func TestNormalizeCodexResponseDoneLinesAlignsExplicitEventLine(t *testing.T) {
+	lines := [][]byte{
+		[]byte("event: response.done\r"),
+		[]byte("id: terminal\r"),
+		[]byte("data: {\"type\":\"response.done\",\"response\":{\"status\":\"failed\",\"error\":{\"message\":\"boom\"}}}\r"),
+	}
+	normalizeCodexResponseDoneLines(lines)
+	if string(lines[0]) != "event: response.failed\r" {
+		t.Fatalf("event line = %q, want event: response.failed\\r", lines[0])
+	}
+	if string(lines[1]) != "id: terminal\r" {
+		t.Fatalf("id line changed: %q", lines[1])
+	}
+	if typ := gjson.GetBytes(bytes.TrimSuffix(bytes.TrimPrefix(lines[2], []byte("data: ")), []byte{'\r'}), "type").String(); typ != "response.failed" {
+		t.Fatalf("data line type=%q, want response.failed", typ)
+	}
+	if !bytes.HasSuffix(lines[2], []byte{'\r'}) {
+		t.Fatalf("CRLF suffix lost: %q", lines[2])
+	}
+
+	custom := [][]byte{
+		[]byte("event: late"),
+		[]byte(`data: {"type":"response.done","response":{"status":"completed"}}`),
+	}
+	normalizeCodexResponseDoneLines(custom)
+	if string(custom[0]) != "event: late" {
+		t.Fatalf("non-response.done event line changed: %q", custom[0])
+	}
+	if typ := gjson.GetBytes(bytes.TrimPrefix(custom[1], []byte("data: ")), "type").String(); typ != "response.completed" {
+		t.Fatalf("custom event data type=%q, want response.completed", typ)
+	}
+
+	bare := [][]byte{
+		[]byte("event: response.done"),
+		[]byte(`data: {"type":"response.done"}`),
+	}
+	normalizeCodexResponseDoneLines(bare)
+	if string(bare[0]) != "event: response.done" || string(bare[1]) != `data: {"type":"response.done"}` {
+		t.Fatalf("bare response.done lines changed: %q %q", bare[0], bare[1])
+	}
+}
+
+func TestCodexResponseDoneStreamAndNonStreamOutcomes(t *testing.T) {
+	for _, mode := range []string{"stream", "nonstream"} {
+		for _, tc := range []struct {
+			name          string
+			payload       string
+			wantEventType string
+			wantStatus    string
+			wantErr       bool
+			wantTokens    int64
+		}{
+			{
+				name:          "done_status",
+				payload:       `{"type":"response.done","response":{"id":"r1","status":"done","output":[],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}`,
+				wantEventType: "response.completed",
+				wantStatus:    "completed",
+				wantTokens:    5,
+			},
+			{
+				name:          "incomplete_status",
+				payload:       `{"type":"response.done","response":{"id":"r2","status":"incomplete","output":[],"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}`,
+				wantEventType: "response.incomplete",
+				wantStatus:    "incomplete",
+				wantTokens:    5,
+			},
+			{
+				name:          "failed_status",
+				payload:       `{"type":"response.done","response":{"id":"r3","status":"failed","error":{"code":"server_error","message":"upstream failed"},"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}`,
+				wantEventType: "response.failed",
+				wantErr:       true,
+			},
+			{
+				name:          "cancelled_status",
+				payload:       `{"type":"response.done","response":{"id":"r4","status":"cancelled","usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}`,
+				wantEventType: "response.failed",
+				wantErr:       true,
+			},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				wire := "event: response.done\ndata: " + tc.payload + "\n\n"
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = w.Write([]byte(wire))
+				}))
+				defer server.Close()
+
+				p := &usageCapturePlugin{records: make(chan coreusage.Record, 32)}
+				coreusage.RegisterPlugin(p)
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				req, opts := codexTerminalRequest()
+				exec := NewCodexExecutor(&config.Config{})
+				auth := codexTerminalAuth(t.Name(), server.URL)
+
+				if mode == "stream" {
+					stream, err := exec.ExecuteStream(ctx, auth, req, opts)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var forwarded strings.Builder
+					var chunkErr error
+					for chunk := range stream.Chunks {
+						forwarded.Write(chunk.Payload)
+						if chunk.Err != nil {
+							chunkErr = chunk.Err
+						}
+					}
+					if (chunkErr != nil) != tc.wantErr {
+						t.Fatalf("chunkErr=%v wantErr=%t", chunkErr, tc.wantErr)
+					}
+					out := forwarded.String()
+					if !strings.Contains(out, "event: "+tc.wantEventType) || !strings.Contains(out, `"type":"`+tc.wantEventType+`"`) {
+						t.Fatalf("forwarded stream missing %s: %s", tc.wantEventType, out)
+					}
+					if strings.Contains(out, "response.done") {
+						t.Fatalf("forwarded stream leaked response.done: %s", out)
+					}
+					if tc.wantStatus != "" && !strings.Contains(out, `"status":"`+tc.wantStatus+`"`) {
+						t.Fatalf("forwarded stream missing status %q: %s", tc.wantStatus, out)
+					}
+				} else {
+					res, err := exec.Execute(ctx, auth, req, opts)
+					if (err != nil) != tc.wantErr {
+						t.Fatalf("Execute err=%v wantErr=%t payload=%s", err, tc.wantErr, res.Payload)
+					}
+					if !tc.wantErr {
+						if got := gjson.GetBytes(res.Payload, "status").String(); got != tc.wantStatus {
+							t.Fatalf("response status=%q want %q; payload=%s", got, tc.wantStatus, res.Payload)
+						}
+					}
+				}
+
+				records := codexTerminalRecords(t, p, t.Name())
+				if len(records) != 1 {
+					t.Fatalf("records=%d want 1; records=%+v", len(records), records)
+				}
+				if records[0].Failed != tc.wantErr {
+					t.Fatalf("record.Failed=%t want %t; record=%+v", records[0].Failed, tc.wantErr, records[0])
+				}
+				if tc.wantTokens > 0 && records[0].Detail.TotalTokens != tc.wantTokens {
+					t.Fatalf("record.Detail.TotalTokens=%d want %d; record=%+v", records[0].Detail.TotalTokens, tc.wantTokens, records[0])
+				}
+			})
+		}
 	}
 }

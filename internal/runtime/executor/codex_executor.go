@@ -224,6 +224,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	var streamErr error
 	var terminalLine []byte
 	for _, line := range codexResponsesSSEPayloads(lines) {
+		line, _ = normalizeCodexResponseDone(line)
 		switch gjson.GetBytes(line, "type").String() {
 		case "response.failed", "error":
 			execCtx.codexImageFiles.recordStreamRejection(line)
@@ -497,6 +498,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			if err := execCtx.Context.Err(); err != nil {
 				return err
 			}
+			normalizeCodexResponseDoneLines(eventLines)
 			// The framer preserves original multiline data fields. Inspect their
 			// joined JSON without changing the lines forwarded to the translator.
 			for _, payload := range codexResponsesSSEPayloads(eventLines) {
@@ -604,15 +606,6 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		send(cliproxyexecutor.StreamChunk{Err: streamErr})
 	}()
 	return &cliproxyexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}, nil
-}
-
-func newCodexResponsesIncompleteError() *cliproxyauth.Error {
-	return &cliproxyauth.Error{
-		Code:       "response_stream_incomplete",
-		Message:    "upstream responses stream closed before response.completed",
-		Retryable:  true,
-		HTTPStatus: http.StatusBadGateway,
-	}
 }
 
 func (e *CodexExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
