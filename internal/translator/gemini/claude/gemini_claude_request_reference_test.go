@@ -56,6 +56,8 @@ func convertClaudeRequestToGeminiReference(modelName string, inputRawJSON []byte
 			role := roleResult.String()
 			if role == "assistant" {
 				role = "model"
+			} else if role == "system" {
+				role = "user"
 			}
 
 			contentJSON := `{"role":"","parts":[]}`

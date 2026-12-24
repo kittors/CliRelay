@@ -56,6 +56,8 @@ func convertClaudeRequestToCLIReference(modelName string, inputRawJSON []byte, _
 			role := roleResult.String()
 			if role == "assistant" {
 				role = "model"
+			} else if role == "system" {
+				role = "user"
 			}
 
 			contentJSON := `{"role":"","parts":[]}`

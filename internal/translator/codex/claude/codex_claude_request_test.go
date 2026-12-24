@@ -141,3 +141,42 @@ func TestConvertClaudeRequestToCodex_SystemForms(t *testing.T) {
 		}
 	})
 }
+
+func TestConvertClaudeRequestToCodex_InlineSystemPositionsAndShapes(t *testing.T) {
+	input := []byte(`{
+		"model": "claude-sonnet-4-6",
+		"system": [{"type": "text", "text": "top-system"}],
+		"messages": [
+			{"role": "system", "content": "leading-1"},
+			{"role": "system", "content": [{"type": "text", "text": "leading-2", "cache_control": {"type": "ephemeral", "ttl": "1h"}}]},
+			{"role": "user", "content": "user-1"},
+			{"role": "system", "content": [{"type": "text", "text": "mid-1", "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": "mid-2"}]},
+			{"role": "system", "content": "mid-3"},
+			{"role": "assistant", "content": "assistant-1"},
+			{"role": "system", "content": "trailing-1"},
+			{"role": "system", "content": [{"type": "text", "text": "trailing-2", "cache_control": {"type": "ephemeral", "ttl": "1h"}}]}
+		]
+	}`)
+
+	out := ConvertClaudeRequestToCodex("gpt-test", input, false)
+	items := gjson.GetBytes(out, "input").Array()
+	wantRoles := []string{"developer", "developer", "developer", "user", "developer", "developer", "assistant", "developer", "developer"}
+	wantTexts := []string{"top-system", "leading-1", "leading-2", "user-1", "mid-1", "mid-3", "assistant-1", "trailing-1", "trailing-2"}
+	if len(items) != len(wantRoles) {
+		t.Fatalf("input len = %d, want %d: %s", len(items), len(wantRoles), out)
+	}
+	for i, item := range items {
+		if got := item.Get("role").String(); got == "system" || got != wantRoles[i] {
+			t.Fatalf("input[%d].role = %q, want %q (never system): %s", i, got, wantRoles[i], out)
+		}
+		if got := item.Get("content.0.text").String(); got != wantTexts[i] {
+			t.Fatalf("input[%d].content[0].text = %q, want %q: %s", i, got, wantTexts[i], out)
+		}
+		if item.Get("content.0.cache_control").Exists() {
+			t.Fatalf("input[%d] unexpectedly kept cache_control: %s", i, item.Raw)
+		}
+	}
+	if got := items[4].Get("content.1.text").String(); got != "mid-2" {
+		t.Fatalf("input[4].content[1].text = %q, want mid-2: %s", got, items[4].Raw)
+	}
+}

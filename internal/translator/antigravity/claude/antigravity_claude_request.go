@@ -87,6 +87,9 @@ func ConvertClaudeRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 			role := originalRole
 			if role == "assistant" {
 				role = "model"
+			} else if role == "system" {
+				// Antigravity contents[] only accepts "user" and "model"; keep inline system messages in place.
+				role = "user"
 			}
 			clientContentJSON := `{"role":"","parts":[]}`
 			clientContentJSON, _ = sjson.Set(clientContentJSON, "role", role)

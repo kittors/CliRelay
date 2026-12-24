@@ -65,6 +65,8 @@ func convertClaudeRequestToAntigravityReference(modelName string, inputRawJSON [
 			role := originalRole
 			if role == "assistant" {
 				role = "model"
+			} else if role == "system" {
+				role = "user"
 			}
 			clientContentJSON := `{"role":"","parts":[]}`
 			clientContentJSON, _ = sjson.Set(clientContentJSON, "role", role)

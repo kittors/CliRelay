@@ -84,6 +84,9 @@ func ConvertClaudeRequestToCLI(modelName string, inputRawJSON []byte, _ bool) []
 			role := roleResult.String()
 			if role == "assistant" {
 				role = "model"
+			} else if role == "system" {
+				// Gemini CLI contents[] only accepts "user" and "model"; keep inline system messages in place.
+				role = "user"
 			}
 
 			contentJSON := `{"role":"","parts":[]}`
