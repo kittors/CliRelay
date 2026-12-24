@@ -143,3 +143,91 @@ func manifestPositiveInt(raw json.RawMessage) int {
 	}
 	return int(value)
 }
+
+// applyCodexManifestSpeedTiers copies upstream-advertised speed tier metadata
+// onto both static-known and manifest-only Codex models without hard-coding a
+// Fast model list.
+func applyCodexManifestSpeedTiers(model *sdkmodelcatalog.ModelInfo, item codexModelPayload) {
+	if model == nil {
+		return
+	}
+	if additional := codexManifestAdditionalSpeedTiers(item.AdditionalSpeedTiers); len(additional) > 0 {
+		model.AdditionalSpeedTiers = additional
+	}
+	if tiers := codexManifestServiceTiers(item.ServiceTiers); len(tiers) > 0 {
+		model.ServiceTiers = tiers
+	}
+}
+
+func codexManifestAdditionalSpeedTiers(raw json.RawMessage) []string {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	var entries []string
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		value := strings.ToLower(strings.TrimSpace(entry))
+		if value == "" {
+			continue
+		}
+		if _, dup := seen[value]; dup {
+			continue
+		}
+		seen[value] = struct{}{}
+		out = append(out, value)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func codexManifestServiceTiers(raw json.RawMessage) []sdkmodelcatalog.CodexServiceTier {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil
+	}
+	out := make([]sdkmodelcatalog.CodexServiceTier, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		var obj struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+		}
+		var tier sdkmodelcatalog.CodexServiceTier
+		if err := json.Unmarshal(entry, &obj); err == nil && strings.TrimSpace(obj.ID) != "" {
+			tier = sdkmodelcatalog.CodexServiceTier{
+				ID:          strings.ToLower(strings.TrimSpace(obj.ID)),
+				Name:        strings.TrimSpace(obj.Name),
+				Description: strings.TrimSpace(obj.Description),
+			}
+		} else {
+			var bare string
+			if err := json.Unmarshal(entry, &bare); err != nil {
+				continue
+			}
+			id := strings.ToLower(strings.TrimSpace(bare))
+			if id == "" {
+				continue
+			}
+			tier = sdkmodelcatalog.CodexServiceTier{ID: id}
+		}
+		if _, dup := seen[tier.ID]; dup {
+			continue
+		}
+		seen[tier.ID] = struct{}{}
+		out = append(out, tier)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/contentmoderation"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/apitools"
 	settingsstore "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota/inflight"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
@@ -39,6 +40,7 @@ import (
 //   - localPassword: Optional password accepted for local management requests
 func StartService(cfg *config.Config, configPath string, localPassword string) {
 	loc := config.ApplyTimeZone(cfg.Timezone)
+	apitools.LogAPICallAllowlistStartup()
 	prepareCluster(cfg)
 	if err := withRuntimeMigrationLock(cfg, func() error { return initializeRuntimeDataStack(cfg, configPath, loc) }); err != nil {
 		log.Errorf("usage: failed to initialize runtime data stack: %v", err)
@@ -102,6 +104,7 @@ func StartService(cfg *config.Config, configPath string, localPassword string) {
 // and returns a cancel function for shutdown and a done channel.
 func StartServiceBackground(cfg *config.Config, configPath string, localPassword string) (cancel func(), done <-chan struct{}) {
 	loc := config.ApplyTimeZone(cfg.Timezone)
+	apitools.LogAPICallAllowlistStartup()
 	prepareCluster(cfg)
 	if err := withRuntimeMigrationLock(cfg, func() error { return initializeRuntimeDataStack(cfg, configPath, loc) }); err != nil {
 		log.Errorf("usage: failed to initialize runtime data stack: %v", err)

@@ -111,6 +111,17 @@ func convertOpenAIResponsesRequestToGeminiReference(modelName string, inputRawJS
 			i++
 		}
 
+		pendingThought := ""
+		flushPendingThought := func() {
+			if pendingThought == "" {
+				return
+			}
+			thoughtContent := `{"role":"model","parts":[]}`
+			thoughtContent, _ = sjson.SetRaw(thoughtContent, "parts.-1", pendingThought)
+			out, _ = sjson.SetRaw(out, "contents.-1", thoughtContent)
+			pendingThought = ""
+		}
+
 		for _, item := range normalized {
 			itemType := item.Get("type").String()
 			itemRole := item.Get("role").String()
@@ -149,6 +160,7 @@ func convertOpenAIResponsesRequestToGeminiReference(modelName string, inputRawJS
 					}
 					continue
 				}
+				flushPendingThought()
 
 				// Handle regular messages
 				// Note: In Responses format, model outputs may appear as content items with type "output_text"
@@ -272,6 +284,10 @@ func convertOpenAIResponsesRequestToGeminiReference(modelName string, inputRawJS
 				arguments := item.Get("arguments").String()
 
 				modelContent := `{"role":"model","parts":[]}`
+				if pendingThought != "" {
+					modelContent, _ = sjson.SetRaw(modelContent, "parts.-1", pendingThought)
+					pendingThought = ""
+				}
 				functionCall := `{"functionCall":{"name":"","args":{}}}`
 				functionCall, _ = sjson.Set(functionCall, "functionCall.name", name)
 				functionCall, _ = sjson.Set(functionCall, "thoughtSignature", geminiResponsesThoughtSignature)
@@ -287,6 +303,7 @@ func convertOpenAIResponsesRequestToGeminiReference(modelName string, inputRawJS
 				out, _ = sjson.SetRaw(out, "contents.-1", modelContent)
 
 			case "function_call_output":
+				flushPendingThought()
 				// Handle function call outputs - convert to function message with functionResponse
 				callID := item.Get("call_id").String()
 
@@ -336,15 +353,11 @@ func convertOpenAIResponsesRequestToGeminiReference(modelName string, inputRawJS
 				out, _ = sjson.SetRaw(out, "contents.-1", functionContent)
 
 			case "reasoning":
-				thoughtContent := `{"role":"model","parts":[]}`
-				thought := `{"text":"","thoughtSignature":"","thought":true}`
-				thought, _ = sjson.Set(thought, "text", item.Get("summary.0.text").String())
-				thought, _ = sjson.Set(thought, "thoughtSignature", item.Get("encrypted_content").String())
-
-				thoughtContent, _ = sjson.SetRaw(thoughtContent, "parts.-1", thought)
-				out, _ = sjson.SetRaw(out, "contents.-1", thoughtContent)
+				flushPendingThought()
+				pendingThought = buildGeminiThoughtPart(modelName, item)
 			}
 		}
+		flushPendingThought()
 	} else if input.Exists() && input.Type == gjson.String {
 		// Simple string input conversion to user message
 		userContent := `{"role":"user","parts":[{"text":""}]}`

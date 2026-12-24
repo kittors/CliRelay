@@ -7,6 +7,8 @@ import (
 	sdkmodelcatalog "github.com/router-for-me/CLIProxyAPI/v6/sdk/modelcatalog"
 )
 
+type CodexServiceTier = sdkmodelcatalog.CodexServiceTier
+
 type sdkModelCatalogRegistry struct {
 	inner *ModelRegistry
 }
@@ -167,6 +169,8 @@ func cloneInternalModelInfoToSDK(model *ModelInfo) *sdkmodelcatalog.ModelInfo {
 		MaxCompletionTokens:        model.MaxCompletionTokens,
 		SupportedParameters:        append([]string(nil), model.SupportedParameters...),
 		Thinking:                   cloneInternalThinkingSupportToSDK(model.Thinking),
+		AdditionalSpeedTiers:       append([]string(nil), model.AdditionalSpeedTiers...),
+		ServiceTiers:               append([]CodexServiceTier(nil), model.ServiceTiers...),
 		UserDefined:                model.UserDefined,
 	}
 }
@@ -256,6 +260,8 @@ func cloneSDKModelInfoToInternal(model *sdkmodelcatalog.ModelInfo) *ModelInfo {
 		MaxCompletionTokens:        model.MaxCompletionTokens,
 		SupportedParameters:        append([]string(nil), model.SupportedParameters...),
 		Thinking:                   cloneSDKThinkingSupportToInternal(model.Thinking),
+		AdditionalSpeedTiers:       append([]string(nil), model.AdditionalSpeedTiers...),
+		ServiceTiers:               append([]CodexServiceTier(nil), model.ServiceTiers...),
 		UserDefined:                model.UserDefined,
 	}
 }

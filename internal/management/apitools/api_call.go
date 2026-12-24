@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/api/bodyutil"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
 	managementauthfiles "github.com/router-for-me/CLIProxyAPI/v6/internal/management/authfiles"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
@@ -79,10 +80,19 @@ func (s *Service) APICall(ctx context.Context, body APICallRequest) (int, any) {
 	authIndex := FirstNonEmptyString(body.AuthIndexSnake, body.AuthIndexCamel, body.AuthIndexPascal)
 	auth := s.AuthByIndex(authIndex)
 	hasExplicitProxy := s.HasExplicitProxy(auth)
+	allowlist := s.effectiveAPICallAllowlist()
+	pinState := newAPICallPinState()
 
-	if blockErr := validateAPICallURL(ctx, parsedURL, hasExplicitProxy); blockErr != nil {
+	initialRes, blockErr := validateAPICallURLWithAllowlist(ctx, parsedURL, hasExplicitProxy, allowlist)
+	if blockErr != nil {
 		logAPICallURLBlocked(blockErr, parsedURL, hasExplicitProxy, false)
 		return http.StatusBadRequest, NewAPIError(blockErr.Code, blockErr.Message, blockErr.Details)
+	}
+	if initialRes.matched {
+		logAPICallAllowlistHit(s.tenantID, method, parsedURL, initialRes, false)
+	}
+	if !hasExplicitProxy {
+		pinState.set(parsedURL.Hostname(), initialRes.addrs)
 	}
 
 	reqHeaders := make(map[string]string, len(body.Header))
@@ -167,12 +177,24 @@ func (s *Service) APICall(ctx context.Context, body APICallRequest) (int, any) {
 	}
 
 	httpClient := util.NewHTTPClient(s.defaultAPICallTimeout())
-	httpClient.Transport = s.guardedAPICallTransportForURL(auth, parsedURL)
+	_, usesTLSFingerprint := s.providerTLSFingerprintProfile(auth, parsedURL)
+	if !hasExplicitProxy && allowlist != nil && (initialRes.matched || !usesTLSFingerprint) {
+		var sdkCfg *config.SDKConfig
+		if s != nil && s.cfg != nil {
+			sdkCfg = &s.cfg.SDKConfig
+		}
+		pinnedTr := newPinnedAPICallTransport(sdkCfg, pinState)
+		defer pinnedTr.CloseIdleConnections()
+		httpClient.Transport = pinnedTr
+	} else {
+		httpClient.Transport = s.guardedAPICallTransportForURL(auth, parsedURL)
+	}
 	httpClient.CheckRedirect = func(redirectReq *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return http.ErrUseLastResponse
 		}
-		if blockErr := validateAPICallURL(redirectReq.Context(), redirectReq.URL, hasExplicitProxy); blockErr != nil {
+		redirRes, blockErr := validateAPICallURLWithAllowlist(redirectReq.Context(), redirectReq.URL, hasExplicitProxy, allowlist)
+		if blockErr != nil {
 			redirectBlock := &apiCallURLBlockError{
 				Code:    "blocked_redirect_target",
 				Message: fmt.Sprintf("上游请求发生重定向，但重定向目标地址被安全策略拦截：%s", blockErr.Message),
@@ -185,6 +207,12 @@ func (s *Service) APICall(ctx context.Context, body APICallRequest) (int, any) {
 			}
 			logAPICallURLBlocked(redirectBlock, redirectReq.URL, hasExplicitProxy, true)
 			return redirectBlock
+		}
+		if redirRes.matched {
+			logAPICallAllowlistHit(s.tenantID, redirectReq.Method, redirectReq.URL, redirRes, true)
+		}
+		if !hasExplicitProxy {
+			pinState.set(redirectReq.URL.Hostname(), redirRes.addrs)
 		}
 		// Go's net/http strips Authorization/Cookie across origins, but custom
 		// headers populated with $TOKEN$ (e.g. X-Api-Key) would otherwise leak.
@@ -272,15 +300,20 @@ func logAPICallURLBlocked(blockErr *apiCallURLBlockError, parsedURL *url.URL, ha
 }
 
 func validateAPICallURL(ctx context.Context, parsedURL *url.URL, hasExplicitProxy bool) *apiCallURLBlockError {
+	_, err := validateAPICallURLWithAllowlist(ctx, parsedURL, hasExplicitProxy, nil)
+	return err
+}
+
+func validateAPICallURLWithAllowlist(ctx context.Context, parsedURL *url.URL, hasExplicitProxy bool, allowlist *apiCallAllowlist) (apiCallAllowResult, *apiCallURLBlockError) {
 	if parsedURL == nil {
-		return &apiCallURLBlockError{
+		return apiCallAllowResult{}, &apiCallURLBlockError{
 			Code:    "missing_url_host",
 			Message: "目标地址缺少有效的主机名或域名",
 		}
 	}
 	scheme := strings.ToLower(strings.TrimSpace(parsedURL.Scheme))
 	if scheme != "http" && scheme != "https" {
-		return &apiCallURLBlockError{
+		return apiCallAllowResult{}, &apiCallURLBlockError{
 			Code:    "unsupported_url_scheme",
 			Message: fmt.Sprintf("目标地址仅支持 http 或 https 协议，当前协议为 %q", scheme),
 			Details: map[string]any{"scheme": scheme},
@@ -288,20 +321,22 @@ func validateAPICallURL(ctx context.Context, parsedURL *url.URL, hasExplicitProx
 	}
 	host := strings.TrimSpace(parsedURL.Hostname())
 	if host == "" {
-		return &apiCallURLBlockError{
+		return apiCallAllowResult{}, &apiCallURLBlockError{
 			Code:    "missing_url_host",
 			Message: "目标地址缺少有效的主机名或域名",
 		}
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
-		return validateAPICallAddr(host, addr, true)
+		return validateAPICallLiteralAddr(host, addr, allowlist)
 	}
 	trimmedHost := strings.TrimRight(host, ".")
 	if addr, err := netip.ParseAddr(trimmedHost); err == nil {
-		return validateAPICallAddr(host, addr, true)
+		return validateAPICallLiteralAddr(host, addr, allowlist)
 	}
-	if util.IsBlockedPrivateHost(host) {
-		return &apiCallURLBlockError{
+	normHost := normalizeAllowlistHost(host)
+	hostRule, hostMatched := allowlist.matchHost(normHost)
+	if !hostMatched && util.IsBlockedPrivateHost(host) && (hasExplicitProxy || !canDeferBlockedHostToCIDR(normHost, allowlist)) {
+		return apiCallAllowResult{}, &apiCallURLBlockError{
 			Code:    "blocked_private_address",
 			Message: fmt.Sprintf("出于安全策略，已拦截对本机或内网/保留网段地址 %q 的请求", host),
 			Host:    host,
@@ -313,7 +348,7 @@ func validateAPICallURL(ctx context.Context, parsedURL *url.URL, hasExplicitProx
 	// lookup prevents false blocks caused by host Fake-IP DNS (198.18.0.0/15)
 	// or isolated server DNS environments.
 	if hasExplicitProxy {
-		return nil
+		return apiCallAllowResult{matched: hostMatched, rule: hostRule}, nil
 	}
 	addrs, err := apiCallLookupNetIP(ctx, host)
 	if err != nil || len(addrs) == 0 {
@@ -323,19 +358,57 @@ func validateAPICallURL(ctx context.Context, parsedURL *url.URL, hasExplicitProx
 				reason = sanitized
 			}
 		}
-		return &apiCallURLBlockError{
+		return apiCallAllowResult{}, &apiCallURLBlockError{
 			Code:    "dns_lookup_failed",
 			Message: fmt.Sprintf("无法解析目标域名 %q 的 DNS 记录（%s），请检查服务器网络、DNS 配置或为该账号配置可用代理", host, reason),
 			Host:    host,
 			Details: map[string]any{"host": host},
 		}
 	}
+	res := apiCallAllowResult{addrs: make([]netip.Addr, 0, len(addrs))}
 	for _, addr := range addrs {
-		if blockErr := validateAPICallAddr(host, addr, false); blockErr != nil {
-			return blockErr
+		unmapped := addr.WithZone("").Unmap()
+		res.addrs = append(res.addrs, unmapped)
+		blockErr := validateAPICallAddr(host, unmapped, false)
+		if blockErr == nil {
+			continue
 		}
+		if rule, ok := allowlist.matchAddr(unmapped); ok {
+			res.matched = true
+			if res.rule == "" {
+				res.rule = rule
+			}
+			continue
+		}
+		if hostMatched && !requiresExactIPAllow(unmapped) {
+			res.matched = true
+			if res.rule == "" {
+				res.rule = hostRule
+			}
+			continue
+		}
+		return apiCallAllowResult{}, blockErr
 	}
-	return nil
+	if hostMatched && !res.matched {
+		res.matched = true
+		res.rule = hostRule
+	}
+	return res, nil
+}
+
+func validateAPICallLiteralAddr(host string, addr netip.Addr, allowlist *apiCallAllowlist) (apiCallAllowResult, *apiCallURLBlockError) {
+	unmapped := addr.WithZone("").Unmap()
+	res := apiCallAllowResult{addrs: []netip.Addr{unmapped}}
+	blockErr := validateAPICallAddr(host, unmapped, true)
+	if blockErr == nil {
+		return res, nil
+	}
+	if rule, ok := allowlist.matchAddr(unmapped); ok {
+		res.matched = true
+		res.rule = rule
+		return res, nil
+	}
+	return apiCallAllowResult{}, blockErr
 }
 
 func validateAPICallAddr(host string, addr netip.Addr, isLiteralIP bool) *apiCallURLBlockError {

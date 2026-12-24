@@ -1,9 +1,12 @@
 package executor
 
 import (
+	"encoding/base64"
+	"fmt"
 	"strings"
 	"testing"
 
+	antigravityresponses "github.com/router-for-me/CLIProxyAPI/v6/internal/translator/antigravity/openai/responses"
 	"github.com/tidwall/gjson"
 )
 
@@ -142,5 +145,61 @@ func TestStripAntigravityUnsupportedThinkingConfigDropsEmptyGenerationConfig(t *
 	got := stripAntigravityUnsupportedThinkingConfig(payload, "gpt-oss-120b-medium")
 	if gjson.GetBytes(got, "request.generationConfig").Exists() {
 		t.Error("an emptied generationConfig must be dropped")
+	}
+}
+
+func TestAntigravityResponsesThoughtSignatureByModelFamily(t *testing.T) {
+	singleE := "EqQBCkYIAxgCKkD5mZ7kZ9vQ1Zx7oRmqf3t0V2c1k8s9Hn6Gq0Yw1y2u3i4o5p6a7s8d9f0g1h2j3k4l5z6x7c8v9b0"
+	doubleRXE0 := "RXE0RENrZ0lDeEFDR0FJcVFOZDdjUzlleGFuRktRdFcvSzNyZ2MvWDNCcDQ4RmxSbGxOWUlOVU5kR1l1UHMrMGdkMVp0Vkg3ekdKU0g4YVljc2JjN3lNK0FrdGpTNUdqamI4T3Z0VVNETzdQd3pmcFhUOGl3U3hXUEJvTVFRQ09mWTFyMEtTWGZxUUlJakFqdmFGWk83RW1XRlBKckJVOVpkYzdDKw=="
+	cais := base64.StdEncoding.EncodeToString(append([]byte{0x08, 0x02, 0x12}, []byte(strings.Repeat("claude-signature-body-", 6))...))
+
+	signatures := []struct {
+		name string
+		sig  string
+	}{
+		{"single-layer E", singleE},
+		{"double-layer RXE0", doubleRXE0},
+		{"CAIS", cais},
+	}
+
+	for _, tc := range signatures {
+		t.Run(tc.name, func(t *testing.T) {
+			buildReq := func(model string) []byte {
+				return []byte(fmt.Sprintf(`{"model":%q,"input":[`+
+					`{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},`+
+					`{"type":"reasoning","summary":[{"type":"summary_text","text":"think"}],"encrypted_content":%q},`+
+					`{"type":"function_call","name":"calc","call_id":"call_1","arguments":"{}"}`+
+					`]}`, model, tc.sig))
+			}
+
+			claudeModel := "claude-sonnet-4-5"
+			claudeOut := sanitizeAntigravityThoughts(
+				antigravityresponses.ConvertOpenAIResponsesRequestToAntigravity(claudeModel, buildReq(claudeModel), true),
+				claudeModel,
+			)
+			claudeParts := thoughtParts(t, claudeOut)
+			if len(claudeParts) != 1 {
+				t.Fatalf("claude thought parts = %d, want 1; out=%s", len(claudeParts), string(claudeOut))
+			}
+			if got := claudeParts[0].Get("thoughtSignature").String(); got != tc.sig {
+				t.Fatalf("claude thoughtSignature = %q, want %q", got, tc.sig)
+			}
+
+			geminiModel := "gemini-3-pro-preview"
+			geminiOut := sanitizeAntigravityThoughts(
+				antigravityresponses.ConvertOpenAIResponsesRequestToAntigravity(geminiModel, buildReq(geminiModel), true),
+				geminiModel,
+			)
+			geminiParts := thoughtParts(t, geminiOut)
+			if len(geminiParts) != 1 {
+				t.Fatalf("gemini thought parts = %d, want 1; out=%s", len(geminiParts), string(geminiOut))
+			}
+			if got := geminiParts[0].Get("thoughtSignature").String(); got != antigravityThoughtSentinel {
+				t.Fatalf("gemini thoughtSignature = %q, want sentinel %q", got, antigravityThoughtSentinel)
+			}
+			if strings.Contains(string(geminiOut), tc.sig) {
+				t.Fatalf("gemini output leaked Claude signature %q: %s", tc.sig, string(geminiOut))
+			}
+		})
 	}
 }

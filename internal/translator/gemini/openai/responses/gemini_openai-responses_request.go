@@ -3,20 +3,42 @@ package responses
 import (
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/cache"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v6/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/translator/gemini/common"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
-const geminiResponsesThoughtSignature = "skip_thought_signature_validator"
+const geminiResponsesThoughtSignature = common.SkipThoughtSignatureSentinel
+
+func buildGeminiThoughtPart(modelName string, item gjson.Result) string {
+	summaryText := item.Get("summary.0.text").String()
+	encrypted := item.Get("encrypted_content").String()
+	sig := encrypted
+	// Antigravity shares this translator for Claude models; leave Claude's
+	// encrypted_content untouched so sanitizeAntigravityThoughts decides keep/drop.
+	if cache.GetModelGroup(modelName) != "claude" {
+		resolved, ok := cache.ResolveGeminiThoughtSignature(encrypted)
+		if !ok {
+			if summaryText == "" {
+				return ""
+			}
+			resolved = geminiResponsesThoughtSignature
+		}
+		sig = resolved
+	}
+	thought := `{"text":"","thoughtSignature":"","thought":true}`
+	thought, _ = sjson.Set(thought, "text", summaryText)
+	thought, _ = sjson.Set(thought, "thoughtSignature", sig)
+	return thought
+}
 
 func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte, stream bool) []byte {
 	rawJSON := inputRawJSON
 
-	// Note: modelName and stream parameters are part of the fixed method signature
-	_ = modelName // Unused but required by interface
-	_ = stream    // Unused but required by interface
+	// stream is part of the fixed translator signature.
+	_ = stream
 
 	// Base Gemini API template (do not include thinkingConfig by default)
 	out := `{"contents":[]}`
@@ -118,6 +140,16 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 		// carries it: the match the old code found by rescanning the whole input
 		// for every function_call_output. Built on first use.
 		var callNames map[string]string
+		pendingThought := ""
+		flushPendingThought := func() {
+			if pendingThought == "" {
+				return
+			}
+			thoughtContent := `{"role":"model","parts":[]}`
+			thoughtContent, _ = sjson.SetRaw(thoughtContent, "parts.-1", pendingThought)
+			contents.Append(thoughtContent)
+			pendingThought = ""
+		}
 
 		for _, item := range normalized {
 			itemType := item.Get("type").String()
@@ -157,6 +189,7 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 					}
 					continue
 				}
+				flushPendingThought()
 
 				// Handle regular messages
 				// Note: In Responses format, model outputs may appear as content items with type "output_text"
@@ -280,6 +313,10 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 				arguments := item.Get("arguments").String()
 
 				modelContent := `{"role":"model","parts":[]}`
+				if pendingThought != "" {
+					modelContent, _ = sjson.SetRaw(modelContent, "parts.-1", pendingThought)
+					pendingThought = ""
+				}
 				functionCall := `{"functionCall":{"name":"","args":{}}}`
 				functionCall, _ = sjson.Set(functionCall, "functionCall.name", name)
 				functionCall, _ = sjson.Set(functionCall, "thoughtSignature", geminiResponsesThoughtSignature)
@@ -295,6 +332,7 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 				contents.Append(modelContent)
 
 			case "function_call_output":
+				flushPendingThought()
 				// Handle function call outputs - convert to function message with functionResponse
 				callID := item.Get("call_id").String()
 
@@ -340,15 +378,11 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 				contents.Append(functionContent)
 
 			case "reasoning":
-				thoughtContent := `{"role":"model","parts":[]}`
-				thought := `{"text":"","thoughtSignature":"","thought":true}`
-				thought, _ = sjson.Set(thought, "text", item.Get("summary.0.text").String())
-				thought, _ = sjson.Set(thought, "thoughtSignature", item.Get("encrypted_content").String())
-
-				thoughtContent, _ = sjson.SetRaw(thoughtContent, "parts.-1", thought)
-				contents.Append(thoughtContent)
+				flushPendingThought()
+				pendingThought = buildGeminiThoughtPart(modelName, item)
 			}
 		}
+		flushPendingThought()
 		if contents.Len() > 0 {
 			out, _ = sjson.SetRaw(out, "contents", contents.String())
 		}

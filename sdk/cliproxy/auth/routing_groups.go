@@ -94,6 +94,12 @@ func (m *Manager) CanServeModelWithScopesForTenant(tenantID, modelID string, all
 }
 
 func (m *Manager) CanServeModelWithScopesForTenantOpts(tenantID, modelID string, allowedChannels, allowedGroups map[string]struct{}, routeGroup string, opts ServeModelScopeOptions) bool {
+	return m.CanServeModelWithPredicateForTenantOpts(tenantID, modelID, allowedChannels, allowedGroups, routeGroup, opts, nil)
+}
+
+// CanServeModelWithPredicateForTenantOpts behaves like CanServeModelWithScopesForTenantOpts
+// and additionally requires match(candidate) to return true when match is non-nil.
+func (m *Manager) CanServeModelWithPredicateForTenantOpts(tenantID, modelID string, allowedChannels, allowedGroups map[string]struct{}, routeGroup string, opts ServeModelScopeOptions, match func(*Auth) bool) bool {
 	tenantID = normalizedTenantID(tenantID)
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" || m == nil {
@@ -117,6 +123,9 @@ func (m *Manager) CanServeModelWithScopesForTenantOpts(tenantID, modelID string,
 			continue
 		}
 		if !authInRouteGroup(cfg, candidate, selectionRouteGroup) {
+			continue
+		}
+		if match != nil && !match(candidate) {
 			continue
 		}
 		if candidateSupportsModelOpts(cfg, registryRef, candidate, modelID, selectionRouteGroup, allowedGroups, opts) {
