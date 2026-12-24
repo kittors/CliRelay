@@ -143,3 +143,32 @@ func TestClaudeStreamUsageTakesThePromptFromMessageStart(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeUsageDoesNotDoubleCount5mAnd1hWritesOrOpenAICachedTotals(t *testing.T) {
+	// Non-streaming Claude payload with both aggregate cache_creation_input_tokens and 5m+1h split.
+	detail := parseClaudeUsage([]byte(`{"usage":{"input_tokens":20,"output_tokens":70,"cache_read_input_tokens":2400,"cache_creation_input_tokens":600,"cache_creation":{"ephemeral_5m_input_tokens":250,"ephemeral_1h_input_tokens":350}}}`))
+	if detail.CacheWriteTokens != 600 || detail.CacheWrite1hTokens != 350 || detail.TotalTokens != 3090 {
+		t.Fatalf("non-stream mixed 5m+1h = %+v, want writes=600 1h=350 total=3090", detail)
+	}
+
+	// Streaming payload where message_start splits 5m+1h without top-level cache_creation_input_tokens,
+	// followed by a Bedrock-style output-only message_delta and then a cumulative message_delta.
+	stream := &claudeStreamUsage{}
+	if _, ok := stream.observe([]byte(`data: {"type":"message_start","message":{"usage":{"input_tokens":20,"output_tokens":1,"cache_read_input_tokens":2400,"cache_creation":{"ephemeral_5m_input_tokens":250,"ephemeral_1h_input_tokens":350}}}}`)); ok {
+		t.Fatal("message_start must not emit usage")
+	}
+	mid, ok := stream.observe([]byte(`data: {"type":"message_delta","usage":{"output_tokens":22}}`))
+	if !ok || mid.TotalTokens != 3042 || mid.CacheWriteTokens != 600 || mid.CacheWrite1hTokens != 350 {
+		t.Fatalf("mid delta = %+v (ok=%t), want total=3042 writes=600 1h=350", mid, ok)
+	}
+	final, ok := stream.observe([]byte(`data: {"type":"message_delta","usage":{"input_tokens":20,"cache_read_input_tokens":2400,"cache_creation_input_tokens":600,"output_tokens":70}}`))
+	if !ok || final.TotalTokens != 3090 || final.CacheWriteTokens != 600 || final.CacheWrite1hTokens != 350 {
+		t.Fatalf("final delta = %+v (ok=%t), want total=3090 writes=600 1h=350", final, ok)
+	}
+
+	// OpenAI-format payload where prompt_tokens already includes cached tokens must keep total_tokens=3200.
+	openAI := parseOpenAIUsage([]byte(`{"usage":{"prompt_tokens":3100,"completion_tokens":100,"total_tokens":3200,"prompt_tokens_details":{"cached_tokens":2800}}}`))
+	if openAI.TotalTokens != 3200 {
+		t.Fatalf("openai total_tokens = %d, want 3200 (must not double-count cache)", openAI.TotalTokens)
+	}
+}
