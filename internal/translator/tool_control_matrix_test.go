@@ -80,13 +80,13 @@ const (
 			{"name":"tool_c","description":"c","parameters":{"type":"object","properties":{"z":{"type":"string"}}}}
 		]}
 	]`
-	claudeWebSearchOnly = `[{"type":"web_search_20250305","name":"web_search"}]`
+	claudeWebSearchOnly     = `[{"type":"web_search_20250305","name":"web_search"}]`
 	claudeWebSearchPlusTool = `[
 		{"type":"web_search_20250305","name":"web_search"},
 		{"name":"tool_a","description":"a","input_schema":{"type":"object","properties":{"x":{"type":"string"}}}}
 	]`
 	responsesLiteInput = `[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},{"type":"additional_tools","tools":[{"type":"function","name":"tool_a","parameters":{"type":"object"}}]}]`
-	longMCPToolName = "mcp__very_long_server_name_for_testing_shortening_limit__execute_special_action"
+	longMCPToolName    = "mcp__very_long_server_name_for_testing_shortening_limit__execute_special_action"
 )
 
 func buildClaudeReq(tools, extra string) []byte {
