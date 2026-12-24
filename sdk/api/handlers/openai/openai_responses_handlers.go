@@ -7,7 +7,6 @@
 package openai
 
 import (
-	"bytes"
 	"fmt"
 	"net/http"
 
@@ -197,34 +196,47 @@ type responsesStreamReplyIdentity struct {
 	terminal  bool
 }
 
-func (r *responsesStreamReplyIdentity) observe(chunk []byte) {
-	if r == nil || len(chunk) == 0 {
+func (r *responsesStreamReplyIdentity) observePayload(payload []byte) {
+	if r == nil || len(payload) == 0 || !gjson.ValidBytes(payload) {
 		return
 	}
-	for _, line := range bytes.Split(chunk, []byte("\n")) {
-		line = bytes.TrimSpace(bytes.TrimSuffix(line, []byte("\r")))
-		value, ok := bytes.CutPrefix(line, []byte("data:"))
-		if !ok {
-			continue
+	switch gjson.GetBytes(payload, "type").String() {
+	case "response.created", "response.in_progress":
+		if id := gjson.GetBytes(payload, "response.id").String(); id != "" {
+			r.id = id
 		}
-		payload := bytes.TrimSpace(value)
-		if !gjson.ValidBytes(payload) {
-			continue
+		if model := gjson.GetBytes(payload, "response.model").String(); model != "" {
+			r.model = model
 		}
-		switch gjson.GetBytes(payload, "type").String() {
-		case "response.created", "response.in_progress":
-			if id := gjson.GetBytes(payload, "response.id").String(); id != "" {
-				r.id = id
-			}
-			if model := gjson.GetBytes(payload, "response.model").String(); model != "" {
-				r.model = model
-			}
-			if createdAt := gjson.GetBytes(payload, "response.created_at").Int(); createdAt > 0 {
-				r.createdAt = createdAt
-			}
-		case "response.completed", "response.incomplete", "response.failed":
-			r.terminal = true
+		if createdAt := gjson.GetBytes(payload, "response.created_at").Int(); createdAt > 0 {
+			r.createdAt = createdAt
 		}
+	case "response.completed", "response.incomplete", "response.failed":
+		r.terminal = true
+	}
+}
+
+func responsesSSEErrorFallbackStatus(payload []byte) int {
+	errType := gjson.GetBytes(payload, "error.type").String()
+	errCode := gjson.GetBytes(payload, "error.code").String()
+	if errCode == "" {
+		errCode = gjson.GetBytes(payload, "code").String()
+	}
+	switch errCode {
+	case "server_is_overloaded", "service_unavailable":
+		return http.StatusServiceUnavailable
+	case "rate_limit_exceeded":
+		return http.StatusTooManyRequests
+	}
+	switch errType {
+	case "service_unavailable_error":
+		return http.StatusServiceUnavailable
+	case "rate_limit_error":
+		return http.StatusTooManyRequests
+	case "invalid_request_error":
+		return http.StatusBadRequest
+	default:
+		return http.StatusInternalServerError
 	}
 }
 
@@ -233,11 +245,35 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flush
 	identity := &responsesStreamReplyIdentity{}
 	h.ForwardStream(c, flusher, cancel, data, errs, handlers.StreamForwardOptions{
 		WriteChunk: func(chunk []byte) {
-			identity.observe(chunk)
-			if responsesSSEChunkHasTerminalError(chunk) {
-				terminalErrorForwarded = true
+			for _, frame := range splitResponsesSSEFrames(chunk) {
+				eventType := ""
+				if len(frame.payload) > 0 && gjson.ValidBytes(frame.payload) {
+					eventType = gjson.GetBytes(frame.payload, "type").String()
+				}
+				switch eventType {
+				case "error":
+					if identity.terminal {
+						continue
+					}
+					status := responsesSSEErrorFallbackStatus(frame.payload)
+					if failed := handlers.BuildOpenAIResponsesStreamFailedChunk(status, string(frame.payload), identity.id, identity.model, identity.createdAt, 0); len(failed) > 0 {
+						_, _ = fmt.Fprintf(c.Writer, "event: response.failed\ndata: %s\n\n", string(failed))
+					}
+					identity.terminal = true
+					terminalErrorForwarded = true
+					writeResponsesSSEChunk(c.Writer, frame.raw)
+				case "response.failed":
+					if identity.terminal {
+						continue
+					}
+					identity.terminal = true
+					terminalErrorForwarded = true
+					writeResponsesSSEChunk(c.Writer, frame.raw)
+				default:
+					identity.observePayload(frame.payload)
+					writeResponsesSSEChunk(c.Writer, frame.raw)
+				}
 			}
-			writeResponsesSSEChunk(c.Writer, chunk)
 		},
 		WriteTerminalError: func(errMsg *interfaces.ErrorMessage) {
 			if errMsg == nil || terminalErrorForwarded || identity.terminal {

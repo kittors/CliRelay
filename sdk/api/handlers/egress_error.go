@@ -65,10 +65,16 @@ func egressUnavailableMessage(err error) *StreamErrorMessage {
 	}
 }
 
-// localRetryAfter returns the Retry-After this server decided on for msg, ""
-// when it has none. Unlike the headers in msg.Addon, which come from the
-// upstream and are only forwarded when passthrough-headers is on, this one is
-// the server's own and is always sent.
+// LocalRetryAfter returns the Retry-After value this server derived from msg's
+// error (either an egress breaker fault or an executor error implementing
+// RetryAfter() *time.Duration), or "" when none applies. Unlike headers in
+// msg.Addon, this value is emitted across protocols for every error carrying a
+// wait duration—including long quota resets—even when passthrough-headers is
+// disabled.
+func LocalRetryAfter(msg *StreamErrorMessage) string {
+	return localRetryAfter(msg)
+}
+
 func localRetryAfter(msg *StreamErrorMessage) string {
 	if msg == nil || msg.Error == nil {
 		return ""

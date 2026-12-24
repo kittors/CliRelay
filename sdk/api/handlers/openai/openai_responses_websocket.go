@@ -701,17 +701,26 @@ func writeResponsesWebsocketError(conn *responsesWebsocketConn, errMsg *interfac
 		"status": status,
 	}
 
+	headers := map[string]any{}
+	hasRetryAfter := false
 	if errMsg != nil && errMsg.Addon != nil {
-		headers := map[string]any{}
 		for key, values := range errMsg.Addon {
 			if len(values) == 0 {
 				continue
 			}
+			if strings.EqualFold(key, "Retry-After") {
+				hasRetryAfter = true
+			}
 			headers[key] = values[0]
 		}
-		if len(headers) > 0 {
-			payload["headers"] = headers
+	}
+	if !hasRetryAfter {
+		if retryAfter := handlers.LocalRetryAfter(errMsg); retryAfter != "" {
+			headers["Retry-After"] = retryAfter
 		}
+	}
+	if len(headers) > 0 {
+		payload["headers"] = headers
 	}
 
 	if len(body) > 0 && json.Valid(body) {

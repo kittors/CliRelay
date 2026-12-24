@@ -20,6 +20,7 @@ import (
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
+	"github.com/tidwall/gjson"
 )
 
 func TestCodexResponsesHTTPFailoverHidesBareOverloadError(t *testing.T) {
@@ -200,5 +201,89 @@ func TestCodexExecutorOpenAIClientSuppressesBareErrorEvent(t *testing.T) {
 	}
 	if ra := se.RetryAfter(); ra == nil || *ra != 373*time.Second {
 		t.Fatalf("RetryAfter = %v, want 373s", ra)
+	}
+}
+
+func TestCodexResponsesHTTPStreamPreservesBareErrorDetails(t *testing.T) {
+	cases := []struct {
+		name           string
+		errEvent       string
+		wantCode       string
+		wantHeaderKey  string
+		wantHeaderVal  string
+		wantMisaligned string
+	}{
+		{
+			name:          "retry-after seconds",
+			errEvent:      `event: error` + "\n" + `data: {"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","headers":{"retry-after":"373"},"message":"Our servers are currently overloaded."}}` + "\n\n",
+			wantCode:      "server_is_overloaded",
+			wantHeaderKey: "retry-after",
+			wantHeaderVal: "373",
+		},
+		{
+			name:          "retry-after-ms",
+			errEvent:      `event: error` + "\n" + `data: {"type":"error","error":{"type":"service_unavailable_error","code":"server_is_overloaded","headers":{"retry-after-ms":"1500"},"message":"Our servers are currently overloaded."}}` + "\n\n",
+			wantCode:      "server_is_overloaded",
+			wantHeaderKey: "retry-after-ms",
+			wantHeaderVal: "1500",
+		},
+		{
+			name:           "misalignment 400",
+			errEvent:       `event: error` + "\n" + `data: {"type":"error","error":{"type":"invalid_request_error","code":"misalignment_policy_violation","message":"Blocked by safety systems.","misalignment":{"detailed_explanation":"policy detail"}}}` + "\n\n",
+			wantCode:       "misalignment_policy_violation",
+			wantMisaligned: "policy detail",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := codexResponsesHTTPServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_stream_err\",\"model\":\"gpt-5.5\",\"created_at\":1700000001}}\n\n")
+				_, _ = io.WriteString(w, "event: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"response\":{\"id\":\"resp_stream_err\",\"model\":\"gpt-5.5\",\"created_at\":1700000001}}\n\n")
+				_, _ = io.WriteString(w, tc.errEvent)
+			})
+			resp := codexResponsesHTTPPost(t, s)
+			defer func() { _ = resp.Body.Close() }()
+			b, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := string(b)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d, want 200 SSE; body=%q", resp.StatusCode, body)
+			}
+			events := codexResponsesHTTPParseEvents(body)
+			if len(events) != 4 {
+				t.Fatalf("events count = %d, want 4; events=%+v; body=%q", len(events), events, body)
+			}
+			wantOrder := []string{"response.created", "response.in_progress", "response.failed", "error"}
+			for i, want := range wantOrder {
+				if events[i].name != want {
+					t.Fatalf("event[%d].name = %q, want %q; body=%q", i, events[i].name, want, body)
+				}
+			}
+			failedJSON := gjson.Parse(events[2].data)
+			if got := failedJSON.Get("response.id").String(); got != "resp_stream_err" {
+				t.Fatalf("response.failed id = %q, want resp_stream_err; data=%s", got, events[2].data)
+			}
+			if got := failedJSON.Get("response.error.code").String(); got != tc.wantCode {
+				t.Fatalf("response.failed code = %q, want %q; data=%s", got, tc.wantCode, events[2].data)
+			}
+			errJSON := gjson.Parse(events[3].data)
+			if tc.wantHeaderKey != "" {
+				if got := failedJSON.Get("response.error.headers." + tc.wantHeaderKey).String(); got != tc.wantHeaderVal {
+					t.Fatalf("response.failed headers.%s = %q, want %q; data=%s", tc.wantHeaderKey, got, tc.wantHeaderVal, events[2].data)
+				}
+				if got := errJSON.Get("error.headers." + tc.wantHeaderKey).String(); got != tc.wantHeaderVal {
+					t.Fatalf("error headers.%s = %q, want %q; data=%s", tc.wantHeaderKey, got, tc.wantHeaderVal, events[3].data)
+				}
+			}
+			if tc.wantMisaligned != "" {
+				if got := errJSON.Get("error.misalignment.detailed_explanation").String(); got != tc.wantMisaligned {
+					t.Fatalf("error misalignment.detailed_explanation = %q, want %q; data=%s", got, tc.wantMisaligned, events[3].data)
+				}
+			}
+		})
 	}
 }

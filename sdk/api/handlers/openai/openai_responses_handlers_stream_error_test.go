@@ -393,3 +393,31 @@ func TestOpenAIResponsesStreamingSessionSafetyCircuitReturnsJSON400(t *testing.T
 		t.Fatalf("upstream calls = %d, want 2 (turn 3 must not reach upstream)", exec.calls)
 	}
 }
+
+func TestForwardResponsesStreamSkipsErrorAfterTerminalAndHandlesMultilineData(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	base := handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, nil)
+	h := NewOpenAIResponsesAPIHandler(base)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	flusher := c.Writer.(http.Flusher)
+
+	data := make(chan []byte, 2)
+	errs := make(chan *interfaces.ErrorMessage, 1)
+	data <- []byte("event: response.completed\ndata: {\"type\":\"response.completed\",\ndata: \"response\":{\"id\":\"resp_ml\",\"status\":\"completed\"}}\n\nevent: error\ndata: {\"type\":\"error\",\"error\":{\"code\":\"late_err\",\"message\":\"late\"}}\n\n")
+	data <- []byte("event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"late_failed\",\"message\":\"late\"}}}\n\n")
+	close(data)
+	errs <- &interfaces.ErrorMessage{StatusCode: http.StatusInternalServerError, Error: errors.New("late")}
+	close(errs)
+
+	h.forwardResponsesStream(c, flusher, func(error) {}, data, errs)
+	body := recorder.Body.String()
+	if !strings.Contains(body, "event: response.completed") {
+		t.Fatalf("expected response.completed to be preserved, got %q", body)
+	}
+	if strings.Contains(body, "event: error") || strings.Contains(body, "event: response.failed") {
+		t.Fatalf("late error/response.failed leaked after multiline response.completed: %q", body)
+	}
+}

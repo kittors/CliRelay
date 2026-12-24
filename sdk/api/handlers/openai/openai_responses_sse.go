@@ -3,8 +3,6 @@ package openai
 import (
 	"bytes"
 	"io"
-
-	"github.com/tidwall/gjson"
 )
 
 // writeResponsesSSEChunk frames translated event/data pairs and data-only chunks
@@ -61,40 +59,49 @@ func writeResponsesSSEChunk(w io.Writer, chunk []byte) {
 	}
 }
 
-// responsesSSEChunkHasTerminalError reports whether an SSE chunk already
-// carries an upstream OpenAI Responses terminal error event ("error" or
-// "response.failed"). When true, the stream handler must not synthesize a
-// second flattened error event after the executor also signals the failure on
-// the error channel.
-func responsesSSEChunkHasTerminalError(chunk []byte) bool {
-	if len(chunk) == 0 {
-		return false
-	}
-	var dataBuf bytes.Buffer
-	checkEvent := func() bool {
-		payload := bytes.TrimSpace(dataBuf.Bytes())
-		dataBuf.Reset()
-		if len(payload) == 0 || !gjson.ValidBytes(payload) {
-			return false
-		}
-		switch gjson.GetBytes(payload, "type").String() {
-		case "error", "response.failed":
-			return true
-		default:
-			return false
-		}
-	}
+type responsesSSEFrame struct {
+	raw     []byte
+	payload []byte
+}
 
+// splitResponsesSSEFrames partitions chunk along SSE blank-line delimiters
+// while retaining each frame's original bytes (line endings and delimiters)
+// alongside its joined data payload. Metadata-only chunks without a blank line
+// stay as a single frame with an empty payload.
+func splitResponsesSSEFrames(chunk []byte) []responsesSSEFrame {
+	if len(chunk) == 0 {
+		return nil
+	}
+	var frames []responsesSSEFrame
+	var dataBuf bytes.Buffer
+	frameStart := 0
+	flush := func(end int) {
+		var payload []byte
+		if dataBuf.Len() > 0 {
+			payload = bytes.TrimSpace(bytes.Clone(dataBuf.Bytes()))
+			dataBuf.Reset()
+		}
+		frames = append(frames, responsesSSEFrame{
+			raw:     chunk[frameStart:end],
+			payload: payload,
+		})
+		frameStart = end
+	}
 	for start := 0; start < len(chunk); {
 		end := start
 		for end < len(chunk) && chunk[end] != '\n' && chunk[end] != '\r' {
 			end++
 		}
 		line := chunk[start:end]
-		if len(line) == 0 {
-			if checkEvent() {
-				return true
+		next := end
+		if next < len(chunk) {
+			next++
+			if chunk[end] == '\r' && next < len(chunk) && chunk[next] == '\n' {
+				next++
 			}
+		}
+		if len(line) == 0 {
+			flush(next)
 		} else if field, value, ok := bytes.Cut(line, []byte(":")); ok && bytes.Equal(field, []byte("data")) {
 			if len(value) > 0 && value[0] == ' ' {
 				value = value[1:]
@@ -104,13 +111,10 @@ func responsesSSEChunkHasTerminalError(chunk []byte) bool {
 			}
 			dataBuf.Write(value)
 		}
-		if end == len(chunk) {
-			break
-		}
-		start = end + 1
-		if chunk[end] == '\r' && start < len(chunk) && chunk[start] == '\n' {
-			start++
-		}
+		start = next
 	}
-	return checkEvent()
+	if frameStart < len(chunk) {
+		flush(len(chunk))
+	}
+	return frames
 }

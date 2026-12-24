@@ -33,8 +33,9 @@ type openAIResponsesStreamFailedEvent struct {
 }
 
 type openAIResponsesStreamFailedError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    string         `json:"code"`
+	Message string         `json:"message"`
+	Headers map[string]any `json:"headers,omitempty"`
 }
 
 func openAIResponsesStreamErrorCode(status int) string {
@@ -157,6 +158,33 @@ func openAIResponsesStreamErrorDetails(status int, errText string) (string, stri
 	return code, message, sequenceNumber
 }
 
+func openAIResponsesStreamErrorHeaders(errText string) map[string]any {
+	trimmed := strings.TrimSpace(errText)
+	if trimmed == "" || !json.Valid([]byte(trimmed)) {
+		return nil
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
+		return nil
+	}
+	if resp, ok := payload["response"].(map[string]any); ok {
+		if e, ok := resp["error"].(map[string]any); ok {
+			if h, ok := e["headers"].(map[string]any); ok && len(h) > 0 {
+				return h
+			}
+		}
+	}
+	if e, ok := payload["error"].(map[string]any); ok {
+		if h, ok := e["headers"].(map[string]any); ok && len(h) > 0 {
+			return h
+		}
+	}
+	if h, ok := payload["headers"].(map[string]any); ok && len(h) > 0 {
+		return h
+	}
+	return nil
+}
+
 // BuildOpenAIResponsesStreamFailedChunk builds a terminal `response.failed`
 // event so a Responses client ends the turn with the real upstream reason
 // instead of its generic "stream closed before response.completed" message.
@@ -171,7 +199,11 @@ func BuildOpenAIResponsesStreamFailedChunk(status int, errText, responseID, mode
 	event.Response.CreatedAt = createdAt
 	event.Response.Status = "failed"
 	event.Response.Model = strings.TrimSpace(model)
-	event.Response.Error = openAIResponsesStreamFailedError{Code: code, Message: message}
+	event.Response.Error = openAIResponsesStreamFailedError{
+		Code:    code,
+		Message: message,
+		Headers: openAIResponsesStreamErrorHeaders(errText),
+	}
 
 	data, err := json.Marshal(event)
 	if err != nil {
