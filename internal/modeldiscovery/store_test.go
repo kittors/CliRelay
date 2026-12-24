@@ -196,3 +196,41 @@ func TestIsDiscoveryCredential(t *testing.T) {
 		t.Fatal("nil credential must not qualify")
 	}
 }
+
+func TestStorePreservesSpeedTiersAndChangesSignature(t *testing.T) {
+	resetStore(t)
+	var calls int
+	SetRoutingChangeHook(func(tenantID, provider string) {
+		calls++
+	})
+
+	Store("tenant-a", "codex", []*sdkmodelcatalog.ModelInfo{{
+		ID:                   "gpt-fast-1",
+		AdditionalSpeedTiers: []string{"fast"},
+		ServiceTiers: []sdkmodelcatalog.CodexServiceTier{
+			{ID: "default", Name: "Standard", Description: "Standard"},
+			{ID: "priority", Name: "Fast", Description: "Fast"},
+		},
+	}})
+	if calls != 1 {
+		t.Fatalf("initial store hook calls = %d, want 1", calls)
+	}
+
+	snap := Snapshot("tenant-a", "codex")
+	if len(snap) != 1 || len(snap[0].AdditionalSpeedTiers) != 1 || snap[0].AdditionalSpeedTiers[0] != "fast" || len(snap[0].ServiceTiers) != 2 {
+		t.Fatalf("Snapshot speed tiers lost: %+v", snap)
+	}
+	// Mutating the snapshot must not corrupt stored tiers.
+	snap[0].AdditionalSpeedTiers[0] = "mutated"
+	snap[0].ServiceTiers[0].ID = "mutated"
+	again := Snapshot("tenant-a", "codex")
+	if again[0].AdditionalSpeedTiers[0] != "fast" || again[0].ServiceTiers[0].ID != "default" {
+		t.Fatalf("stored speed tiers mutated through snapshot: %+v", again[0])
+	}
+
+	// Removing speed tiers must change the list signature and trigger the hook.
+	Store("tenant-a", "codex", []*sdkmodelcatalog.ModelInfo{{ID: "gpt-fast-1"}})
+	if calls != 2 {
+		t.Fatalf("speed tier removal hook calls = %d, want 2", calls)
+	}
+}

@@ -37,6 +37,7 @@ func (s *Server) setupRoutes() {
 
 	registerV1Routes := func(group *gin.RouterGroup) {
 		group.GET("/models", s.unifiedModelsHandler(openaiHandlers, claudeCodeHandlers))
+		group.GET("/codex/model-catalog", s.codexModelCatalogHandler(openaiHandlers))
 		group.POST("/chat/completions", openaiHandlers.ChatCompletions)
 		group.POST("/completions", openaiHandlers.Completions)
 		group.POST("/images/generations", openaiImagesHandlers.Generations)

@@ -56,6 +56,8 @@ type codexModelPayload struct {
 	MinimalClientVersion     string          `json:"minimal_client_version"`
 	SupportedReasoningLevels json.RawMessage `json:"supported_reasoning_levels"`
 	ContextWindow            json.RawMessage `json:"context_window"`
+	AdditionalSpeedTiers     json.RawMessage `json:"additional_speed_tiers"`
+	ServiceTiers             json.RawMessage `json:"service_tiers"`
 }
 
 func cloneCodexModels(models []*sdkmodelcatalog.ModelInfo) []*sdkmodelcatalog.ModelInfo {
@@ -73,6 +75,12 @@ func cloneCodexModels(models []*sdkmodelcatalog.ModelInfo) []*sdkmodelcatalog.Mo
 		}
 		if len(model.SupportedParameters) > 0 {
 			clone.SupportedParameters = append([]string(nil), model.SupportedParameters...)
+		}
+		if len(model.AdditionalSpeedTiers) > 0 {
+			clone.AdditionalSpeedTiers = append([]string(nil), model.AdditionalSpeedTiers...)
+		}
+		if len(model.ServiceTiers) > 0 {
+			clone.ServiceTiers = append([]sdkmodelcatalog.CodexServiceTier(nil), model.ServiceTiers...)
 		}
 		if model.Thinking != nil {
 			thinkingClone := *model.Thinking
@@ -476,6 +484,7 @@ func parseCodexModelList(body []byte, now int64) (models []*sdkmodelcatalog.Mode
 		} else {
 			applyCodexManifestMetadata(model, item)
 		}
+		applyCodexManifestSpeedTiers(model, item)
 		out = append(out, model)
 	}
 	return out, false, len(out) > 0

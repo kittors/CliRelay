@@ -192,3 +192,68 @@ func TestCodexWireReasoningLevelsAcceptsBareStrings(t *testing.T) {
 		t.Fatalf("levels = %v", got)
 	}
 }
+
+func TestDiscoverCodexModelsPreservesSpeedTiersOnManifestAndStaticModels(t *testing.T) {
+	resetCodexModelsCacheForTest()
+	t.Cleanup(resetCodexModelsCacheForTest)
+
+	var staticCatalog *sdkmodelcatalog.ModelInfo
+	for _, model := range sdkmodelcatalog.StaticModelDefinitionsByChannel("codex") {
+		if model != nil && strings.TrimSpace(model.ID) != "" {
+			staticCatalog = model
+			break
+		}
+	}
+	if staticCatalog == nil {
+		t.Fatal("expected at least one static codex model definition")
+	}
+
+	srv, _ := codexManifestServer(t, http.StatusOK, codexManifest(
+		`{"slug":"gpt-tier-manifest","display_name":"Tier Manifest",
+		  "additional_speed_tiers":["fast","FAST",""],
+		  "service_tiers":[
+		    {"id":"default","name":"Standard","description":"Standard speed"},
+		    {"id":"priority","name":"Fast","description":"Fast priority speed"},
+		    {"id":"priority","name":"Duplicate","description":"Ignored"}
+		  ]}`,
+		`{"slug":"`+staticCatalog.ID+`","display_name":"Static With Tiers",
+		  "additional_speed_tiers":["fast"],
+		  "service_tiers":[{"id":"priority","name":"Fast","description":"Priority tier"}]}`,
+		`{"slug":"gpt-no-tier","display_name":"No Tier"}`,
+	))
+
+	models, err := DiscoverCodexModels(context.Background(), codexOAuthTestAuth(srv.URL), nil)
+	if err != nil {
+		t.Fatalf("DiscoverCodexModels: %v", err)
+	}
+
+	manifestModel := codexModelByID(models, "gpt-tier-manifest")
+	if manifestModel == nil {
+		t.Fatalf("manifest model missing: %v", codexModelIDs(models))
+	}
+	if !slices.Equal(manifestModel.AdditionalSpeedTiers, []string{"fast"}) {
+		t.Fatalf("manifest AdditionalSpeedTiers = %#v, want [fast]", manifestModel.AdditionalSpeedTiers)
+	}
+	if len(manifestModel.ServiceTiers) != 2 || manifestModel.ServiceTiers[0].ID != "default" || manifestModel.ServiceTiers[1].ID != "priority" {
+		t.Fatalf("manifest ServiceTiers = %#v, want default+priority", manifestModel.ServiceTiers)
+	}
+
+	staticModel := codexModelByID(models, staticCatalog.ID)
+	if staticModel == nil {
+		t.Fatalf("static model %s missing: %v", staticCatalog.ID, codexModelIDs(models))
+	}
+	if !slices.Equal(staticModel.AdditionalSpeedTiers, []string{"fast"}) {
+		t.Fatalf("static AdditionalSpeedTiers = %#v, want [fast]", staticModel.AdditionalSpeedTiers)
+	}
+	if len(staticModel.ServiceTiers) != 1 || staticModel.ServiceTiers[0].ID != "priority" {
+		t.Fatalf("static ServiceTiers = %#v, want [priority]", staticModel.ServiceTiers)
+	}
+
+	noTierModel := codexModelByID(models, "gpt-no-tier")
+	if noTierModel == nil {
+		t.Fatalf("no-tier model missing: %v", codexModelIDs(models))
+	}
+	if len(noTierModel.AdditionalSpeedTiers) != 0 || len(noTierModel.ServiceTiers) != 0 {
+		t.Fatalf("no-tier model unexpectedly got tiers: additional=%#v service=%#v", noTierModel.AdditionalSpeedTiers, noTierModel.ServiceTiers)
+	}
+}

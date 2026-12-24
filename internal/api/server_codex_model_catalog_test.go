@@ -1,0 +1,328 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+	proxyconfig "github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/modeldiscovery"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers/openai"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	sdkconfig "github.com/router-for-me/CLIProxyAPI/v6/sdk/config"
+	sdkmodelcatalog "github.com/router-for-me/CLIProxyAPI/v6/sdk/modelcatalog"
+)
+
+type codexCatalogTestResponse struct {
+	Models []usage.CcSwitchCodexModelCatalogEntry `json:"models"`
+}
+
+func (s *Server) newTestOpenAIHandler() *openai.OpenAIAPIHandler {
+	return openai.NewOpenAIAPIHandler(s.handlers)
+}
+
+func codexCatalogBySlug(entries []usage.CcSwitchCodexModelCatalogEntry) map[string]usage.CcSwitchCodexModelCatalogEntry {
+	out := make(map[string]usage.CcSwitchCodexModelCatalogEntry, len(entries))
+	for _, entry := range entries {
+		out[entry.Slug] = entry
+	}
+	return out
+}
+
+func TestCodexModelCatalogRouteAuthScopingFastETagAndUnlisting(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	modeldiscovery.ResetForTest()
+	t.Cleanup(modeldiscovery.ResetForTest)
+
+	const (
+		authPassID      = "codex-catalog-pass-auth"
+		authDropID      = "codex-catalog-drop-auth"
+		authPriorityID  = "codex-catalog-priority-auth"
+		modelFast       = "gpt-codex-cat-fast"
+		modelNoTier     = "gpt-codex-cat-plain"
+		modelGroupOnly  = "gpt-codex-cat-group-only"
+		modelDropOnly   = "gpt-codex-cat-drop-only"
+		modelForcedOnly = "gpt-codex-cat-forced-only"
+	)
+
+	cfg := &proxyconfig.Config{
+		SDKConfig: sdkconfig.SDKConfig{APIKeys: []string{"sk-catalog-valid"}},
+		AuthDir:   t.TempDir(),
+	}
+	cfg.Routing.IncludeDefaultGroup = true
+	cfg.Routing.ChannelGroups = []proxyconfig.RoutingChannelGroup{
+		{
+			Name:  "team-pass",
+			Match: proxyconfig.ChannelGroupMatch{Channels: []string{"Pass Channel"}},
+		},
+		{
+			Name:  "team-drop",
+			Match: proxyconfig.ChannelGroupMatch{Channels: []string{"Drop Channel"}},
+		},
+	}
+	cfg.SanitizeRouting()
+
+	manager := auth.NewManager(nil, nil, nil)
+	manager.SetConfig(cfg)
+
+	registerAuth := func(id, label, tier string, models []*registry.ModelInfo) {
+		attrs := map[string]string{}
+		if tier != "" {
+			attrs["codex_service_tier"] = tier
+		}
+		a := &auth.Auth{
+			ID:         id,
+			Label:      label,
+			Provider:   "codex",
+			Status:     auth.StatusActive,
+			Attributes: attrs,
+			Metadata:   map[string]any{"access_token": "tok-" + id},
+		}
+		if _, err := manager.Register(context.Background(), a); err != nil {
+			t.Fatalf("register %s: %v", id, err)
+		}
+		reg := registry.GetGlobalRegistry()
+		reg.RegisterClient(id, "codex", models)
+		t.Cleanup(func() { reg.UnregisterClient(id) })
+	}
+
+	registerAuth(authPassID, "Pass Channel", "pass", []*registry.ModelInfo{
+		{ID: modelFast, Object: "model", OwnedBy: "openai", Type: "codex"},
+		{ID: modelNoTier, Object: "model", OwnedBy: "openai", Type: "codex"},
+		{ID: modelGroupOnly, Object: "model", OwnedBy: "openai", Type: "codex"},
+	})
+	registerAuth(authDropID, "Drop Channel", "drop", []*registry.ModelInfo{
+		{ID: modelFast, Object: "model", OwnedBy: "openai", Type: "codex"},
+		{ID: modelDropOnly, Object: "model", OwnedBy: "openai", Type: "codex"},
+	})
+	registerAuth(authPriorityID, "Priority Channel", "priority", []*registry.ModelInfo{
+		{ID: modelForcedOnly, Object: "model", OwnedBy: "openai", Type: "codex"},
+	})
+
+	modeldiscovery.Store(identity.SystemTenantID, "codex", []*sdkmodelcatalog.ModelInfo{
+		{
+			ID:                   modelFast,
+			DisplayName:          "GPT Codex Cat Fast",
+			Description:          "Fast-capable upstream model",
+			AdditionalSpeedTiers: []string{"fast"},
+			ServiceTiers: []sdkmodelcatalog.CodexServiceTier{
+				{ID: "default", Name: "Standard", Description: "Standard speed"},
+				{ID: "priority", Name: "Fast", Description: "Fast priority speed"},
+			},
+		},
+		{
+			ID:                   modelDropOnly,
+			AdditionalSpeedTiers: []string{"fast"},
+			ServiceTiers: []sdkmodelcatalog.CodexServiceTier{
+				{ID: "default", Name: "Standard", Description: "Standard speed"},
+				{ID: "priority", Name: "Fast", Description: "Fast priority speed"},
+			},
+		},
+		{
+			ID:                   modelForcedOnly,
+			AdditionalSpeedTiers: []string{"fast"},
+			ServiceTiers: []sdkmodelcatalog.CodexServiceTier{
+				{ID: "default", Name: "Standard", Description: "Standard speed"},
+				{ID: "priority", Name: "Fast", Description: "Fast priority speed"},
+			},
+		},
+		{
+			ID:          modelNoTier,
+			DisplayName: "GPT Codex Cat Plain",
+		},
+		{
+			ID: modelGroupOnly,
+		},
+	})
+
+	server := NewServer(cfg, manager, sdkaccess.NewManager(), filepath.Join(t.TempDir(), "config.yaml"), WithRequestLoggerFactory(nil))
+
+	doGet := func(path, key, userAgent, ifNoneMatch string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		if userAgent != "" {
+			req.Header.Set("User-Agent", userAgent)
+		}
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		rec := httptest.NewRecorder()
+		server.engine.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Auth enforcement.
+	for _, path := range []string{"/v1/codex/model-catalog", "/team-pass/v1/codex/model-catalog"} {
+		if rec := doGet(path, "", "", ""); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("GET %s without key status = %d, want 401", path, rec.Code)
+		}
+		if rec := doGet(path, "sk-wrong", "", ""); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("GET %s with wrong key status = %d, want 401", path, rec.Code)
+		}
+	}
+
+	// 2. Root catalog: Fast only on models with upstream tier data AND a routable pass auth.
+	rootRec := doGet("/v1/codex/model-catalog?client_version=0.179.0", "sk-catalog-valid", "claude-cli/1.0", "")
+	if rootRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/codex/model-catalog status = %d body = %s", rootRec.Code, rootRec.Body.String())
+	}
+	rootETag := rootRec.Header().Get("ETag")
+	if rootETag == "" {
+		t.Fatal("missing ETag header on codex model catalog")
+	}
+	if vary := rootRec.Header().Get("Vary"); vary == "" {
+		t.Fatal("missing Vary header on codex model catalog")
+	}
+	var rootResp codexCatalogTestResponse
+	if err := json.Unmarshal(rootRec.Body.Bytes(), &rootResp); err != nil {
+		t.Fatalf("unmarshal root catalog: %v", err)
+	}
+	bySlug := codexCatalogBySlug(rootResp.Models)
+	for _, slug := range []string{modelFast, modelNoTier, modelGroupOnly, modelDropOnly, modelForcedOnly} {
+		if _, ok := bySlug[slug]; !ok {
+			t.Fatalf("missing %s in root catalog: %v", slug, bySlug)
+		}
+	}
+	if !slices.Equal(bySlug[modelFast].AdditionalSpeedTiers, []string{"fast"}) || len(bySlug[modelFast].ServiceTiers) != 2 || bySlug[modelFast].ServiceTiers[1].ID != "priority" {
+		t.Fatalf("modelFast tiers = %#v / %#v, want fast+priority", bySlug[modelFast].AdditionalSpeedTiers, bySlug[modelFast].ServiceTiers)
+	}
+	for _, noFast := range []string{modelNoTier, modelDropOnly, modelForcedOnly} {
+		if len(bySlug[noFast].AdditionalSpeedTiers) != 0 || len(bySlug[noFast].ServiceTiers) != 0 {
+			t.Fatalf("%s unexpectedly got Fast tiers: %#v / %#v", noFast, bySlug[noFast].AdditionalSpeedTiers, bySlug[noFast].ServiceTiers)
+		}
+	}
+
+	// 3. ETag / 304 behavior (exact, weak, multi-value, wildcard).
+	for _, inm := range []string{rootETag, "W/" + rootETag, `"other", ` + rootETag, "*"} {
+		notMod := doGet("/v1/codex/model-catalog", "sk-catalog-valid", "", inm)
+		if notMod.Code != http.StatusNotModified {
+			t.Fatalf("If-None-Match=%s status = %d, want 304", inm, notMod.Code)
+		}
+		if notMod.Body.Len() != 0 {
+			t.Fatalf("If-None-Match=%s returned non-empty body: %s", inm, notMod.Body.String())
+		}
+		if notMod.Header().Get("ETag") != rootETag {
+			t.Fatalf("If-None-Match=%s ETag = %q, want %q", inm, notMod.Header().Get("ETag"), rootETag)
+		}
+	}
+
+	// 4. Grouped route filtering and Fast scoping:
+	// team-drop only reaches authDropID (drop), so even modelFast has NO Fast tier there.
+	dropRec := doGet("/team-drop/v1/codex/model-catalog", "sk-catalog-valid", "", "")
+	if dropRec.Code != http.StatusOK {
+		t.Fatalf("GET /team-drop/v1/codex/model-catalog status = %d body = %s", dropRec.Code, dropRec.Body.String())
+	}
+	var dropResp codexCatalogTestResponse
+	if err := json.Unmarshal(dropRec.Body.Bytes(), &dropResp); err != nil {
+		t.Fatalf("unmarshal team-drop catalog: %v", err)
+	}
+	dropBySlug := codexCatalogBySlug(dropResp.Models)
+	if _, ok := dropBySlug[modelGroupOnly]; ok {
+		t.Fatalf("team-drop leaked modelGroupOnly")
+	}
+	if _, ok := dropBySlug[modelFast]; !ok {
+		t.Fatalf("team-drop missing modelFast")
+	}
+	if len(dropBySlug[modelFast].AdditionalSpeedTiers) != 0 || len(dropBySlug[modelFast].ServiceTiers) != 0 {
+		t.Fatalf("team-drop modelFast unexpectedly got Fast tiers: %#v / %#v", dropBySlug[modelFast].AdditionalSpeedTiers, dropBySlug[modelFast].ServiceTiers)
+	}
+
+	// team-pass reaches authPassID (pass), so modelFast has Fast tiers and drop-only model is absent.
+	passRec := doGet("/team-pass/v1/codex/model-catalog", "sk-catalog-valid", "", "")
+	if passRec.Code != http.StatusOK {
+		t.Fatalf("GET /team-pass/v1/codex/model-catalog status = %d body = %s", passRec.Code, passRec.Body.String())
+	}
+	var passResp codexCatalogTestResponse
+	if err := json.Unmarshal(passRec.Body.Bytes(), &passResp); err != nil {
+		t.Fatalf("unmarshal team-pass catalog: %v", err)
+	}
+	passBySlug := codexCatalogBySlug(passResp.Models)
+	if _, ok := passBySlug[modelDropOnly]; ok {
+		t.Fatalf("team-pass leaked modelDropOnly")
+	}
+	if !slices.Equal(passBySlug[modelFast].AdditionalSpeedTiers, []string{"fast"}) {
+		t.Fatalf("team-pass modelFast missing Fast tier: %#v", passBySlug[modelFast].AdditionalSpeedTiers)
+	}
+
+	// 5. /v1/models response shape remains unchanged and without speed tiers.
+	modelsRec := doGet("/v1/models", "sk-catalog-valid", "", "")
+	if modelsRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/models status = %d body = %s", modelsRec.Code, modelsRec.Body.String())
+	}
+	var modelsResp struct {
+		Object string                   `json:"object"`
+		Data   []map[string]interface{} `json:"data"`
+	}
+	if err := json.Unmarshal(modelsRec.Body.Bytes(), &modelsResp); err != nil {
+		t.Fatalf("unmarshal /v1/models: %v", err)
+	}
+	if modelsResp.Object != "list" {
+		t.Fatalf("/v1/models object = %q, want list", modelsResp.Object)
+	}
+	for _, item := range modelsResp.Data {
+		if _, has := item["service_tiers"]; has {
+			t.Fatalf("/v1/models unexpectedly included service_tiers: %#v", item)
+		}
+		if _, has := item["additional_speed_tiers"]; has {
+			t.Fatalf("/v1/models unexpectedly included additional_speed_tiers: %#v", item)
+		}
+	}
+
+	// 6. Unlisting a model removes it from catalog and rotates ETag.
+	registry.GetGlobalRegistry().UnregisterClient(authPriorityID)
+	afterRec := doGet("/v1/codex/model-catalog", "sk-catalog-valid", "", rootETag)
+	if afterRec.Code != http.StatusOK {
+		t.Fatalf("after unlisting status = %d, want 200 (ETag must change)", afterRec.Code)
+	}
+	if afterRec.Header().Get("ETag") == rootETag {
+		t.Fatalf("ETag did not change after unlisting model")
+	}
+	var afterResp codexCatalogTestResponse
+	if err := json.Unmarshal(afterRec.Body.Bytes(), &afterResp); err != nil {
+		t.Fatalf("unmarshal after catalog: %v", err)
+	}
+	if _, ok := codexCatalogBySlug(afterResp.Models)[modelForcedOnly]; ok {
+		t.Fatalf("unlisted model %s still present in catalog", modelForcedOnly)
+	}
+
+	// 7. Scoped API key metadata (allowed-models / allowed-channels) filters both
+	// model visibility and Fast eligibility.
+	scopedRouter := gin.New()
+	openaiHandler := server.newTestOpenAIHandler()
+	scopedRouter.GET("/v1/codex/model-catalog", func(c *gin.Context) {
+		c.Set("tenantID", identity.SystemTenantID)
+		c.Set("accessMetadata", map[string]string{
+			"allowed-models":   modelFast + "," + modelNoTier,
+			"allowed-channels": "Drop Channel",
+		})
+		server.codexModelCatalogHandler(openaiHandler)(c)
+	})
+	scopedRec := httptest.NewRecorder()
+	scopedRouter.ServeHTTP(scopedRec, httptest.NewRequest(http.MethodGet, "/v1/codex/model-catalog", nil))
+	if scopedRec.Code != http.StatusOK {
+		t.Fatalf("scoped catalog status = %d body = %s", scopedRec.Code, scopedRec.Body.String())
+	}
+	var scopedResp codexCatalogTestResponse
+	if err := json.Unmarshal(scopedRec.Body.Bytes(), &scopedResp); err != nil {
+		t.Fatalf("unmarshal scoped catalog: %v", err)
+	}
+	scopedBySlug := codexCatalogBySlug(scopedResp.Models)
+	if len(scopedBySlug) != 1 {
+		t.Fatalf("scoped catalog models = %#v, want only modelFast", scopedBySlug)
+	}
+	if len(scopedBySlug[modelFast].AdditionalSpeedTiers) != 0 || len(scopedBySlug[modelFast].ServiceTiers) != 0 {
+		t.Fatalf("scoped catalog restricted to Drop Channel still exposed Fast: %#v / %#v", scopedBySlug[modelFast].AdditionalSpeedTiers, scopedBySlug[modelFast].ServiceTiers)
+	}
+}
