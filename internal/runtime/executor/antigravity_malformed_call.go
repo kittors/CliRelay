@@ -141,9 +141,9 @@ func (r antigravityReopener) open() (*http.Response, error) {
 		}
 		r.recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
 		if httpResp.StatusCode < http.StatusOK || httpResp.StatusCode >= http.StatusMultipleChoices {
-			idle.Release()
 			body := readUpstreamErrorBody(r.executor.Identifier(), httpResp.Body)
 			_ = httpResp.Body.Close()
+			idle.Release()
 			r.recorder.AppendResponseChunk(body)
 			lastErr = statusErr{code: httpResp.StatusCode, msg: string(body)}
 			continue

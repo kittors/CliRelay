@@ -265,7 +265,9 @@ func (e *CodexExecutor) executeCodexImageOnce(
 	}
 
 	body, _ := json.Marshal(convReq)
-	httpResp, err := doCodexImageJSON(ctx, httpClient, http.MethodPost, codexImageURL("/backend-api/f/conversation"), convHeaders, body)
+	streamCtx, idle := newStreamIdleAttempt(ctx, e.cfg)
+	defer idle.Release()
+	httpResp, err := doCodexImageJSON(streamCtx, httpClient, http.MethodPost, codexImageURL("/backend-api/f/conversation"), convHeaders, body)
 	if err != nil {
 		return nil, nil, wrapCodexImagePhaseError("conversation request", err)
 	}
@@ -279,8 +281,12 @@ func (e *CodexExecutor) executeCodexImageOnce(
 	}
 
 	notifyCodexImagePhase(ctx, "conversation_stream")
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	conversationID, pointers, err := readCodexImageConversationStream(httpResp.Body)
 	if err != nil {
+		if isUpstreamStreamIdleTimeout(err) {
+			return nil, nil, err
+		}
 		return nil, nil, wrapCodexImagePhaseError("conversation stream", err)
 	}
 	if conversationID != "" && len(pointers) == 0 {

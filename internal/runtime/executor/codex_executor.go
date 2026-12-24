@@ -175,8 +175,10 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	body = applyCodexConvergenceClientMetadata(body, convergedIDs)
 	body = applyCodexServiceTierPolicy(body, execCtx.Request.Payload, auth)
 
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
-	httpReq, sentBody, err := e.cacheRequest(execCtx.Context, auth, execCtx.SourceFormat, url, req, body, execCtx.Options)
+	httpReq, sentBody, err := e.cacheRequest(streamCtx, auth, execCtx.SourceFormat, url, req, body, execCtx.Options)
 	if err != nil {
 		return resp, err
 	}
@@ -206,6 +208,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		err = newCodexStatusErr(httpResp.StatusCode, b, httpResp.Header)
 		return resp, err
 	}
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	data, err := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
 	if err != nil {
 		err = normalizeCodexIncrementalStreamErr(incremental, err)

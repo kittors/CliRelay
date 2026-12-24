@@ -202,13 +202,13 @@ attemptLoop:
 			}
 			recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
 			if httpResp.StatusCode < http.StatusOK || httpResp.StatusCode >= http.StatusMultipleChoices {
-				idle.Release()
 				bodyBytes, errRead := func() ([]byte, error) {
 					return readUpstreamErrorBody(e.Identifier(), httpResp.Body), nil
 				}()
 				if errClose := httpResp.Body.Close(); errClose != nil {
 					log.Errorf("antigravity executor: close response body error: %v", errClose)
 				}
+				idle.Release()
 				if errRead != nil {
 					recorder.RecordResponseError(errRead)
 					if errors.Is(errRead, context.Canceled) || errors.Is(errRead, context.DeadlineExceeded) {

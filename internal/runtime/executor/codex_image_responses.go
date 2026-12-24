@@ -44,8 +44,10 @@ func (e *CodexExecutor) executeCodexImageViaResponses(
 	recorder := execCtx.Recorder()
 	var lastErr error
 	for attempt := 1; attempt <= codexImageResponsesMaxTries; attempt++ {
-		httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, url, bytes.NewReader(body))
+		streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+		httpReq, err := http.NewRequestWithContext(streamCtx, http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
+			idle.Release()
 			return nil, nil, err
 		}
 		httpReq = httpReq.WithContext(withCodexRequestModel(httpReq.Context(), e.resolveCodexImageBaseModel()))
@@ -53,6 +55,7 @@ func (e *CodexExecutor) executeCodexImageViaResponses(
 
 		httpResp, err := e.doCodexResponses(execCtx, recorder, httpReq, body)
 		if err != nil {
+			idle.Release()
 			recorder.RecordResponseError(err)
 			return nil, nil, err
 		}
@@ -60,13 +63,16 @@ func (e *CodexExecutor) executeCodexImageViaResponses(
 		if httpResp.StatusCode < http.StatusOK || httpResp.StatusCode >= http.StatusMultipleChoices {
 			upstreamBody := readUpstreamErrorBody(e.Identifier(), httpResp.Body)
 			_ = httpResp.Body.Close()
+			idle.Release()
 			recorder.AppendResponseChunk(upstreamBody)
 			return nil, nil, newCodexStatusErr(httpResp.StatusCode, upstreamBody, httpResp.Header)
 		}
 
+		httpResp.Body = idle.Wrap(httpResp.Body)
 		rawBody, err := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
 		responseHeaders := httpResp.Header.Clone()
 		_ = httpResp.Body.Close()
+		idle.Release()
 		if err != nil {
 			recorder.RecordResponseError(err)
 			return nil, nil, err

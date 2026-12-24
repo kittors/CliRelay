@@ -350,11 +350,11 @@ func (e *GeminiCLIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyaut
 		}
 		recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
 		if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
-			idle.Release()
 			data, errRead := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
 			if errClose := httpResp.Body.Close(); errClose != nil {
 				log.Errorf("gemini cli executor: close response body error: %v", errClose)
 			}
+			idle.Release()
 			if errRead != nil {
 				recorder.RecordResponseError(errRead)
 				err = errRead

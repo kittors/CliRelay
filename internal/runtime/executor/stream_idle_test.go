@@ -114,8 +114,8 @@ func waitForGoroutinesToSettle(t *testing.T, before int) {
 	t.Fatalf("goroutines did not exit: before=%d after=%d\n%s", before, count, stack)
 }
 
-// liveGoroutinesExcludingUsageManager excludes the process-wide usage.Manager
-// background worker started lazily on the first usage event in a test binary.
+// liveGoroutinesExcludingUsageManager excludes process-wide background workers
+// started lazily via sync.Once in a test binary (usage.Manager and Codex cache cleanup).
 func liveGoroutinesExcludingUsageManager() (int, string) {
 	buf := make([]byte, 64*1024)
 	n := runtime.Stack(buf, true)
@@ -127,7 +127,8 @@ func liveGoroutinesExcludingUsageManager() (int, string) {
 		if block == "" {
 			continue
 		}
-		if strings.Contains(block, "sdk/cliproxy/usage.(*Manager).run(") {
+		if strings.Contains(block, "sdk/cliproxy/usage.(*Manager).run(") ||
+			strings.Contains(block, "internal/runtime/executor.startCodexCacheCleanup.func1(") {
 			continue
 		}
 		count++
