@@ -162,11 +162,8 @@ func openAIResponsesStreamErrorDetails(status int, errText string) (string, stri
 // instead of its generic "stream closed before response.completed" message.
 // responseID/model identify the reply created earlier in the stream so clients
 // can match the failure to it; empty values are omitted.
-func BuildOpenAIResponsesStreamFailedChunk(status int, errText, responseID, model string, createdAt int64, sequenceNumber int) []byte {
-	code, message, parsedSequence := openAIResponsesStreamErrorDetails(status, errText)
-	if sequenceNumber <= 0 {
-		sequenceNumber = parsedSequence
-	}
+func BuildOpenAIResponsesStreamFailedChunk(status int, errText, responseID, model string, createdAt int64, _ int) []byte {
+	code, message, _ := openAIResponsesStreamErrorDetails(status, errText)
 
 	event := openAIResponsesStreamFailedEvent{Type: "response.failed"}
 	event.Response.ID = strings.TrimSpace(responseID)

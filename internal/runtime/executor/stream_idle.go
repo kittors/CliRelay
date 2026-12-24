@@ -197,7 +197,7 @@ func (b *streamIdleBody) fire(gen uint64) {
 	b.timer = nil
 	b.mu.Unlock()
 
-	b.closeUnderlying()
+	_ = b.closeUnderlying()
 }
 
 func (b *streamIdleBody) isTimedOut() bool {
