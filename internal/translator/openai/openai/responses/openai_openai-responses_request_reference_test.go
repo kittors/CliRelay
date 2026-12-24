@@ -105,16 +105,16 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 							contentPart, _ = sjson.Set(contentPart, "text", text)
 							message, _ = sjson.SetRaw(message, "content.-1", contentPart)
 						case "input_image":
-							imageURL := contentItem.Get("image_url").String()
-							if imageURL == "" && contentItem.Get("image_url").IsObject() {
-								imageURL = contentItem.Get("image_url.url").String()
+							imageURL := common.ExtractImageURL(contentItem.Get("image_url"))
+							if imageURL == "" {
+								imageURL = contentItem.Get("url").String()
 							}
 							contentPart := `{"type":"image_url","image_url":{"url":""}}`
 							contentPart, _ = sjson.Set(contentPart, "image_url.url", imageURL)
 							message, _ = sjson.SetRaw(message, "content.-1", contentPart)
 						case "input_file":
-							fileData := contentItem.Get("file_data").String()
-							fileID := contentItem.Get("file_id").String()
+							fileData := strings.TrimSpace(contentItem.Get("file_data").String())
+							fileID := strings.TrimSpace(contentItem.Get("file_id").String())
 							filename := contentItem.Get("filename").String()
 							if fileData != "" || fileID != "" {
 								contentPart := `{"type":"file","file":{}}`
@@ -131,8 +131,8 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 							}
 						case "input_audio":
 							audio := contentItem.Get("input_audio")
-							data := audio.Get("data").String()
-							format := audio.Get("format").String()
+							data := strings.TrimSpace(audio.Get("data").String())
+							format := strings.TrimSpace(audio.Get("format").String())
 							if data != "" && format != "" {
 								contentPart := `{"type":"input_audio","input_audio":{"data":"","format":""}}`
 								contentPart, _ = sjson.Set(contentPart, "input_audio.data", data)

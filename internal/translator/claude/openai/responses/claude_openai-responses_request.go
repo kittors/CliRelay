@@ -217,29 +217,20 @@ func ConvertOpenAIResponsesRequestToClaude(modelName string, inputRawJSON []byte
 								role = "assistant"
 							}
 						case "input_image":
-							url := part.Get("image_url").String()
+							url := common.ExtractImageURL(part.Get("image_url"))
 							if url == "" {
 								url = part.Get("url").String()
 							}
 							if url != "" {
 								var contentPart string
-								if strings.HasPrefix(url, "data:") {
-									trimmed := strings.TrimPrefix(url, "data:")
-									mediaAndData := strings.SplitN(trimmed, ";base64,", 2)
-									mediaType := "application/octet-stream"
-									data := ""
-									if len(mediaAndData) == 2 {
-										if mediaAndData[0] != "" {
-											mediaType = mediaAndData[0]
-										}
-										data = mediaAndData[1]
+								if mime, data, ok := common.ParseDataURL(url); ok && data != "" {
+									if mime == "" {
+										mime = "application/octet-stream"
 									}
-									if data != "" {
-										contentPart = `{"type":"image","source":{"type":"base64","media_type":"","data":""}}`
-										contentPart, _ = sjson.Set(contentPart, "source.media_type", mediaType)
-										contentPart, _ = sjson.Set(contentPart, "source.data", data)
-									}
-								} else {
+									contentPart = `{"type":"image","source":{"type":"base64","media_type":"","data":""}}`
+									contentPart, _ = sjson.Set(contentPart, "source.media_type", mime)
+									contentPart, _ = sjson.Set(contentPart, "source.data", data)
+								} else if common.IsRemoteImageURL(url) {
 									contentPart = `{"type":"image","source":{"type":"url","url":""}}`
 									contentPart, _ = sjson.Set(contentPart, "source.url", url)
 								}

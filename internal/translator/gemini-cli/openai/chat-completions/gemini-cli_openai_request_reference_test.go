@@ -172,7 +172,7 @@ func convertOpenAIRequestToGeminiCLIReference(modelName string, inputRawJSON []b
 							node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".text", item.Get("text").String())
 							p++
 						case "image_url":
-							imageURL := item.Get("image_url.url").String()
+							imageURL := translatorcommon.ExtractImageURL(item.Get("image_url"))
 							if mime, data, ok := translatorcommon.ParseDataURL(imageURL); ok && mime != "" && data != "" {
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mime_type", mime)
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
@@ -219,7 +219,7 @@ func convertOpenAIRequestToGeminiCLIReference(modelName string, inputRawJSON []b
 							p++
 						case "image_url":
 							// Preserve inline data URLs and remote http(s) URLs for history fidelity.
-							imageURL := item.Get("image_url.url").String()
+							imageURL := translatorcommon.ExtractImageURL(item.Get("image_url"))
 							if mime, data, ok := translatorcommon.ParseDataURL(imageURL); ok && mime != "" && data != "" {
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mime_type", mime)
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)

@@ -147,6 +147,15 @@ func ImageMimeFromURL(rawURL string) string {
 	}
 }
 
+// ExtractImageURL reads an image URL string from either a plain JSON string
+// ("image_url": "https://...") or an object ("image_url": {"url": "..."}).
+func ExtractImageURL(raw gjson.Result) string {
+	if raw.IsObject() {
+		return raw.Get("url").String()
+	}
+	return raw.String()
+}
+
 // IsRemoteImageURL reports whether raw uses an http or https scheme.
 func IsRemoteImageURL(raw string) bool {
 	lower := strings.ToLower(strings.TrimSpace(raw))
@@ -237,6 +246,10 @@ func unsupportedPartErr(partDesc string, msgNum int, target string) error {
 	return fmt.Errorf("unsupported content part %s in message %d for target format %q", partDesc, msgNum, target)
 }
 
+func unsupportedRolePartErr(partDesc, role string, msgNum int, target string) error {
+	return fmt.Errorf("unsupported content part %s in %s message %d for target format %q", partDesc, role, msgNum, target)
+}
+
 func unsupportedSystemPartErr(partDesc, target string) error {
 	return fmt.Errorf("unsupported content part %s in system prompt for target format %q", partDesc, target)
 }
@@ -258,7 +271,8 @@ func validateOpenAIChatAttachments(root gjson.Result, dst, target string) error 
 	msgNum := 0
 	msgs.ForEach(func(_, msg gjson.Result) bool {
 		msgNum++
-		if msg.Get("role").String() == "tool" {
+		role := msg.Get("role").String()
+		if role == "tool" {
 			return true
 		}
 		content := msg.Get("content")
@@ -271,16 +285,33 @@ func validateOpenAIChatAttachments(root gjson.Result, dst, target string) error 
 			case "", "text":
 				return true
 			case "image_url":
-				rawURL := part.Get("image_url")
-				urlStr := rawURL.String()
-				if rawURL.IsObject() {
-					urlStr = rawURL.Get("url").String()
+				if role == "system" || role == "developer" {
+					retErr = unsupportedRolePartErr(`"image_url"`, role, msgNum, target)
+					return false
 				}
+				if role == "assistant" && dst == "codex" {
+					retErr = unsupportedRolePartErr(`"image_url"`, role, msgNum, target)
+					return false
+				}
+				rawImageURL := part.Get("image_url")
+				if dst == "codex" && !rawImageURL.IsObject() {
+					retErr = unsupportedPartErr(`"image_url" (expected object with url)`, msgNum, target)
+					return false
+				}
+				urlStr := ExtractImageURL(rawImageURL)
 				if !isValidImageSourceURL(urlStr) {
 					retErr = unsupportedPartErr(`"image_url" (empty or unsupported URL)`, msgNum, target)
 					return false
 				}
 			case "file":
+				if role == "system" || role == "developer" {
+					retErr = unsupportedRolePartErr(`"file"`, role, msgNum, target)
+					return false
+				}
+				if role == "assistant" && (dst == "gemini" || dst == "codex") {
+					retErr = unsupportedRolePartErr(`"file"`, role, msgNum, target)
+					return false
+				}
 				fileObj := part.Get("file")
 				fileData := fileObj.Get("file_data").String()
 				filename := fileObj.Get("filename").String()
@@ -305,6 +336,14 @@ func validateOpenAIChatAttachments(root gjson.Result, dst, target string) error 
 				retErr = unsupportedPartErr(`"file" (missing file_data)`, msgNum, target)
 				return false
 			case "input_audio":
+				if role == "system" || role == "developer" {
+					retErr = unsupportedRolePartErr(`"input_audio"`, role, msgNum, target)
+					return false
+				}
+				if role == "assistant" && dst == "gemini" {
+					retErr = unsupportedRolePartErr(`"input_audio"`, role, msgNum, target)
+					return false
+				}
 				if dst != "gemini" {
 					retErr = unsupportedPartErr(`"input_audio"`, msgNum, target)
 					return false
@@ -354,11 +393,7 @@ func validateOpenAIResponsesAttachments(root gjson.Result, dst, target string) e
 			case "", "input_text", "output_text", "text":
 				return true
 			case "input_image":
-				rawURL := part.Get("image_url")
-				urlStr := rawURL.String()
-				if rawURL.IsObject() {
-					urlStr = rawURL.Get("url").String()
-				}
+				urlStr := ExtractImageURL(part.Get("image_url"))
 				if urlStr == "" {
 					urlStr = part.Get("url").String()
 				}
@@ -508,6 +543,10 @@ func validateClaudeAttachments(root gjson.Result, _, target string) error {
 						return false
 					}
 				case "text":
+					if strings.TrimSpace(src.Get("data").String()) == "" {
+						retErr = unsupportedPartErr(`"document" (empty text data)`, msgNum, target)
+						return false
+					}
 					return true
 				default:
 					retErr = unsupportedPartErr(fmt.Sprintf(`"document" (source.type=%q)`, srcType), msgNum, target)

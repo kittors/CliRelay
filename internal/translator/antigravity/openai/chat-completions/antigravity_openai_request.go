@@ -195,7 +195,7 @@ func ConvertOpenAIRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 							}
 							p++
 						case "image_url":
-							imageURL := item.Get("image_url.url").String()
+							imageURL := translatorcommon.ExtractImageURL(item.Get("image_url"))
 							if mime, data, ok := translatorcommon.ParseDataURL(imageURL); ok && mime != "" && data != "" {
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mimeType", mime)
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
@@ -244,7 +244,7 @@ func ConvertOpenAIRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 							p++
 						case "image_url":
 							// Preserve inline data URLs and remote http(s) URLs for history fidelity.
-							imageURL := item.Get("image_url.url").String()
+							imageURL := translatorcommon.ExtractImageURL(item.Get("image_url"))
 							if mime, data, ok := translatorcommon.ParseDataURL(imageURL); ok && mime != "" && data != "" {
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mimeType", mime)
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)

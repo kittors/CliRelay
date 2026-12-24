@@ -210,7 +210,7 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 
 						case "image_url":
 							// Convert OpenAI image format to Claude Code format
-							imageURL := part.Get("image_url.url").String()
+							imageURL := common.ExtractImageURL(part.Get("image_url"))
 							if mime, data, ok := common.ParseDataURL(imageURL); ok && mime != "" && data != "" {
 								imagePart := `{"type":"image","source":{"type":"base64","media_type":"","data":""}}`
 								imagePart, _ = sjson.Set(imagePart, "source.media_type", mime)
