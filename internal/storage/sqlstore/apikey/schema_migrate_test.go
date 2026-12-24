@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"io"
 	"path/filepath"
 	"strings"
@@ -141,17 +142,19 @@ func (c *recordingConnector) snapshot() []string {
 	return out
 }
 
+var errUnexpectedLegacyDriverCall = errors.New("unexpected legacy driver call")
+
 type recordingDriver struct{}
 
-func (recordingDriver) Open(string) (driver.Conn, error) { return nil, driver.ErrSkip }
+func (recordingDriver) Open(string) (driver.Conn, error) { return nil, errUnexpectedLegacyDriverCall }
 
 type recordingConn struct {
 	parent *recordingConnector
 }
 
-func (c *recordingConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+func (c *recordingConn) Prepare(string) (driver.Stmt, error) { return nil, errUnexpectedLegacyDriverCall }
 func (c *recordingConn) Close() error                        { return nil }
-func (c *recordingConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
+func (c *recordingConn) Begin() (driver.Tx, error)           { return nil, errUnexpectedLegacyDriverCall }
 
 func (c *recordingConn) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
 	c.parent.record(query)
