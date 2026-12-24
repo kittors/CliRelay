@@ -1,9 +1,11 @@
 package executor
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -126,6 +128,16 @@ func canonicalClaudeGateUserAgent() string {
 	return config.BuildClaudeFingerprintUserAgent(config.DefaultClaudeFingerprintCLIVersion, config.DefaultClaudeFingerprintEntrypoint)
 }
 
+func bumpClaudePatchVersion(base string, delta int) string {
+	parts := strings.Split(strings.TrimSpace(base), ".")
+	if len(parts) == 0 {
+		return fmt.Sprintf("2.1.%d", delta)
+	}
+	last, _ := strconv.Atoi(parts[len(parts)-1])
+	parts[len(parts)-1] = strconv.Itoa(last + delta)
+	return strings.Join(parts, ".")
+}
+
 func TestClaudeLearnedFingerprintMeetsGate(t *testing.T) {
 	gate := config.DefaultClaudeFingerprintCLIVersion
 	record := func(version, ua string) *identityfingerprint.LearnedRecord {
@@ -184,8 +196,9 @@ func TestClaudeExecutorIgnoresLearnedFingerprintBelowGate(t *testing.T) {
 	}
 
 	// A current client still takes over as soon as it is observed.
-	if got := h.send(claudeCodeHeaders("2.1.300")); got != "claude-cli/2.1.300 (external, cli)" {
-		t.Fatalf("current-client User-Agent = %q, want learned claude-cli/2.1.300", got)
+	newer := bumpClaudePatchVersion(config.DefaultClaudeFingerprintCLIVersion, 1)
+	if got := h.send(claudeCodeHeaders(newer)); got != "claude-cli/"+newer+" (external, cli)" {
+		t.Fatalf("current-client User-Agent = %q, want learned claude-cli/%s", got, newer)
 	}
 }
 
@@ -194,15 +207,16 @@ func TestClaudeExecutorIgnoresLearnedFingerprintBelowGate(t *testing.T) {
 func TestClaudeExecutorAppliesStoredFingerprintOnColdStart(t *testing.T) {
 	initIdentityFingerprintRuntimeDB(t)
 
+	newer := bumpClaudePatchVersion(config.DefaultClaudeFingerprintCLIVersion, 1)
 	h := newClaudeGateHarness(t, "claude-gate-cold")
-	h.seedStoredRecord("2.1.300")
+	h.seedStoredRecord(newer)
 	clearRuntimeIdentityFingerprintMemory()
 
-	if got := h.send(nil); got != "claude-cli/2.1.300 (external, cli)" {
-		t.Fatalf("first request after restart User-Agent = %q, want stored claude-cli/2.1.300", got)
+	if got := h.send(nil); got != "claude-cli/"+newer+" (external, cli)" {
+		t.Fatalf("first request after restart User-Agent = %q, want stored claude-cli/%s", got, newer)
 	}
-	if got := h.lastBillingVersion(); !strings.HasPrefix(got, "2.1.300.") {
-		t.Fatalf("first request after restart cc_version = %q, want stored 2.1.300", got)
+	if got := h.lastBillingVersion(); !strings.HasPrefix(got, newer+".") {
+		t.Fatalf("first request after restart cc_version = %q, want stored %s", got, newer)
 	}
 }
 
@@ -212,19 +226,21 @@ func TestClaudeExecutorAppliesStoredFingerprintOnColdStart(t *testing.T) {
 func TestClaudeExecutorColdStartMergesIntoStoredFingerprint(t *testing.T) {
 	initIdentityFingerprintRuntimeDB(t)
 
+	newer := bumpClaudePatchVersion(config.DefaultClaudeFingerprintCLIVersion, 2)
+	older := bumpClaudePatchVersion(config.DefaultClaudeFingerprintCLIVersion, 1)
 	h := newClaudeGateHarness(t, "claude-gate-cold-merge")
-	h.seedStoredRecord("2.1.300")
+	h.seedStoredRecord(newer)
 
 	// Warm reference: the stored record is in memory.
 	clearRuntimeIdentityFingerprintMemory()
 	h.send(nil)
-	warm := h.send(claudeCodeHeaders("2.1.290"))
+	warm := h.send(claudeCodeHeaders(older))
 
 	clearRuntimeIdentityFingerprintMemory()
-	cold := h.send(claudeCodeHeaders("2.1.290"))
+	cold := h.send(claudeCodeHeaders(older))
 
-	if warm != "claude-cli/2.1.300 (external, cli)" {
-		t.Fatalf("warm User-Agent = %q, want stored newer claude-cli/2.1.300", warm)
+	if warm != "claude-cli/"+newer+" (external, cli)" {
+		t.Fatalf("warm User-Agent = %q, want stored newer claude-cli/%s", warm, newer)
 	}
 	if cold != warm {
 		t.Fatalf("cold User-Agent = %q, want the warm result %q", cold, warm)
@@ -242,6 +258,7 @@ func TestRuntimeIdentityFingerprintColdStartLoadIsBoundedAndOnce(t *testing.T) {
 	release := make(chan struct{})
 	var calls atomic.Int32
 	runtimeIdentityFingerprintStoreFuncMu.Lock()
+	slowVer := bumpClaudePatchVersion(config.DefaultClaudeFingerprintCLIVersion, 1)
 	runtimeGetIdentityFingerprint = func(provider identityfingerprint.Provider, accountKey string) (*identityfingerprint.LearnedRecord, error) {
 		calls.Add(1)
 		<-release
@@ -249,10 +266,10 @@ func TestRuntimeIdentityFingerprintColdStartLoadIsBoundedAndOnce(t *testing.T) {
 			Provider:   provider,
 			AccountKey: accountKey,
 			ProfileKey: identityfingerprint.ProfileKeyDefault,
-			Version:    "2.1.300",
+			Version:    slowVer,
 			Fields: map[string]string{
-				identityfingerprint.FieldClaudeCLIVersion: "2.1.300",
-				identityfingerprint.FieldUserAgent:        "claude-cli/2.1.300 (external, cli)",
+				identityfingerprint.FieldClaudeCLIVersion: slowVer,
+				identityfingerprint.FieldUserAgent:        "claude-cli/" + slowVer + " (external, cli)",
 			},
 		}, nil
 	}

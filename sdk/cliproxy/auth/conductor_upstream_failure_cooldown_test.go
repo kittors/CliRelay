@@ -391,3 +391,77 @@ func TestUpdateReleasesA529CooldownWhenChannelTurnsCoolingOff(t *testing.T) {
 		}
 	})
 }
+
+// ChatGPT answers a busy fleet with server_is_overloaded and ships the client's
+// retry-after (~370s) inside the error event. Every account would draw the same
+// answer, so obeying that figure per credential would empty a small pool for six
+// minutes; the park is bounded while the client still receives the real number.
+func TestMarkResultOverloadHintIsBoundedForCapacity(t *testing.T) {
+	setGlobalCoolingDisabled(t, false)
+	m := NewManager(nil, nil, nil)
+	registerAuth(t, m, channelAuth("relay", ""))
+	before := time.Now()
+	overloaded := &Error{HTTPStatus: http.StatusServiceUnavailable, Code: "server_is_overloaded",
+		Message: `{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."}}`}
+	failWith(m, "relay", "glm-5", overloaded, retryHeaders("Retry-After", "373"), nil)
+	assertParkedFor(t, m, "relay", "glm-5", before, maxTransientOverloadCooldown)
+}
+
+func TestMarkResultServiceUnavailableAndAuthLevelOverloadBounded(t *testing.T) {
+	setGlobalCoolingDisabled(t, false)
+	serviceUnavailable := &Error{
+		HTTPStatus: http.StatusServiceUnavailable,
+		Code:       "service_unavailable",
+		Message:    `{"error":{"code":"service_unavailable","message":"temporarily unavailable"}}`,
+	}
+	published := 373 * time.Second
+
+	t.Run("model level service_unavailable hint is bounded to 1m", func(t *testing.T) {
+		m := NewManager(nil, nil, nil)
+		registerAuth(t, m, channelAuth("relay", ""))
+		before := time.Now()
+		failWith(m, "relay", "glm-5", serviceUnavailable, nil, &published)
+		assertParkedFor(t, m, "relay", "glm-5", before, maxTransientOverloadCooldown)
+	})
+	t.Run("account level service_unavailable hint is bounded to 1m", func(t *testing.T) {
+		m := NewManager(nil, nil, nil)
+		registerAuth(t, m, channelAuth("relay", ""))
+		before := time.Now()
+		m.MarkResult(context.Background(), Result{AuthID: "relay", Provider: "openai-compatibility", Error: serviceUnavailable, RetryAfter: &published})
+		auth, _ := m.GetByID("relay")
+		got := auth.NextRetryAfter.Sub(before)
+		if got < maxTransientOverloadCooldown-time.Second || got > maxTransientOverloadCooldown+3*time.Second {
+			t.Fatalf("account held back for %v, want about %v", got, maxTransientOverloadCooldown)
+		}
+	})
+	t.Run("account level overload without hint pauses briefly", func(t *testing.T) {
+		m := NewManager(nil, nil, nil)
+		registerAuth(t, m, channelAuth("relay", ""))
+		before := time.Now()
+		m.MarkResult(context.Background(), Result{AuthID: "relay", Provider: "openai-compatibility", Error: serviceUnavailable})
+		auth, _ := m.GetByID("relay")
+		got := auth.NextRetryAfter.Sub(before)
+		if got < transientUpstreamOverloadCooldown-time.Second || got > transientUpstreamOverloadCooldown+3*time.Second {
+			t.Fatalf("account held back for %v, want about %v", got, transientUpstreamOverloadCooldown)
+		}
+	})
+	t.Run("disable cooling overrides published overload retry-after", func(t *testing.T) {
+		m := NewManager(nil, nil, nil)
+		registerAuth(t, m, channelAuth("relay", "true"))
+		overloaded := &Error{HTTPStatus: http.StatusServiceUnavailable, Code: "server_is_overloaded", Message: "overloaded"}
+		failWith(m, "relay", "glm-5", overloaded, nil, &published)
+		assertParkedFor(t, m, "relay", "glm-5", time.Now(), 0)
+		m.MarkResult(context.Background(), Result{AuthID: "relay", Provider: "openai-compatibility", Error: overloaded, RetryAfter: &published})
+		if auth, _ := m.GetByID("relay"); !auth.NextRetryAfter.IsZero() {
+			t.Fatalf("account held back until %v with disable-cooling enabled", auth.NextRetryAfter)
+		}
+	})
+	t.Run("channel disable-cooling false overrides global disable cooling", func(t *testing.T) {
+		setGlobalCoolingDisabled(t, true)
+		m := NewManager(nil, nil, nil)
+		registerAuth(t, m, channelAuth("relay", "false"))
+		before := time.Now()
+		failWith(m, "relay", "glm-5", serviceUnavailable, nil, &published)
+		assertParkedFor(t, m, "relay", "glm-5", before, maxTransientOverloadCooldown)
+	})
+}

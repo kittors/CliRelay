@@ -93,7 +93,10 @@ func (e *KimiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 
-	translated, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	translated, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 
 	// Strip kimi- prefix for upstream API
 	upstreamModel := stripKimiPrefix(execCtx.BaseModel)
@@ -191,7 +194,10 @@ func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 
-	translated, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	translated, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, err
+	}
 
 	// Strip kimi- prefix for upstream API
 	upstreamModel := stripKimiPrefix(execCtx.BaseModel)
@@ -222,7 +228,9 @@ func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 	}
 
 	url := kimiauth.KimiAPIBaseURL + "/v1/chat/completions"
-	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, url, bytes.NewReader(translated))
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
+	httpReq, err := http.NewRequestWithContext(streamCtx, http.MethodPost, url, bytes.NewReader(translated))
 	if err != nil {
 		return nil, err
 	}
@@ -250,6 +258,7 @@ func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 		err = statusErr{code: httpResp.StatusCode, msg: string(b), headers: failureHeaders(httpResp.Header)}
 		return nil, err
 	}
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	out := make(chan cliproxyexecutor.StreamChunk)
 	reporter.setInputContent(string(req.Payload))
 	go func() {
@@ -283,20 +292,23 @@ func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 				out <- cliproxyexecutor.StreamChunk{Payload: []byte(chunks[i])}
 			}
 		}
-		doneChunks := sdktranslator.TranslateStream(
-			execCtx.Context,
-			execCtx.Execution.TargetFormat,
-			execCtx.SourceFormat,
-			req.Model,
-			opts.OriginalRequest,
-			translated,
-			[]byte("[DONE]"),
-			&param,
-		)
-		for i := range doneChunks {
-			out <- cliproxyexecutor.StreamChunk{Payload: []byte(doneChunks[i])}
+		errScan := scanner.Err()
+		if !isUpstreamStreamIdleTimeout(errScan) {
+			doneChunks := sdktranslator.TranslateStream(
+				execCtx.Context,
+				execCtx.Execution.TargetFormat,
+				execCtx.SourceFormat,
+				req.Model,
+				opts.OriginalRequest,
+				translated,
+				[]byte("[DONE]"),
+				&param,
+			)
+			for i := range doneChunks {
+				out <- cliproxyexecutor.StreamChunk{Payload: []byte(doneChunks[i])}
+			}
 		}
-		if errScan := scanner.Err(); errScan != nil {
+		if errScan != nil {
 			recorder.RecordResponseError(errScan)
 			reporter.publishFailure(execCtx.Context)
 			out <- cliproxyexecutor.StreamChunk{Err: errScan}

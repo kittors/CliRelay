@@ -104,8 +104,12 @@ func (h *ProviderKeysHandler) persistProviderSettings(c *gin.Context) bool {
 // stores. The panel updates itself from the latest release and may run against
 // an older backend that silently drops fields it does not know, so it only
 // offers a field listed here.
-func providerListBody(key string, list any) gin.H {
-	return gin.H{key: list, "capabilities": gin.H{"disable-cooling": true}}
+func providerListBody(key string, list any, extraCapabilities ...string) gin.H {
+	capabilities := gin.H{"disable-cooling": true}
+	for _, name := range extraCapabilities {
+		capabilities[name] = true
+	}
+	return gin.H{key: list, "capabilities": capabilities}
 }
 
 // gemini-api-key: []GeminiKey
@@ -319,7 +323,7 @@ func (h *ProviderKeysHandler) DeleteBedrockKey(c *gin.Context) {
 
 // opencode-go-api-key: []OpenCodeGoKey
 func (h *ProviderKeysHandler) GetOpenCodeGoKeys(c *gin.Context) {
-	h.jsonWithRequestVersion(c, settingsstore.RuntimeSettingOpenCodeGoKeys, providerListBody("opencode-go-api-key", providerSettingsService(h, c).OpenCodeGoKeys()))
+	h.jsonWithRequestVersion(c, settingsstore.RuntimeSettingOpenCodeGoKeys, providerListBody("opencode-go-api-key", providerSettingsService(h, c).OpenCodeGoKeys(), "codex-tool-bridge"))
 }
 
 func (h *ProviderKeysHandler) PutOpenCodeGoKeys(c *gin.Context) {
@@ -541,7 +545,7 @@ func (h *ProviderKeysHandler) DeleteOllamaCloudKey(c *gin.Context) {
 
 // openai-compatibility: []OpenAICompatibility
 func (h *ProviderKeysHandler) GetOpenAICompat(c *gin.Context) {
-	h.jsonWithRequestVersion(c, settingsstore.RuntimeSettingOpenAICompatibility, providerListBody("openai-compatibility", providerSettingsService(h, c).OpenAICompatibility()))
+	h.jsonWithRequestVersion(c, settingsstore.RuntimeSettingOpenAICompatibility, providerListBody("openai-compatibility", providerSettingsService(h, c).OpenAICompatibility(), "codex-tool-bridge"))
 }
 
 func (h *ProviderKeysHandler) PutOpenAICompat(c *gin.Context) {

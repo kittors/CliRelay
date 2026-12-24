@@ -117,7 +117,10 @@ func (e *BedrockExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, 
 	defer reporter.trackFailure(execCtx.Context, &err)
 
 	catalogModel := bedrockCatalogModel(mappedModel, baseModel)
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 	body, err = thinking.ApplyThinking(body, bedrockThinkingModel(req.Model, catalogModel), execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
@@ -186,7 +189,10 @@ func (e *BedrockExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.
 	defer reporter.trackFailure(execCtx.Context, &err)
 
 	catalogModel := bedrockCatalogModel(mappedModel, baseModel)
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, err
+	}
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 	body, err = thinking.ApplyThinking(body, bedrockThinkingModel(req.Model, catalogModel), execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
@@ -204,7 +210,11 @@ func (e *BedrockExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.
 	betaTokens := resolveBedrockBetaTokens(opts.Headers.Get("anthropic-beta"), body, mappedModel)
 
 	recorder := execCtx.Recorder()
-	sent, err := e.invokeClaude(execCtx, mappedModel, true, body, betaTokens, plan) //nolint:bodyclose // success body is consumed and closed by the stream goroutine below.
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
+	reqExecCtx := *execCtx
+	reqExecCtx.Context = streamCtx
+	sent, err := e.invokeClaude(&reqExecCtx, mappedModel, true, body, betaTokens, plan) //nolint:bodyclose // success body is consumed and closed by the stream goroutine below.
 	if err != nil {
 		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), err.Error())
 		return nil, err
@@ -216,6 +226,7 @@ func (e *BedrockExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.
 		err = statusErr{code: httpResp.StatusCode, msg: string(sent.errBody), headers: failureHeaders(httpResp.Header)}
 		return nil, err
 	}
+	httpResp.Body = idle.Wrap(httpResp.Body)
 
 	out := make(chan cliproxyexecutor.StreamChunk)
 	reporter.setInputContent(string(req.Payload))

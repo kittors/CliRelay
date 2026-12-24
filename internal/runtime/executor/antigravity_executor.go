@@ -22,9 +22,9 @@ import (
 )
 
 const (
-	antigravityBaseURLDaily        = "https://daily-cloudcode-pa.googleapis.com"
-	antigravitySandboxBaseURLDaily = "https://daily-cloudcode-pa.sandbox.googleapis.com"
-	antigravityBaseURLProd         = "https://cloudcode-pa.googleapis.com"
+	antigravityBaseURLDaily        = antigravityauth.DailyBaseURL
+	antigravitySandboxBaseURLDaily = antigravityauth.SandboxDailyBaseURL
+	antigravityBaseURLProd         = antigravityauth.APIEndpoint
 	antigravityCountTokensPath     = "/v1internal:countTokens"
 	antigravityStreamPath          = "/v1internal:streamGenerateContent"
 	antigravityGeneratePath        = "/v1internal:generateContent"
@@ -175,14 +175,17 @@ attemptLoop:
 		var lastErr error
 
 		for idx, baseURL := range baseURLs {
-			httpReq, requestBody, errReq := e.buildRequest(execCtx.Context, auth, token, execCtx.BaseModel, translated, true, opts.Alt, baseURL, sessionGeneration)
+			streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+			httpReq, requestBody, errReq := e.buildRequest(streamCtx, auth, token, execCtx.BaseModel, translated, true, opts.Alt, baseURL, sessionGeneration)
 			if errReq != nil {
+				idle.Release()
 				err = errReq
 				return nil, err
 			}
 			recorder.RecordRequest(httpReq.URL.String(), httpReq.Method, httpReq.Header.Clone(), requestBody)
 			httpResp, errDo := httpClient.Do(httpReq)
 			if errDo != nil {
+				idle.Release()
 				recorder.RecordResponseError(errDo)
 				if errors.Is(errDo, context.Canceled) || errors.Is(errDo, context.DeadlineExceeded) {
 					return nil, errDo
@@ -205,6 +208,7 @@ attemptLoop:
 				if errClose := httpResp.Body.Close(); errClose != nil {
 					log.Errorf("antigravity executor: close response body error: %v", errClose)
 				}
+				idle.Release()
 				if errRead != nil {
 					recorder.RecordResponseError(errRead)
 					if errors.Is(errRead, context.Canceled) || errors.Is(errRead, context.DeadlineExceeded) {
@@ -226,9 +230,31 @@ attemptLoop:
 					return nil, err
 				}
 				recorder.AppendResponseChunk(bodyBytes)
-				lastStatus = httpResp.StatusCode
-				lastBody = append([]byte(nil), bodyBytes...)
-				lastErr = nil
+				if antigravityShouldRetrySandboxLockdown(httpResp.StatusCode, bodyBytes) {
+					if idx+1 < len(baseURLs) {
+						if lastStatus == 0 && lastErr == nil {
+							lastStatus = httpResp.StatusCode
+							lastBody = append([]byte(nil), bodyBytes...)
+						}
+						log.Debugf("antigravity executor: sandbox lockdown 403 on base url %s, retrying with fallback base url: %s", baseURL, baseURLs[idx+1])
+						continue
+					}
+					if lastErr != nil {
+						err = lastErr
+						return nil, err
+					}
+					if lastStatus != 0 && !antigravityShouldRetrySandboxLockdown(lastStatus, lastBody) {
+						httpResp.StatusCode = lastStatus
+						bodyBytes = lastBody
+					} else {
+						err = statusErr{code: httpResp.StatusCode, msg: string(bodyBytes)}
+						return nil, err
+					}
+				} else {
+					lastStatus = httpResp.StatusCode
+					lastBody = append([]byte(nil), bodyBytes...)
+					lastErr = nil
+				}
 				// A long tool-loop eventually pushes the server-side session past
 				// the 1,048,576-token ceiling, after which every request on that
 				// session id fails 400. Rotate the session id and retry on a fresh
@@ -283,11 +309,13 @@ attemptLoop:
 				return nil, err
 			}
 
+			httpResp.Body = idle.Wrap(httpResp.Body)
 			out := make(chan cliproxyexecutor.StreamChunk)
 			reporter.setInputContent(string(req.Payload))
 			reopener := antigravityReopener{
 				executor:          e,
 				ctx:               execCtx.Context,
+				cfg:               e.cfg,
 				auth:              auth,
 				token:             token,
 				model:             execCtx.BaseModel,
@@ -359,7 +387,9 @@ attemptLoop:
 						translate(geminiTerminalOnly(heldTerminal))
 					}
 
-					translate([]byte("[DONE]"))
+					if !isUpstreamStreamIdleTimeout(errScan) {
+						translate([]byte("[DONE]"))
+					}
 					if errScan != nil {
 						recorder.RecordResponseError(errScan)
 						reporter.publishFailure(execCtx.Context)

@@ -409,16 +409,7 @@ func SetGeminiFunctionResponse(functionResponse string, r ToolResult) string {
 // mimeFromURL guesses an image MIME type from a URL's extension; Gemini
 // requires one on fileData.
 func mimeFromURL(url string) string {
-	path, _, _ := strings.Cut(strings.ToLower(url), "?")
-	switch {
-	case strings.HasSuffix(path, ".jpg"), strings.HasSuffix(path, ".jpeg"):
-		return "image/jpeg"
-	case strings.HasSuffix(path, ".gif"):
-		return "image/gif"
-	case strings.HasSuffix(path, ".webp"):
-		return "image/webp"
-	}
-	return "image/png"
+	return ImageMimeFromURL(url)
 }
 
 func stringJSON(s string) string {

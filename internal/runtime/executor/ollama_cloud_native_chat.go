@@ -75,8 +75,12 @@ func (e *OllamaCloudExecutor) executeNativeChatStream(ctx context.Context, auth 
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
+	reqExecCtx := *execCtx
+	reqExecCtx.Context = streamCtx
 	//nolint:bodyclose // success body is consumed and closed by the stream goroutine below.
-	httpResp, err := e.doNativeChatJSON(execCtx, auth, body, true)
+	httpResp, err := e.doNativeChatJSON(&reqExecCtx, auth, body, true)
 	if err != nil {
 		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), err.Error())
 		return nil, err
@@ -94,6 +98,7 @@ func (e *OllamaCloudExecutor) executeNativeChatStream(ctx context.Context, auth 
 		return nil, err
 	}
 
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	out := make(chan cliproxyexecutor.StreamChunk)
 	reporter.setInputContent(string(req.Payload))
 	go func() {
@@ -145,13 +150,14 @@ func (e *OllamaCloudExecutor) executeNativeChatStream(ctx context.Context, auth 
 				}
 			}
 		}
-		if len(pendingResponsesCompleted) > 0 {
+		errScan := scanner.Err()
+		if len(pendingResponsesCompleted) > 0 && !isUpstreamStreamIdleTimeout(errScan) {
 			if hasUsage {
 				pendingResponsesCompleted = patchResponsesCompletedUsage(pendingResponsesCompleted, lastUsage)
 			}
 			out <- cliproxyexecutor.StreamChunk{Payload: pendingResponsesCompleted}
 		}
-		if errScan := scanner.Err(); errScan != nil {
+		if errScan != nil {
 			recorder.RecordResponseError(errScan)
 			reporter.publishFailure(execCtx.Context)
 			out <- cliproxyexecutor.StreamChunk{Err: errScan}
@@ -170,7 +176,10 @@ func (e *OllamaCloudExecutor) prepareNativeChat(ctx context.Context, auth *clipr
 		TargetFormat:      sdktranslator.FormatOpenAI,
 		TranslateAsStream: stream,
 	})
-	translated, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	translated, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	translated, _ = sjson.SetBytes(translated, "model", execCtx.BaseModel)
 	translated = execCtx.ApplyPayloadConfig(translated, originalTranslated)
 	updated, err := thinking.ApplyThinking(translated, req.Model, execCtx.SourceFormat.String(), sdktranslator.FormatOpenAI.String(), e.Identifier())

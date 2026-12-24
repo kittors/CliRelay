@@ -21,7 +21,7 @@ package registry
 // accepts "disabled" at every level.
 //
 // None of them takes sampling parameters, and the newest of each line (Opus
-// 5.5, Sonnet 5.5, Fable 5.1) also rejects a forced tool_choice; see
+// 5.5, Sonnet 5.5, Fable 5.1/5.2) also rejects a forced tool_choice; see
 // ClaudeRequestRules.
 func latestClaudeModels() []*ModelInfo {
 	return []*ModelInfo{
@@ -76,6 +76,18 @@ func latestClaudeModels() []*ModelInfo {
 			MaxCompletionTokens: 128000,
 			Thinking:            adaptiveClaudeThinking(ClaudeThinkingOffDisabled, ""),
 			ClaudeRequest:       &ClaudeRequestRules{NoSampling: true},
+		},
+		{
+			ID:                  "claude-fable-5-2",
+			Object:              "model",
+			OwnedBy:             "anthropic",
+			Type:                "claude",
+			DisplayName:         "Claude Fable 5.2",
+			Description:         "Claude Fable long-horizon agentic model",
+			ContextLength:       1000000,
+			MaxCompletionTokens: 128000,
+			Thinking:            adaptiveClaudeThinking(ClaudeThinkingAlwaysOn, ""),
+			ClaudeRequest:       &ClaudeRequestRules{NoSampling: true, NoForcedToolChoice: true},
 		},
 		{
 			ID:                  "claude-fable-5-1",

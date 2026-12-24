@@ -97,6 +97,17 @@ cors-allow-origins: []
 trusted-proxies: []
 
 # Management API settings
+# Note: To allow POST /v0/management/api-call to reach internal upstreams
+# (e.g. Ollama, vLLM, LiteLLM), set the process environment variable
+# CLIRELAY_API_CALL_ALLOW to a comma-separated list of hostnames, literal IPs,
+# or CIDRs (empty by default, keeping all private/reserved addresses blocked).
+# System tenant only. Loopback, unspecified, link-local, NAT64 /
+# IPv4-translated prefixes (64:ff9b::/96, 64:ff9b:1::/48, ::ffff:0:0:0/96),
+# and cloud metadata IPs (e.g. 127.0.0.1, ::1, 169.254.169.254, 169.254.170.2,
+# 169.254.170.23, 100.100.100.200, fd00:ec2::254, fd00:ec2::23, fd20:ce::254,
+# fd00:c1::a9fe:a9fe, fd00:a9fe:a9fe::1, fd00:42::42) are unlocked ONLY when
+# listed individually as bare IP literals, never by CIDRs or hostnames.
+# See docs/production-checklist.md for SSRF risks.
 remote-management:
   # Whether to allow remote (non-localhost) management access.
   # When false, only localhost can access management endpoints (a key is still required).
@@ -377,6 +388,11 @@ streaming:
   # requests and image/video submissions wait silently, so a client whose own
   # timeout is shorter than the group's wait counts the wait as a failure.
   # busy-wait-max-waiters: 64
+  # Maximum time in seconds an upstream HTTP stream may go without sending any
+  # bytes (comments and heartbeats count as activity) before the proxy cancels
+  # it and ends the stream with a timeout error. Default: 600 (10 minutes).
+  # Set to 0 to disable. Does not affect the Codex WebSocket 5-minute idle rule.
+  # idle-timeout-seconds: 600
 
 # Gemini API keys
 # gemini-api-key:

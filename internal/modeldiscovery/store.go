@@ -240,11 +240,21 @@ func listSignature(models []*sdkmodelcatalog.ModelInfo) string {
 		if model.Thinking != nil {
 			levels = strings.Join(model.Thinking.Levels, ",")
 		}
+		tiers := make([]string, 0, len(model.ServiceTiers))
+		for _, tier := range model.ServiceTiers {
+			tiers = append(tiers, strings.Join([]string{
+				strings.ToLower(strings.TrimSpace(tier.ID)),
+				strings.TrimSpace(tier.Name),
+				strings.TrimSpace(tier.Description),
+			}, ":"))
+		}
 		parts = append(parts, strings.Join([]string{
 			strings.ToLower(strings.TrimSpace(model.ID)),
 			levels,
 			strconv.Itoa(model.ContextLength),
 			strconv.FormatBool(model.UserDefined),
+			strings.Join(model.AdditionalSpeedTiers, ","),
+			strings.Join(tiers, ","),
 		}, "|"))
 	}
 	sort.Strings(parts)
@@ -260,6 +270,8 @@ func cloneModels(models []*sdkmodelcatalog.ModelInfo) []*sdkmodelcatalog.ModelIn
 		clone := *model
 		clone.SupportedGenerationMethods = append([]string(nil), model.SupportedGenerationMethods...)
 		clone.SupportedParameters = append([]string(nil), model.SupportedParameters...)
+		clone.AdditionalSpeedTiers = append([]string(nil), model.AdditionalSpeedTiers...)
+		clone.ServiceTiers = append([]sdkmodelcatalog.CodexServiceTier(nil), model.ServiceTiers...)
 		if model.Thinking != nil {
 			thinking := *model.Thinking
 			thinking.Levels = append([]string(nil), model.Thinking.Levels...)

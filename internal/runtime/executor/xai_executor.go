@@ -81,9 +81,11 @@ func (e *XAIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req 
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
 	token, _ := xaiCreds(auth)
 	endpoint := strings.TrimSuffix(xaiChatBaseURL(auth), "/") + "/responses"
-	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, endpoint, bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(streamCtx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return resp, err
 	}
@@ -115,6 +117,7 @@ func (e *XAIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req 
 		err = newXAIStatusErr(httpResp.StatusCode, b, httpResp.Header)
 		return resp, err
 	}
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	data, err := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
 	if err != nil {
 		recorder.RecordResponseError(err)
@@ -190,8 +193,10 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 	defer reporter.trackFailure(execCtx.Context, &err)
 
 	token, _ := xaiCreds(auth)
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
 	endpoint := strings.TrimSuffix(xaiChatBaseURL(auth), "/") + "/responses"
-	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, endpoint, bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(streamCtx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -222,6 +227,7 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 		return nil, err
 	}
 
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	out := make(chan cliproxyexecutor.StreamChunk)
 	reporter.setInputContentBytes(req.Payload)
 	go func() {
@@ -235,43 +241,118 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 		scanner.Buffer(nil, streamScannerBuffer)
 		var param any
 		completed := false
-		for scanner.Scan() {
-			line := scanner.Bytes()
-			recorder.AppendResponseChunk(line)
-			reporter.appendOutputChunk(line)
-
-			var terminalErr error
-			if bytes.HasPrefix(line, dataTag) {
-				payload := bytes.TrimSpace(line[len(dataTag):])
-				switch gjson.GetBytes(payload, "type").String() {
-				case "response.completed":
-					completed = true
-					if detail, ok := parseCodexUsage(payload); ok {
-						reporter.publish(execCtx.Context, detail)
+		if execCtx.SourceFormat == sdktranslator.FormatOpenAIResponse {
+			emit := func(eventLines [][]byte) error {
+				if len(eventLines) == 0 {
+					return nil
+				}
+				eventLines = normalizeCodexResponseDoneLines(eventLines)
+				var terminalErr error
+				for _, payload := range codexResponsesSSEPayloads(eventLines) {
+					switch gjson.GetBytes(payload, "type").String() {
+					case "response.completed", "response.incomplete":
+						completed = true
+						if detail, ok := parseCodexUsage(payload); ok {
+							reporter.publish(execCtx.Context, detail)
+						}
+					case "response.failed", "error":
+						terminalErr = codexResponsesFailedStatusErr(payload)
 					}
-				case "response.failed", "error":
-					terminalErr = codexResponsesFailedStatusErr(payload)
+				}
+				var responseFrame bytes.Buffer
+				for _, eventLine := range eventLines {
+					recorder.AppendResponseChunk(eventLine)
+					reporter.appendOutputChunk(eventLine)
+					// The recorder and usage reporter above keep Grok's own line; the
+					// client gets calls back under the namespaces it declared.
+					chunks := sdktranslator.TranslateStream(execCtx.Context, execCtx.Execution.TargetFormat, execCtx.SourceFormat, req.Model, execCtx.OriginalPayload, body, toolNames.restoreSSELine(bytes.Clone(eventLine)), &param)
+					for i := range chunks {
+						responseFrame.WriteString(chunks[i])
+						responseFrame.WriteByte('\n')
+					}
+				}
+				if responseFrame.Len() > 0 {
+					payload := responseFrame.Bytes()
+					if len(eventLines[len(eventLines)-1]) > 0 && eventLines[0][0] != ':' {
+						payload = append(payload, '\n')
+					}
+					out <- cliproxyexecutor.StreamChunk{Payload: payload}
+				}
+				return terminalErr
+			}
+			framer := codexImageSSEFramer{waitForDelimiter: true, skipImageNormalize: true}
+			for scanner.Scan() {
+				lines, frameErr := framer.push(scanner.Bytes())
+				if frameErr != nil {
+					recorder.RecordResponseError(frameErr)
+					reporter.publishFailure(execCtx.Context)
+					out <- cliproxyexecutor.StreamChunk{Err: frameErr}
+					return
+				}
+				if terminalErr := emit(lines); terminalErr != nil {
+					recorder.RecordResponseError(terminalErr)
+					reporter.publishFailure(execCtx.Context)
+					out <- cliproxyexecutor.StreamChunk{Err: terminalErr}
+					return
 				}
 			}
-
-			// The recorder and usage reporter above keep Grok's own line; the
-			// client gets calls back under the namespaces it declared.
-			chunks := sdktranslator.TranslateStream(execCtx.Context, execCtx.Execution.TargetFormat, execCtx.SourceFormat, req.Model, execCtx.OriginalPayload, body, toolNames.restoreSSELine(bytes.Clone(line)), &param)
-			for i := range chunks {
-				out <- cliproxyexecutor.StreamChunk{Payload: []byte(chunks[i])}
+			if errScan := scanner.Err(); errScan != nil {
+				recorder.RecordResponseError(errScan)
+				reporter.publishFailure(execCtx.Context)
+				out <- cliproxyexecutor.StreamChunk{Err: errScan}
+				return
 			}
-			if terminalErr != nil {
+			if frameErr := framer.validateResponsesEvent(); frameErr != nil {
+				recorder.RecordResponseError(frameErr)
+				reporter.publishFailure(execCtx.Context)
+				out <- cliproxyexecutor.StreamChunk{Err: frameErr}
+				return
+			}
+			if terminalErr := emit(framer.finish(false)); terminalErr != nil {
 				recorder.RecordResponseError(terminalErr)
 				reporter.publishFailure(execCtx.Context)
 				out <- cliproxyexecutor.StreamChunk{Err: terminalErr}
 				return
 			}
-		}
-		if errScan := scanner.Err(); errScan != nil {
-			recorder.RecordResponseError(errScan)
-			reporter.publishFailure(execCtx.Context)
-			out <- cliproxyexecutor.StreamChunk{Err: errScan}
-			return
+		} else {
+			for scanner.Scan() {
+				line := scanner.Bytes()
+				recorder.AppendResponseChunk(line)
+				reporter.appendOutputChunk(line)
+
+				var terminalErr error
+				if bytes.HasPrefix(line, dataTag) {
+					payload := bytes.TrimSpace(line[len(dataTag):])
+					switch gjson.GetBytes(payload, "type").String() {
+					case "response.completed":
+						completed = true
+						if detail, ok := parseCodexUsage(payload); ok {
+							reporter.publish(execCtx.Context, detail)
+						}
+					case "response.failed", "error":
+						terminalErr = codexResponsesFailedStatusErr(payload)
+					}
+				}
+
+				// The recorder and usage reporter above keep Grok's own line; the
+				// client gets calls back under the namespaces it declared.
+				chunks := sdktranslator.TranslateStream(execCtx.Context, execCtx.Execution.TargetFormat, execCtx.SourceFormat, req.Model, execCtx.OriginalPayload, body, toolNames.restoreSSELine(bytes.Clone(line)), &param)
+				for i := range chunks {
+					out <- cliproxyexecutor.StreamChunk{Payload: []byte(chunks[i])}
+				}
+				if terminalErr != nil {
+					recorder.RecordResponseError(terminalErr)
+					reporter.publishFailure(execCtx.Context)
+					out <- cliproxyexecutor.StreamChunk{Err: terminalErr}
+					return
+				}
+			}
+			if errScan := scanner.Err(); errScan != nil {
+				recorder.RecordResponseError(errScan)
+				reporter.publishFailure(execCtx.Context)
+				out <- cliproxyexecutor.StreamChunk{Err: errScan}
+				return
+			}
 		}
 		if completed {
 			reporter.ensurePublished(execCtx.Context)
@@ -381,9 +462,11 @@ func (e *XAIExecutor) prepareResponsesRequest(ctx context.Context, auth *cliprox
 		TargetFormat:      sdktranslator.FromString("codex"),
 		TranslateAsStream: stream,
 	})
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 
-	var err error
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), e.Identifier(), e.Identifier())
 	if err != nil {
 		return nil, nil, nil, err
@@ -395,6 +478,9 @@ func (e *XAIExecutor) prepareResponsesRequest(ctx context.Context, auth *cliprox
 	body = stripXAIUnsupportedWebSearchOptions(body)
 	// After flattening, so namespace children and lifted Lite tools are checked too.
 	body = normalizeXAIToolParameterRoots(body)
+	// Replayed reasoning must reach xAI exactly as it issued it; a null member is
+	// what turns a valid compaction blob into an undecodable one.
+	body = sanitizeXAIReasoningInputItems(body)
 	sets := map[string][]byte{
 		"stream": util.JSONBool(stream),
 	}

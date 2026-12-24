@@ -86,30 +86,61 @@ func repairMediaGenerationModelConfigRows(db *sql.DB) {
 	if db == nil {
 		return
 	}
-	now := nowRFC3339()
-	for _, row := range defaultModelConfigRows() {
+	defaults := defaultModelConfigRows()
+	targets := make([]ModelConfigRow, 0)
+	for _, row := range defaults {
 		if !isMediaGenerationModel(row.ModelID) {
 			continue
 		}
-		_, err := db.Exec(
-			`UPDATE model_configs
+		targets = append(targets, row)
+	}
+	if len(targets) == 0 {
+		return
+	}
+	now := nowRFC3339()
+	// 9 bind parameters per model (4 CASE expressions * 2 + 1 IN) + 1 updated_at.
+	batchSize := (maxBatchParams - 1) / 9
+	for start := 0; start < len(targets); start += batchSize {
+		end := start + batchSize
+		if end > len(targets) {
+			end = len(targets)
+		}
+		batch := targets[start:end]
+		inPairs := make([]caseStringPair, 0, len(batch))
+		outPairs := make([]caseStringPair, 0, len(batch))
+		ownerPairs := make([]caseStringPair, 0, len(batch))
+		namePairs := make([]caseStringPair, 0, len(batch))
+		ids := make([]any, 0, len(batch))
+		for _, row := range batch {
+			inPairs = append(inPairs, caseStringPair{modelID: row.ModelID, value: encodeModelModalities(row.InputModalities)})
+			outPairs = append(outPairs, caseStringPair{modelID: row.ModelID, value: encodeModelModalities(row.OutputModalities)})
+			ownerPairs = append(ownerPairs, caseStringPair{modelID: row.ModelID, value: row.OwnedBy})
+			namePairs = append(namePairs, caseStringPair{modelID: row.ModelID, value: row.DisplayName})
+			ids = append(ids, row.ModelID)
+		}
+		inSQL, inArgs := buildStringCaseSQL("input_modalities", inPairs)
+		outSQL, outArgs := buildStringCaseSQL("output_modalities", outPairs)
+		ownerSQL, ownerArgs := buildStringCaseSQL("owned_by", ownerPairs)
+		nameSQL, nameArgs := buildStringCaseSQL("display_name", namePairs)
+
+		query := `UPDATE model_configs
 			 SET source = 'seed',
 			     pricing_mode = 'call',
-			     input_modalities = ?,
-			     output_modalities = ?,
-			     owned_by = CASE WHEN owned_by = '' THEN ? ELSE owned_by END,
-			     display_name = CASE WHEN display_name = '' THEN ? ELSE display_name END,
+			     input_modalities = ` + inSQL + `,
+			     output_modalities = ` + outSQL + `,
+			     owned_by = CASE WHEN owned_by = '' THEN ` + ownerSQL + ` ELSE owned_by END,
+			     display_name = CASE WHEN display_name = '' THEN ` + nameSQL + ` ELSE display_name END,
 			     updated_at = ?
-			 WHERE model_id = ? AND source = 'legacy-pricing'`,
-			encodeModelModalities(row.InputModalities),
-			encodeModelModalities(row.OutputModalities),
-			row.OwnedBy,
-			row.DisplayName,
-			now,
-			row.ModelID,
-		)
-		if err != nil {
-			log.Warnf("sqlite/modelconfig: repair media model config %s: %v", row.ModelID, err)
+			 WHERE source = 'legacy-pricing' AND model_id IN (` + buildPlaceholders(len(batch)) + `)`
+		args := make([]any, 0, len(batch)*9+1)
+		args = append(args, inArgs...)
+		args = append(args, outArgs...)
+		args = append(args, ownerArgs...)
+		args = append(args, nameArgs...)
+		args = append(args, now)
+		args = append(args, ids...)
+		if _, err := db.Exec(query, args...); err != nil {
+			log.Warnf("sqlite/modelconfig: repair media model config batch [%d:%d]: %v", start, end, err)
 		}
 	}
 }

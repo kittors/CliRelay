@@ -241,26 +241,74 @@ func convertGeminiRequestToClaudeReference(modelName string, inputRawJSON []byte
 						return true
 					}
 
-					// Image content (inline_data) conversion to Claude Code format
-					if inlineData := part.Get("inline_data"); inlineData.Exists() {
-						imageContent := `{"type":"image","source":{"type":"base64","media_type":"","data":""}}`
-						if mimeType := inlineData.Get("mime_type"); mimeType.Exists() {
-							imageContent, _ = sjson.Set(imageContent, "source.media_type", mimeType.String())
+					// Inline media (inline_data / inlineData) conversion to Claude format
+					inlineData := part.Get("inline_data")
+					mimeKey := "mime_type"
+					if !inlineData.Exists() {
+						inlineData = part.Get("inlineData")
+						mimeKey = "mimeType"
+					}
+					if inlineData.Exists() {
+						mimeType := inlineData.Get(mimeKey).String()
+						if mimeType == "" {
+							mimeType = inlineData.Get("mime_type").String()
 						}
-						if data := inlineData.Get("data"); data.Exists() {
-							imageContent, _ = sjson.Set(imageContent, "source.data", data.String())
+						if mimeType == "" {
+							mimeType = inlineData.Get("mimeType").String()
 						}
-						msg, _ = sjson.SetRaw(msg, "content.-1", imageContent)
+						data := inlineData.Get("data").String()
+						blockType := "image"
+						if strings.EqualFold(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]), "application/pdf") {
+							blockType = "document"
+						}
+						mediaContent := `{"type":"","source":{"type":"base64","media_type":"","data":""}}`
+						mediaContent, _ = sjson.Set(mediaContent, "type", blockType)
+						if mimeType != "" {
+							mediaContent, _ = sjson.Set(mediaContent, "source.media_type", mimeType)
+						}
+						if data != "" {
+							mediaContent, _ = sjson.Set(mediaContent, "source.data", data)
+						}
+						msg, _ = sjson.SetRaw(msg, "content.-1", mediaContent)
 						return true
 					}
 
 					// File data conversion to text content with file info
-					if fileData := part.Get("file_data"); fileData.Exists() {
-						// For file data, we'll convert to text content with file info
+					fileData := part.Get("file_data")
+					fileURIKey := "file_uri"
+					fileMimeKey := "mime_type"
+					if !fileData.Exists() {
+						fileData = part.Get("fileData")
+						fileURIKey = "fileUri"
+						fileMimeKey = "mimeType"
+					}
+					if fileData.Exists() {
+						fileURI := strings.TrimSpace(fileData.Get(fileURIKey).String())
+						if fileURI == "" {
+							fileURI = strings.TrimSpace(fileData.Get("file_uri").String())
+						}
+						if fileURI == "" {
+							fileURI = strings.TrimSpace(fileData.Get("fileUri").String())
+						}
+						mimeType := fileData.Get(fileMimeKey).String()
+						if mimeType == "" {
+							mimeType = fileData.Get("mime_type").String()
+						}
+						if mimeType == "" {
+							mimeType = fileData.Get("mimeType").String()
+						}
+						baseMime := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
+						if translatorcommon.IsRemoteImageURL(fileURI) && (baseMime == "" || strings.HasPrefix(baseMime, "image/")) {
+							imageContent := `{"type":"image","source":{"type":"url","url":""}}`
+							imageContent, _ = sjson.Set(imageContent, "source.url", fileURI)
+							msg, _ = sjson.SetRaw(msg, "content.-1", imageContent)
+							return true
+						}
+						// For non-image or non-http file data, preserve existing text summary.
 						textContent := `{"type":"text","text":""}`
-						fileInfo := "File: " + fileData.Get("file_uri").String()
-						if mimeType := fileData.Get("mime_type"); mimeType.Exists() {
-							fileInfo += " (Type: " + mimeType.String() + ")"
+						fileInfo := "File: " + fileURI
+						if mimeType != "" {
+							fileInfo += " (Type: " + mimeType + ")"
 						}
 						textContent, _ = sjson.Set(textContent, "text", fileInfo)
 						msg, _ = sjson.SetRaw(msg, "content.-1", textContent)
@@ -280,13 +328,19 @@ func convertGeminiRequestToClaudeReference(modelName string, inputRawJSON []byte
 		})
 	}
 
+	tcSpec, _ := translatorcommon.ParseGeminiToolConfig(root)
+
 	// Tools mapping: Gemini functionDeclarations -> Claude Code tools
+	hasAnthropicTools := false
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
 		var anthropicTools []interface{}
 
 		tools.ForEach(func(_, tool gjson.Result) bool {
 			if funcDecls := tool.Get("functionDeclarations"); funcDecls.Exists() && funcDecls.IsArray() {
 				funcDecls.ForEach(func(_, funcDecl gjson.Result) bool {
+					if !tcSpec.AllowsTool(funcDecl.Get("name").String()) {
+						return true
+					}
 					anthropicTool := `{"name":"","description":"","input_schema":{}}`
 
 					if name := funcDecl.Get("name"); name.Exists() {
@@ -318,23 +372,13 @@ func convertGeminiRequestToClaudeReference(modelName string, inputRawJSON []byte
 
 		if len(anthropicTools) > 0 {
 			out, _ = sjson.Set(out, "tools", anthropicTools)
+			hasAnthropicTools = true
 		}
 	}
 
 	// Tool config mapping from Gemini format to Claude Code format
-	if toolConfig := root.Get("tool_config"); toolConfig.Exists() {
-		if funcCalling := toolConfig.Get("function_calling_config"); funcCalling.Exists() {
-			if mode := funcCalling.Get("mode"); mode.Exists() {
-				switch mode.String() {
-				case "AUTO":
-					out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"auto"}`)
-				case "NONE":
-					out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"none"}`)
-				case "ANY":
-					out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"any"}`)
-				}
-			}
-		}
+	if tcJSON := translatorcommon.ClaudeToolChoiceJSON(tcSpec, false, hasAnthropicTools); tcJSON != "" {
+		out, _ = sjson.SetRaw(out, "tool_choice", tcJSON)
 	}
 
 	// Stream setting configuration

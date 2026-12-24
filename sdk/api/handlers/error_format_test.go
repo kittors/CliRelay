@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -206,5 +207,52 @@ func TestResponsesStreamErrorChunkMarksContextErrors(t *testing.T) {
 	chunk = BuildOpenAIResponsesStreamErrorChunk(429, codexUsageLimitError, 0)
 	if got := gjson.GetBytes(chunk, "code").String(); got == "context_length_exceeded" {
 		t.Fatalf("a usage limit was marked as a context error: %s", chunk)
+	}
+}
+
+func TestFormatErrorBodySandboxLockdownIsPermissionError(t *testing.T) {
+	const sandboxHTML = `<html><body><h1>ÜberProxy: Error 403</h1><p>Error Code 69:</p><p>Access to this sandbox service has been restricted to Google-internal users under Sandbox Service Lockdown.</p></body></html>`
+
+	status, body := FormatErrorBody(ErrorFormatOpenAI, http.StatusForbidden, sandboxHTML)
+	if status != http.StatusForbidden {
+		t.Fatalf("OpenAI status = %d, want 403", status)
+	}
+	if gotType := gjson.GetBytes(body, "error.type").String(); gotType != "permission_error" {
+		t.Fatalf("OpenAI error.type = %q, want permission_error: %s", gotType, body)
+	}
+	if gotCode := gjson.GetBytes(body, "error.code").String(); gotCode == "insufficient_quota" || gotCode == "" {
+		t.Fatalf("OpenAI error.code = %q, must be a permission code, not insufficient_quota: %s", gotCode, body)
+	}
+	if !strings.Contains(gjson.GetBytes(body, "error.message").String(), "Sandbox Service Lockdown") {
+		t.Fatalf("OpenAI message lost upstream text: %s", body)
+	}
+
+	status, body = FormatErrorBody(ErrorFormatClaude, http.StatusForbidden, sandboxHTML)
+	if status != http.StatusForbidden || gjson.GetBytes(body, "error.type").String() != "permission_error" {
+		t.Fatalf("Claude formatted = %d %s", status, body)
+	}
+	if !strings.Contains(gjson.GetBytes(body, "error.message").String(), "Error Code 69") {
+		t.Fatalf("Claude message lost upstream text: %s", body)
+	}
+
+	status, body = FormatErrorBody(ErrorFormatGemini, http.StatusForbidden, sandboxHTML)
+	if status != http.StatusForbidden || gjson.GetBytes(body, "error.status").String() != "PERMISSION_DENIED" {
+		t.Fatalf("Gemini formatted = %d %s", status, body)
+	}
+
+	raw := BuildErrorResponseBody(http.StatusForbidden, sandboxHTML)
+	if gjson.GetBytes(raw, "error.type").String() != "permission_error" || gjson.GetBytes(raw, "error.code").String() == "insufficient_quota" {
+		t.Fatalf("BuildErrorResponseBody = %s, want permission error without insufficient_quota", raw)
+	}
+
+	chunk := BuildOpenAIResponsesStreamErrorChunk(http.StatusForbidden, sandboxHTML, 2)
+	if gjson.GetBytes(chunk, "code").String() == "insufficient_quota" {
+		t.Fatalf("BuildOpenAIResponsesStreamErrorChunk = %s, must not be insufficient_quota", chunk)
+	}
+
+	// Genuine quota errors keep insufficient_quota.
+	status, body = FormatErrorBody(ErrorFormatOpenAI, http.StatusForbidden, openAIUpstreamError)
+	if status != http.StatusForbidden || gjson.GetBytes(body, "error.code").String() != "insufficient_quota" {
+		t.Fatalf("genuine quota 403 = %d %s, want insufficient_quota", status, body)
 	}
 }

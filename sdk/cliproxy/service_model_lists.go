@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	sdkmodelcatalog "github.com/router-for-me/CLIProxyAPI/v6/sdk/modelcatalog"
 	serviceapp "github.com/router-for-me/CLIProxyAPI/v6/sdkbridge/service"
 	log "github.com/sirupsen/logrus"
 )
@@ -297,6 +298,8 @@ func cloneModelInfos(models []*ModelInfo) []*ModelInfo {
 		clone := *model
 		clone.SupportedGenerationMethods = append([]string(nil), model.SupportedGenerationMethods...)
 		clone.SupportedParameters = append([]string(nil), model.SupportedParameters...)
+		clone.AdditionalSpeedTiers = append([]string(nil), model.AdditionalSpeedTiers...)
+		clone.ServiceTiers = append([]sdkmodelcatalog.CodexServiceTier(nil), model.ServiceTiers...)
 		if model.Thinking != nil {
 			thinking := *model.Thinking
 			thinking.Levels = append([]string(nil), model.Thinking.Levels...)

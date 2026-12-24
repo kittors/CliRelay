@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/api/bodyutil"
+	managementusagelogs "github.com/router-for-me/CLIProxyAPI/v6/internal/management/usagelogs"
 )
 
 const publicLookupBodyLimit int64 = 8 << 10
@@ -116,7 +117,7 @@ func readPublicLookupRequest(c *gin.Context) (publicLookupRequest, int, string) 
 	req.ModelsEmpty = req.ModelsEmpty || queryBool(c, "models_empty")
 	req.ChannelsEmpty = req.ChannelsEmpty || queryBool(c, "channels_empty")
 	req.StatusesEmpty = req.StatusesEmpty || queryBool(c, "statuses_empty")
-	req.Part = normalizeLogContentPartValue(req.Part)
+	req.Part = managementusagelogs.NormalizePublicLogContentPartValue(req.Part)
 	req.Format = normalizeLogContentFormatValue(req.Format)
 
 	return req, 0, ""

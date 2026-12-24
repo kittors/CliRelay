@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/misc"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v6/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/translator/gemini/common"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
@@ -179,31 +178,32 @@ func convertOpenAIRequestToAntigravityReference(modelName string, inputRawJSON [
 							}
 							p++
 						case "image_url":
-							imageURL := item.Get("image_url.url").String()
-							if len(imageURL) > 5 {
-								pieces := strings.SplitN(imageURL[5:], ";", 2)
-								if len(pieces) == 2 && len(pieces[1]) > 7 {
-									mime := pieces[0]
-									data := pieces[1][7:]
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mimeType", mime)
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".thoughtSignature", geminiCLIFunctionThoughtSignature)
-									p++
-								}
+							imageURL := translatorcommon.ExtractImageURL(item.Get("image_url"))
+							if mime, data, ok := translatorcommon.ParseDataURL(imageURL); ok && mime != "" && data != "" {
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mimeType", mime)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".thoughtSignature", geminiCLIFunctionThoughtSignature)
+								p++
+							} else if translatorcommon.IsRemoteImageURL(imageURL) {
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".fileData.mimeType", translatorcommon.ImageMimeFromURL(imageURL))
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".fileData.fileUri", imageURL)
+								p++
 							}
 						case "file":
 							filename := item.Get("file.filename").String()
 							fileData := item.Get("file.file_data").String()
-							ext := ""
-							if sp := strings.Split(filename, "."); len(sp) > 1 {
-								ext = sp[len(sp)-1]
-							}
-							if mimeType, ok := misc.MimeTypes[ext]; ok {
+							if mimeType, data, ok := translatorcommon.ResolveFileData(fileData, filename); ok {
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mimeType", mimeType)
-								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", fileData)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
 								p++
-							} else {
-								log.Warnf("Unknown file name extension '%s' in user message, skip", ext)
+							}
+						case "input_audio":
+							audio := item.Get("input_audio")
+							data := strings.TrimSpace(audio.Get("data").String())
+							if mimeType, ok := translatorcommon.AudioMimeFromFormat(audio.Get("format").String()); ok && data != "" {
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mimeType", mimeType)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
+								p++
 							}
 						}
 					}
@@ -226,18 +226,17 @@ func convertOpenAIRequestToAntigravityReference(modelName string, inputRawJSON [
 							}
 							p++
 						case "image_url":
-							// If the assistant returned an inline data URL, preserve it for history fidelity.
-							imageURL := item.Get("image_url.url").String()
-							if len(imageURL) > 5 { // expect data:...
-								pieces := strings.SplitN(imageURL[5:], ";", 2)
-								if len(pieces) == 2 && len(pieces[1]) > 7 {
-									mime := pieces[0]
-									data := pieces[1][7:]
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mimeType", mime)
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".thoughtSignature", geminiCLIFunctionThoughtSignature)
-									p++
-								}
+							// Preserve inline data URLs and remote http(s) URLs for history fidelity.
+							imageURL := translatorcommon.ExtractImageURL(item.Get("image_url"))
+							if mime, data, ok := translatorcommon.ParseDataURL(imageURL); ok && mime != "" && data != "" {
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mimeType", mime)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".thoughtSignature", geminiCLIFunctionThoughtSignature)
+								p++
+							} else if translatorcommon.IsRemoteImageURL(imageURL) {
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".fileData.mimeType", translatorcommon.ImageMimeFromURL(imageURL))
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".fileData.fileUri", imageURL)
+								p++
 							}
 						}
 					}
@@ -311,6 +310,7 @@ func convertOpenAIRequestToAntigravityReference(modelName string, inputRawJSON [
 	// tools -> request.tools[].functionDeclarations + request.tools[].googleSearch/codeExecution/urlContext passthrough
 	tools := gjson.GetBytes(rawJSON, "tools")
 	if tools.IsArray() && len(tools.Array()) > 0 {
+		tcSpec := translatorcommon.ParseOpenAIToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))
 		functionToolNode := []byte(`{}`)
 		hasFunction := false
 		googleSearchNodes := make([][]byte, 0)
@@ -320,6 +320,9 @@ func convertOpenAIRequestToAntigravityReference(modelName string, inputRawJSON [
 			if t.Get("type").String() == "function" {
 				fn := t.Get("function")
 				if fn.Exists() && fn.IsObject() {
+					if !tcSpec.AllowsTool(fn.Get("name").String()) {
+						continue
+					}
 					fnRaw := fn.Raw
 					if fn.Get("parameters").Exists() {
 						renamed, errRename := util.RenameKey(fnRaw, "parameters", "parametersJsonSchema")
@@ -411,6 +414,11 @@ func convertOpenAIRequestToAntigravityReference(modelName string, inputRawJSON [
 				toolsNode, _ = sjson.SetRawBytes(toolsNode, "-1", urlNode)
 			}
 			out, _ = sjson.SetRawBytes(out, "request.tools", toolsNode)
+			if hasFunction {
+				if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+					out, _ = sjson.SetRawBytes(out, "request.toolConfig.functionCallingConfig", []byte(fcJSON))
+				}
+			}
 		}
 	}
 

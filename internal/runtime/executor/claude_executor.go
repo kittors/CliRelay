@@ -103,7 +103,10 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	})
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
@@ -156,7 +159,17 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	applyClaudeHeaders(httpReq, auth, apiKey, false, extraBetas, e.cfg, claudeFP, claudeFPEnabled, claudeFPSessionID)
 	recorder := execCtx.Recorder()
 
-	sent, err := e.sendClaudeMessages(execCtx, httpReq, body, toUpstream, plan)
+	var idle streamIdleAttempt
+	reqExecCtx := execCtx
+	if stream {
+		var streamCtx context.Context
+		streamCtx, idle = newStreamIdleAttempt(execCtx.Context, e.cfg)
+		defer idle.Release()
+		copied := *execCtx
+		copied.Context = streamCtx
+		reqExecCtx = &copied
+	}
+	sent, err := e.sendClaudeMessages(reqExecCtx, httpReq, body, toUpstream, plan)
 	if err != nil {
 		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), err.Error())
 		return resp, err
@@ -169,6 +182,9 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), string(b))
 		err = statusErr{code: httpResp.StatusCode, msg: string(b), headers: httpResp.Header.Clone()}
 		return resp, err
+	}
+	if stream {
+		httpResp.Body = idle.Wrap(httpResp.Body)
 	}
 	decodedBody, err := decodeResponseBody(httpResp.Body, httpResp.Header.Get("Content-Encoding"))
 	if err != nil {
@@ -235,7 +251,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	})
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, err
+	}
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
@@ -288,7 +307,11 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	applyClaudeHeaders(httpReq, auth, apiKey, true, extraBetas, e.cfg, claudeFP, claudeFPEnabled, claudeFPSessionID)
 	recorder := execCtx.Recorder()
 
-	sent, err := e.sendClaudeMessages(execCtx, httpReq, body, toUpstream, plan)
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
+	reqExecCtx := *execCtx
+	reqExecCtx.Context = streamCtx
+	sent, err := e.sendClaudeMessages(&reqExecCtx, httpReq, body, toUpstream, plan)
 	if err != nil {
 		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), err.Error())
 		return nil, err
@@ -302,6 +325,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		err = statusErr{code: httpResp.StatusCode, msg: string(b), headers: httpResp.Header.Clone()}
 		return nil, err
 	}
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	decodedBody, err := decodeResponseBody(httpResp.Body, httpResp.Header.Get("Content-Encoding"))
 	if err != nil {
 		recorder.RecordResponseError(err)
@@ -401,12 +425,15 @@ func (e *ClaudeExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Aut
 		TargetFormat:      to,
 		TranslateAsStream: stream,
 	})
-	body, _ := execCtx.TranslateRequestPair(req.Payload)
+	body, _, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return cliproxyexecutor.Response{}, err
+	}
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 
 	// count_tokens validates thinking, sampling and tool_choice the way
 	// /v1/messages does, so the body gets the same shaping as Execute.
-	body, err := thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
+	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}

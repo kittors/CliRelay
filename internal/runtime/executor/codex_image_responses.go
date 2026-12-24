@@ -44,8 +44,10 @@ func (e *CodexExecutor) executeCodexImageViaResponses(
 	recorder := execCtx.Recorder()
 	var lastErr error
 	for attempt := 1; attempt <= codexImageResponsesMaxTries; attempt++ {
-		httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, url, bytes.NewReader(body))
+		streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+		httpReq, err := http.NewRequestWithContext(streamCtx, http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
+			idle.Release()
 			return nil, nil, err
 		}
 		httpReq = httpReq.WithContext(withCodexRequestModel(httpReq.Context(), e.resolveCodexImageBaseModel()))
@@ -53,6 +55,7 @@ func (e *CodexExecutor) executeCodexImageViaResponses(
 
 		httpResp, err := e.doCodexResponses(execCtx, recorder, httpReq, body)
 		if err != nil {
+			idle.Release()
 			recorder.RecordResponseError(err)
 			return nil, nil, err
 		}
@@ -60,13 +63,16 @@ func (e *CodexExecutor) executeCodexImageViaResponses(
 		if httpResp.StatusCode < http.StatusOK || httpResp.StatusCode >= http.StatusMultipleChoices {
 			upstreamBody := readUpstreamErrorBody(e.Identifier(), httpResp.Body)
 			_ = httpResp.Body.Close()
+			idle.Release()
 			recorder.AppendResponseChunk(upstreamBody)
 			return nil, nil, newCodexStatusErr(httpResp.StatusCode, upstreamBody, httpResp.Header)
 		}
 
+		httpResp.Body = idle.Wrap(httpResp.Body)
 		rawBody, err := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
 		responseHeaders := httpResp.Header.Clone()
 		_ = httpResp.Body.Close()
+		idle.Release()
 		if err != nil {
 			recorder.RecordResponseError(err)
 			return nil, nil, err
@@ -313,7 +319,45 @@ func codexResponsesFailedStatusErr(payload []byte) statusErr {
 	if retryAfter := codexImageResponsesRetryAfter(message); retryAfter > 0 {
 		err.retryAfter = &retryAfter
 	}
+	// An overloaded fleet states its own wait in the event's headers object,
+	// not in the HTTP response, so it has to be read from the payload.
+	if retryAfter := codexResponsesRetryAfterHint(payload); retryAfter > 0 {
+		err.retryAfter = &retryAfter
+	}
 	return err
+}
+
+// codexResponsesRetryAfterHint reads the wait a Codex error event carries in its
+// own headers object, in seconds or milliseconds.
+func codexResponsesRetryAfterHint(payload []byte) time.Duration {
+	if len(payload) == 0 {
+		return 0
+	}
+	for _, path := range []string{
+		"response.error.headers.retry-after-ms", "response.error.headers.retry_after_ms",
+		"error.headers.retry-after-ms", "error.headers.retry_after_ms",
+		"headers.retry-after-ms", "headers.retry_after_ms",
+	} {
+		if ms := gjson.GetBytes(payload, path); ms.Exists() {
+			if value := ms.Float(); value > 0 {
+				return time.Duration(value) * time.Millisecond
+			}
+		}
+	}
+	for _, path := range []string{
+		"response.error.headers.retry-after", "response.error.headers.retry_after",
+		"error.headers.retry-after", "error.headers.retry_after",
+		"headers.retry-after", "headers.retry_after",
+	} {
+		raw := gjson.GetBytes(payload, path)
+		if !raw.Exists() {
+			continue
+		}
+		if value := raw.Float(); value > 0 {
+			return time.Duration(value * float64(time.Second))
+		}
+	}
+	return 0
 }
 
 func codexResponsesFailedField(payload []byte, paths ...string) string {
@@ -338,6 +382,10 @@ func codexResponsesFailedHTTPStatus(code string, errType string) int {
 		return http.StatusForbidden
 	case strings.Contains(lower, "timeout"):
 		return http.StatusRequestTimeout
+	case strings.Contains(lower, "overloaded"), strings.Contains(lower, "service_unavailable"):
+		// Capacity, not a broken request: 503 tells the client to back off
+		// rather than to change what it sent.
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusBadGateway
 	}

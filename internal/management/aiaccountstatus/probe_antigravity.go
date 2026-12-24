@@ -25,13 +25,9 @@ import (
 // actually had.
 const antigravityProbeUserAgent = antigravityauth.ClientUserAgent
 
-// antigravityHosts is ordered sandbox-first. The sandbox host is the one that
-// stays reachable when the production host is shedding load with 429s.
-var antigravityHosts = []string{
-	"https://daily-cloudcode-pa.sandbox.googleapis.com",
-	"https://daily-cloudcode-pa.googleapis.com",
-	"https://cloudcode-pa.googleapis.com",
-}
+// antigravityHosts shares the executor's default order: daily first, sandbox
+// last as a fallback for daily 429 throttling, excluding prod.
+var antigravityHosts = antigravityauth.DefaultBaseURLFallbackOrder()
 
 const (
 	antigravityQuotaSummaryPath = "/v1internal:retrieveUserQuotaSummary"
@@ -223,6 +219,9 @@ func fetchAntigravityQuotaSummary(ctx context.Context, svc *managementapitools.S
 	for _, host := range antigravityHosts {
 		body, status, err := antigravityPost(ctx, svc, auth, host+antigravityQuotaSummaryPath, projectID)
 		if err != nil {
+			if coreauth.IsSandboxLockdown(status, err.Error()) {
+				continue
+			}
 			// A 4xx other than 429 means every host will answer the same way.
 			if status >= 400 && status < 500 && status != 429 {
 				return nil
@@ -239,8 +238,11 @@ func fetchAntigravityQuotaSummary(ctx context.Context, svc *managementapitools.S
 func fetchAntigravityModelQuotas(ctx context.Context, svc *managementapitools.Service, auth *coreauth.Auth, projectID string) ([]usage.QuotaWindowDTO, error) {
 	var lastErr error
 	for _, host := range antigravityHosts {
-		body, _, err := antigravityPost(ctx, svc, auth, host+antigravityModelsPath, projectID)
+		body, status, err := antigravityPost(ctx, svc, auth, host+antigravityModelsPath, projectID)
 		if err != nil {
+			if coreauth.IsSandboxLockdown(status, err.Error()) && lastErr != nil {
+				continue
+			}
 			lastErr = err
 			continue
 		}
@@ -278,7 +280,7 @@ func antigravityPost(ctx context.Context, svc *managementapitools.Service, auth 
 			return body, status, nil
 		}
 		lastBody, lastStatus, lastErr = body, status, err
-		if status != 403 {
+		if status != 403 || coreauth.IsSandboxLockdown(status, err.Error()) {
 			break
 		}
 	}

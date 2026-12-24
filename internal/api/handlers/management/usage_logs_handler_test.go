@@ -1767,7 +1767,7 @@ func TestGetPublicUsageLogs_ReturnsCurrentAPIKeyName(t *testing.T) {
 	}
 }
 
-func TestGetPublicUsageLogs_ReturnsChannelNameWithoutSensitiveFields(t *testing.T) {
+func TestGetPublicUsageLogs_HidesChannelNameAndSensitiveFields(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	tmpDir := t.TempDir()
@@ -1835,7 +1835,12 @@ func TestGetPublicUsageLogs_ReturnsChannelNameWithoutSensitiveFields(t *testing.
 			Source      string `json:"source"`
 			AuthIndex   string `json:"auth_index"`
 			ChannelName string `json:"channel_name"`
+			Provider    string `json:"provider"`
 		} `json:"items"`
+		Filters struct {
+			Channels       []string `json:"channels"`
+			ChannelOptions []any    `json:"channel_options"`
+		} `json:"filters"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
@@ -1844,20 +1849,32 @@ func TestGetPublicUsageLogs_ReturnsChannelNameWithoutSensitiveFields(t *testing.
 		t.Fatalf("expected 1 item, got %d", len(payload.Items))
 	}
 	item := payload.Items[0]
-	if item.ChannelName != "Codex 主渠道" {
-		t.Fatalf("channel_name = %q, want Codex 主渠道", item.ChannelName)
+	if item.ChannelName != "" {
+		t.Fatalf("channel_name = %q, want empty", item.ChannelName)
+	}
+	if item.Provider != "codex" {
+		t.Fatalf("provider = %q, want codex (inferred before scrubbing channel_name)", item.Provider)
+	}
+	if payload.Filters.Channels == nil || len(payload.Filters.Channels) != 0 {
+		t.Fatalf("filters.channels = %#v, want empty slice", payload.Filters.Channels)
+	}
+	if payload.Filters.ChannelOptions == nil || len(payload.Filters.ChannelOptions) != 0 {
+		t.Fatalf("filters.channel_options = %#v, want empty slice", payload.Filters.ChannelOptions)
 	}
 	// api_key_name is non-secret and needed so multi-key portal users can tell keys apart.
-	// Raw api_key / source / auth_index must still be scrubbed.
+	// Raw api_key / source / auth_index / channel_name must be scrubbed.
 	if item.APIKey != "" || item.Source != "" || item.AuthIndex != "" {
 		t.Fatalf("sensitive fields not scrubbed: %+v", item)
 	}
-	if strings.Contains(rec.Body.String(), "public-lookup-session") {
-		t.Fatalf("public rows carry the client session id: %s", rec.Body.String())
+	rawBody := rec.Body.String()
+	for _, leaked := range []string{"Codex 主渠道", "owner@example.com", "public-lookup-session"} {
+		if strings.Contains(rawBody, leaked) {
+			t.Fatalf("public rows leaked %q: %s", leaked, rawBody)
+		}
 	}
 }
 
-func TestGetPublicUsageLogs_FiltersByDisplayedChannelName(t *testing.T) {
+func TestGetPublicUsageLogs_IgnoresChannelFilterAndHidesChannelFacets(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	tmpDir := t.TempDir()
@@ -1897,7 +1914,7 @@ func TestGetPublicUsageLogs_FiltersByDisplayedChannelName(t *testing.T) {
 		authManager: manager,
 	}
 
-	body := []byte(`{"api_key":"sk-test","days":7,"page":1,"size":50,"channels":["Codex 主渠道"],"statuses":["success"]}`)
+	body := []byte(`{"api_key":"sk-test","days":7,"page":1,"size":50,"channels":["Codex 主渠道"],"channels_empty":true,"statuses":["success"]}`)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/public/usage/logs", bytes.NewReader(body))
@@ -1912,23 +1929,120 @@ func TestGetPublicUsageLogs_FiltersByDisplayedChannelName(t *testing.T) {
 	var payload struct {
 		Items []struct {
 			ChannelName string `json:"channel_name"`
+			Provider    string `json:"provider"`
 		} `json:"items"`
 		Filters struct {
-			Channels []string `json:"channels"`
-			Statuses []string `json:"statuses"`
+			Channels       []string `json:"channels"`
+			ChannelOptions []any    `json:"channel_options"`
+			Statuses       []string `json:"statuses"`
 		} `json:"filters"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if len(payload.Items) != 1 || payload.Items[0].ChannelName != "Codex 主渠道" {
-		t.Fatalf("items = %+v, want only Codex 主渠道", payload.Items)
+	if len(payload.Items) != 2 {
+		t.Fatalf("items count = %d, want 2 (channels filter must be ignored on public logs)", len(payload.Items))
 	}
-	if !containsString(payload.Filters.Channels, "Codex 主渠道") || !containsString(payload.Filters.Channels, "OpenCode") {
-		t.Fatalf("filters.channels = %#v, want linked channel options", payload.Filters.Channels)
+	var codexCount, emptyProviderCount int
+	for i, item := range payload.Items {
+		if item.ChannelName != "" {
+			t.Fatalf("items[%d].channel_name = %q, want empty", i, item.ChannelName)
+		}
+		switch item.Provider {
+		case "codex":
+			codexCount++
+		case "":
+			emptyProviderCount++
+		default:
+			t.Fatalf("items[%d].provider = %q, want codex or empty (source \"other\" must not leak)", i, item.Provider)
+		}
+	}
+	if codexCount != 1 || emptyProviderCount != 1 {
+		t.Fatalf("provider counts = (codex:%d, empty:%d), want (1, 1); items=%+v", codexCount, emptyProviderCount, payload.Items)
+	}
+	if payload.Filters.Channels == nil || len(payload.Filters.Channels) != 0 {
+		t.Fatalf("filters.channels = %#v, want empty slice", payload.Filters.Channels)
+	}
+	if payload.Filters.ChannelOptions == nil || len(payload.Filters.ChannelOptions) != 0 {
+		t.Fatalf("filters.channel_options = %#v, want empty slice", payload.Filters.ChannelOptions)
+	}
+	rawBody := rec.Body.String()
+	for _, leaked := range []string{"Codex 主渠道", "OpenCode", "owner@example.com", `"other"`} {
+		if strings.Contains(rawBody, leaked) {
+			t.Fatalf("public logs leaked %q: %s", leaked, rawBody)
+		}
 	}
 	if !containsString(payload.Filters.Statuses, "success") {
 		t.Fatalf("filters.statuses = %#v, want success", payload.Filters.Statuses)
+	}
+}
+
+func TestGetPublicUsageLogs_HidesUnknownProviderChannelName(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "usage.db")
+	if err := usage.InitDB(dbPath, config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() {
+		usage.CloseDB()
+		_ = os.Remove(dbPath)
+		_ = os.Remove(dbPath + "-wal")
+		_ = os.Remove(dbPath + "-shm")
+	})
+
+	store := &memoryAuthStore{}
+	manager := coreauth.NewManager(store, nil, nil)
+	auth, err := manager.Register(context.Background(), &coreauth.Auth{
+		ID:       "public-lookup-compat-auth",
+		FileName: "acme-relay.json",
+		Provider: "acme-relay",
+		Label:    "Acme-Relay",
+	})
+	if err != nil {
+		t.Fatalf("register auth: %v", err)
+	}
+
+	if err := usage.UpsertAPIKey(usage.APIKeyRow{ID: "public-lookup-compat-key", Key: "sk-test", Name: "Primary"}); err != nil {
+		t.Fatalf("UpsertAPIKey: %v", err)
+	}
+	usage.InsertLog("sk-test", "Primary", "gpt-5.5", "config:acme-relay[tok]", "Acme-Relay", auth.Index, false, time.Now().UTC(), 123, 45, usage.TokenStats{TotalTokens: 3}, "", "")
+
+	h := &Handler{
+		cfg:         &config.Config{},
+		authManager: manager,
+	}
+
+	body := []byte(`{"api_key":"sk-test","days":7,"page":1,"size":50}`)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/public/usage/logs", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	h.UsageLogs().GetPublicUsageLogs(c)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d, body=%s", http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		Items []struct {
+			ChannelName string `json:"channel_name"`
+			Provider    string `json:"provider"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(payload.Items) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(payload.Items))
+	}
+	if payload.Items[0].Provider != "" || payload.Items[0].ChannelName != "" {
+		t.Fatalf("expected empty provider and channel_name, got %+v", payload.Items[0])
+	}
+	if strings.Contains(strings.ToLower(rec.Body.String()), "acme-relay") {
+		t.Fatalf("public logs leaked acme-relay: %s", rec.Body.String())
 	}
 }
 

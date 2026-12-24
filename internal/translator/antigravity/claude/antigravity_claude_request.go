@@ -87,6 +87,9 @@ func ConvertClaudeRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 			role := originalRole
 			if role == "assistant" {
 				role = "model"
+			} else if role == "system" {
+				// Antigravity contents[] only accepts "user" and "model"; keep inline system messages in place.
+				role = "user"
 			}
 			clientContentJSON := `{"role":"","parts":[]}`
 			clientContentJSON, _ = sjson.Set(clientContentJSON, "role", role)
@@ -301,7 +304,8 @@ func ConvertClaudeRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 						}
 					} else if contentTypeResult.Type == gjson.String && contentTypeResult.String() == "image" {
 						sourceResult := contentResult.Get("source")
-						if sourceResult.Get("type").String() == "base64" {
+						switch sourceResult.Get("type").String() {
+						case "base64":
 							inlineDataJSON := `{}`
 							if mimeType := sourceResult.Get("media_type").String(); mimeType != "" {
 								inlineDataJSON, _ = sjson.Set(inlineDataJSON, "mimeType", mimeType)
@@ -313,6 +317,32 @@ func ConvertClaudeRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 							partJSON := `{}`
 							partJSON, _ = sjson.SetRaw(partJSON, "inlineData", inlineDataJSON)
 							clientContentJSON, _ = sjson.SetRaw(clientContentJSON, "parts.-1", partJSON)
+						case "url":
+							if imageURL := strings.TrimSpace(sourceResult.Get("url").String()); imageURL != "" {
+								partJSON := `{"fileData":{"mimeType":"","fileUri":""}}`
+								partJSON, _ = sjson.Set(partJSON, "fileData.mimeType", translatorcommon.ImageMimeFromURL(imageURL))
+								partJSON, _ = sjson.Set(partJSON, "fileData.fileUri", imageURL)
+								clientContentJSON, _ = sjson.SetRaw(clientContentJSON, "parts.-1", partJSON)
+							}
+						}
+					} else if contentTypeResult.Type == gjson.String && contentTypeResult.String() == "document" {
+						sourceResult := contentResult.Get("source")
+						switch sourceResult.Get("type").String() {
+						case "base64":
+							mimeType := strings.TrimSpace(sourceResult.Get("media_type").String())
+							data := strings.TrimSpace(sourceResult.Get("data").String())
+							if mimeType != "" && data != "" {
+								partJSON := `{"inlineData":{"mimeType":"","data":""}}`
+								partJSON, _ = sjson.Set(partJSON, "inlineData.mimeType", mimeType)
+								partJSON, _ = sjson.Set(partJSON, "inlineData.data", data)
+								clientContentJSON, _ = sjson.SetRaw(clientContentJSON, "parts.-1", partJSON)
+							}
+						case "text":
+							if text := sourceResult.Get("data").String(); text != "" {
+								partJSON := `{"text":""}`
+								partJSON, _ = sjson.Set(partJSON, "text", text)
+								clientContentJSON, _ = sjson.SetRaw(clientContentJSON, "parts.-1", partJSON)
+							}
 						}
 					}
 				}
@@ -372,6 +402,7 @@ func ConvertClaudeRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 	// tools
 	toolsJSON := ""
 	toolDeclCount := 0
+	var declaredNames map[string]struct{}
 	allowedToolKeys := []string{"name", "description", "behavior", "parameters", "parametersJsonSchema", "response", "responseJsonSchema"}
 	toolsResult := gjson.GetBytes(rawJSON, "tools")
 	if toolsResult.IsArray() {
@@ -393,6 +424,12 @@ func ConvertClaudeRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 				}
 				toolsJSON, _ = sjson.SetRaw(toolsJSON, "0.functionDeclarations.-1", tool)
 				toolDeclCount++
+				if name := toolResult.Get("name").String(); name != "" {
+					if declaredNames == nil {
+						declaredNames = make(map[string]struct{})
+					}
+					declaredNames[name] = struct{}{}
+				}
 			}
 		}
 	}
@@ -434,6 +471,12 @@ func ConvertClaudeRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 	}
 	if toolDeclCount > 0 {
 		out, _ = sjson.SetRaw(out, "request.tools", toolsJSON)
+		tcSpec := translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))
+		if _, ok := declaredNames[tcSpec.Name]; tcSpec.Kind != translatorcommon.ToolChoiceNamed || ok {
+			if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+				out, _ = sjson.SetRaw(out, "request.toolConfig.functionCallingConfig", fcJSON)
+			}
+		}
 	}
 
 	// Map Anthropic thinking -> Gemini thinkingBudget/include_thoughts when type==enabled

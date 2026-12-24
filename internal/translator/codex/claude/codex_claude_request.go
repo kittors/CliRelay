@@ -57,23 +57,46 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 	}
 
 	// Process system messages and convert them to input content format.
+	// Assemble with bytes.Buffer to avoid sjson full-object copies and null holes
+	// when non-text blocks appear in the array.
+	appendSystemTextRaw := func(buf *bytes.Buffer, first *bool, textResult gjson.Result) {
+		if !*first {
+			buf.WriteByte(',')
+		}
+		*first = false
+		buf.WriteString(`{"type":"input_text","text":`)
+		if textRaw := textResult.Raw; strings.HasPrefix(textRaw, `"`) {
+			buf.WriteString(textRaw)
+		} else {
+			buf.Write(mustJSONString(textResult.String()))
+		}
+		buf.WriteByte('}')
+	}
 	systemsResult := rootResult.Get("system")
 	if systemsResult.IsArray() {
 		systemResults := systemsResult.Array()
-		message := `{"type":"message","role":"developer","content":[]}`
+		var contentBuf bytes.Buffer
+		contentFirst := true
 		for i := 0; i < len(systemResults); i++ {
 			systemResult := systemResults[i]
-			systemTypeResult := systemResult.Get("type")
-			if systemTypeResult.String() == "text" {
-				message, _ = sjson.Set(message, fmt.Sprintf("content.%d.type", i), "input_text")
-				if textRaw := systemResult.Get("text").Raw; strings.HasPrefix(textRaw, `"`) {
-					message, _ = sjson.SetRaw(message, fmt.Sprintf("content.%d.text", i), textRaw)
-				} else {
-					message, _ = sjson.Set(message, fmt.Sprintf("content.%d.text", i), systemResult.Get("text").String())
-				}
+			if systemResult.Get("type").String() == "text" {
+				appendSystemTextRaw(&contentBuf, &contentFirst, systemResult.Get("text"))
 			}
 		}
-		appendInput(message)
+		if !contentFirst {
+			var msgBuf bytes.Buffer
+			msgBuf.WriteString(`{"type":"message","role":"developer","content":[`)
+			msgBuf.Write(contentBuf.Bytes())
+			msgBuf.WriteString(`]}`)
+			appendInput(msgBuf.String())
+		}
+	} else if systemsResult.Type == gjson.String && systemsResult.String() != "" {
+		var msgBuf bytes.Buffer
+		contentFirst := true
+		msgBuf.WriteString(`{"type":"message","role":"developer","content":[`)
+		appendSystemTextRaw(&msgBuf, &contentFirst, systemsResult)
+		msgBuf.WriteString(`]}`)
+		appendInput(msgBuf.String())
 	}
 
 	// Build tool short-name map once for tool_use renames (avoid rescanning tools per call).
@@ -87,6 +110,11 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 		for i := 0; i < len(messageResults); i++ {
 			messageResult := messageResults[i]
 			messageRole := messageResult.Get("role").String()
+			// Codex Responses rejects role "system" inside input[]; match the
+			// top-level system and OpenAI->Codex translators by mapping it to "developer".
+			if messageRole == "system" {
+				messageRole = "developer"
+			}
 
 			var contentBuf bytes.Buffer
 			contentFirst := true
@@ -160,6 +188,12 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 					case "image":
 						sourceResult := messageContentResult.Get("source")
 						if sourceResult.Exists() {
+							if sourceResult.Get("type").String() == "url" {
+								if imageURL := strings.TrimSpace(sourceResult.Get("url").String()); imageURL != "" {
+									appendImageContent(imageURL)
+								}
+								break
+							}
 							data := sourceResult.Get("data").String()
 							if data == "" {
 								data = sourceResult.Get("base64").String()
@@ -174,6 +208,25 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 								}
 								dataURL := fmt.Sprintf("data:%s;base64,%s", mediaType, data)
 								appendImageContent(dataURL)
+							}
+						}
+					case "document":
+						sourceResult := messageContentResult.Get("source")
+						switch sourceResult.Get("type").String() {
+						case "base64":
+							mediaType := strings.TrimSpace(sourceResult.Get("media_type").String())
+							data := strings.TrimSpace(sourceResult.Get("data").String())
+							if mediaType != "" && data != "" {
+								part := `{"type":"input_file","file_data":""}`
+								part, _ = sjson.Set(part, "file_data", common.FormatDataURL(mediaType, data))
+								if title := strings.TrimSpace(messageContentResult.Get("title").String()); title != "" {
+									part, _ = sjson.Set(part, "filename", title)
+								}
+								appendContentPart(part)
+							}
+						case "text":
+							if textRaw := sourceResult.Get("data").Raw; textRaw != "" && textRaw != `""` {
+								appendTextContentRaw(textRaw)
 							}
 						}
 					case "tool_use":
@@ -216,6 +269,9 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 	var toolsBuf bytes.Buffer
 	toolsFirst := true
 	hasTools := false
+	var shortMap map[string]string
+	var builtinWebSearchNames map[string]struct{}
+	var functionNames map[string]struct{}
 	appendTool := func(raw string) {
 		if raw == "" {
 			return
@@ -237,11 +293,17 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 				names = append(names, n)
 			}
 		}
-		shortMap := buildShortNameMap(names)
+		shortMap = buildShortNameMap(names)
 		for i := 0; i < len(toolResults); i++ {
 			toolResult := toolResults[i]
 			// Special handling: map Claude web search tool to Codex web_search
 			if toolResult.Get("type").String() == "web_search_20250305" {
+				if name := toolResult.Get("name").String(); name != "" {
+					if builtinWebSearchNames == nil {
+						builtinWebSearchNames = make(map[string]struct{}, 1)
+					}
+					builtinWebSearchNames[name] = struct{}{}
+				}
 				appendTool(`{"type":"web_search"}`)
 				continue
 			}
@@ -249,6 +311,12 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 			tool, _ = sjson.Set(tool, "type", "function")
 			if v := toolResult.Get("name"); v.Exists() {
 				name := v.String()
+				if name != "" {
+					if functionNames == nil {
+						functionNames = make(map[string]struct{}, len(toolResults))
+					}
+					functionNames[name] = struct{}{}
+				}
 				if short, ok := shortMap[name]; ok {
 					name = short
 				} else {
@@ -300,21 +368,48 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 	out.Write(inputBuf.Bytes())
 	// Look tool_choice up once: each rootResult.Get rescans the whole request,
 	// and tool_choice usually sits after a multi-MB messages array.
-	toolChoice := rootResult.Get("tool_choice")
+	tcSpec := common.ParseClaudeToolChoice(rootResult.Get("tool_choice"))
 	if hasTools {
 		out.WriteString(`,"tools":`)
 		out.Write(toolsBuf.Bytes())
-		// Preserve a caller's prohibition instead of changing it to auto.
+		// Preserve caller directives instead of downgrading any/tool/none to auto.
 		// Keep declarations for cache stability; omit choice when no tools exist.
-		if toolChoice.Get("type").String() == "none" {
-			out.WriteString(`,"tool_choice":"none"`)
+		shorten := func(name string) string {
+			if short, ok := shortMap[name]; ok {
+				return short
+			}
+			return shortenNameIfNeeded(name)
+		}
+		out.WriteString(`,"tool_choice":`)
+		if tcSpec.Kind == common.ToolChoiceNamed {
+			if _, ok := builtinWebSearchNames[tcSpec.Name]; ok {
+				out.WriteString(`{"type":"web_search"}`)
+			} else if _, ok := functionNames[tcSpec.Name]; ok {
+				if val, isRaw, ok := common.CodexToolChoice(tcSpec, shorten); ok {
+					if isRaw {
+						out.WriteString(val)
+					} else {
+						out.Write(mustJSONString(val))
+					}
+				} else {
+					out.WriteString(`"auto"`)
+				}
+			} else {
+				out.WriteString(`"auto"`)
+			}
+		} else if val, isRaw, ok := common.CodexToolChoice(tcSpec, shorten); ok {
+			if isRaw {
+				out.WriteString(val)
+			} else {
+				out.Write(mustJSONString(val))
+			}
 		} else {
-			out.WriteString(`,"tool_choice":"auto"`)
+			out.WriteString(`"auto"`)
 		}
 	}
 	// Anthropic's opt-out is the inverse of the Responses parallel flag.
 	// Only a JSON boolean true disables it; absent/false retain the default.
-	if toolChoice.Get("disable_parallel_tool_use").Type == gjson.True {
+	if tcSpec.DisableParallel {
 		out.WriteString(`,"parallel_tool_calls":false`)
 	} else {
 		out.WriteString(`,"parallel_tool_calls":true`)

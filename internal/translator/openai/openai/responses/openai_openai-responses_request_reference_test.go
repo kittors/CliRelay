@@ -105,10 +105,40 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 							contentPart, _ = sjson.Set(contentPart, "text", text)
 							message, _ = sjson.SetRaw(message, "content.-1", contentPart)
 						case "input_image":
-							imageURL := contentItem.Get("image_url").String()
+							imageURL := common.ExtractImageURL(contentItem.Get("image_url"))
+							if imageURL == "" {
+								imageURL = contentItem.Get("url").String()
+							}
 							contentPart := `{"type":"image_url","image_url":{"url":""}}`
 							contentPart, _ = sjson.Set(contentPart, "image_url.url", imageURL)
 							message, _ = sjson.SetRaw(message, "content.-1", contentPart)
+						case "input_file":
+							fileData := strings.TrimSpace(contentItem.Get("file_data").String())
+							fileID := strings.TrimSpace(contentItem.Get("file_id").String())
+							filename := contentItem.Get("filename").String()
+							if fileData != "" || fileID != "" {
+								contentPart := `{"type":"file","file":{}}`
+								if fileData != "" {
+									contentPart, _ = sjson.Set(contentPart, "file.file_data", fileData)
+								}
+								if fileID != "" {
+									contentPart, _ = sjson.Set(contentPart, "file.file_id", fileID)
+								}
+								if filename != "" {
+									contentPart, _ = sjson.Set(contentPart, "file.filename", filename)
+								}
+								message, _ = sjson.SetRaw(message, "content.-1", contentPart)
+							}
+						case "input_audio":
+							audio := contentItem.Get("input_audio")
+							data := strings.TrimSpace(audio.Get("data").String())
+							format := strings.TrimSpace(audio.Get("format").String())
+							if data != "" && format != "" {
+								contentPart := `{"type":"input_audio","input_audio":{"data":"","format":""}}`
+								contentPart, _ = sjson.Set(contentPart, "input_audio.data", data)
+								contentPart, _ = sjson.Set(contentPart, "input_audio.format", format)
+								message, _ = sjson.SetRaw(message, "content.-1", contentPart)
+							}
 						}
 						return true
 					})
@@ -174,7 +204,10 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 		out, _ = sjson.SetRaw(out, "messages.-1", msg)
 	}
 
+	tcSpec := common.ParseOpenAIToolChoice(root.Get("tool_choice"))
+
 	// Convert tools from responses format to chat completions format
+	hasTools := false
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
 		var chatCompletionsTools []interface{}
 
@@ -185,6 +218,9 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 			if toolType != "" && toolType != "function" && tool.IsObject() {
 				// Almost all providers lack built-in tools, so we just ignore them.
 				// chatCompletionsTools = append(chatCompletionsTools, tool.Value())
+				return true
+			}
+			if !tcSpec.AllowsTool(tool.Get("name").String()) {
 				return true
 			}
 
@@ -204,6 +240,7 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 			if parameters := tool.Get("parameters"); parameters.Exists() {
 				function, _ = sjson.SetRaw(function, "parameters", parameters.Raw)
 			}
+			function = common.CopyBoolField(function, "strict", tool.Get("strict"))
 
 			chatTool, _ = sjson.SetRaw(chatTool, "function", function)
 			chatCompletionsTools = append(chatCompletionsTools, gjson.Parse(chatTool).Value())
@@ -213,6 +250,7 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 
 		if len(chatCompletionsTools) > 0 {
 			out, _ = sjson.Set(out, "tools", chatCompletionsTools)
+			hasTools = true
 		}
 	}
 
@@ -224,8 +262,12 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 	}
 
 	// Convert tool_choice if present
-	if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
-		out, _ = sjson.Set(out, "tool_choice", toolChoice.String())
+	if val, isRaw, ok := common.OpenAIChatToolChoice(tcSpec, hasTools); ok {
+		if isRaw {
+			out, _ = sjson.SetRaw(out, "tool_choice", val)
+		} else {
+			out, _ = sjson.Set(out, "tool_choice", val)
+		}
 	}
 
 	return common.OutputFormatFromResponses(root).WriteChat([]byte(out))

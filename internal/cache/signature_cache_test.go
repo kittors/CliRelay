@@ -1,6 +1,9 @@
 package cache
 
 import (
+	"bytes"
+	"encoding/base64"
+	"encoding/binary"
 	"testing"
 	"time"
 )
@@ -134,6 +137,81 @@ func TestHasValidSignature(t *testing.T) {
 			result := HasValidSignature(tt.modelName, tt.signature)
 			if result != tt.expected {
 				t.Errorf("HasValidSignature(%q) = %v, expected %v", tt.signature, result, tt.expected)
+			}
+		})
+	}
+}
+
+func makeTestField2Sig(inner []byte, extra []byte) string {
+	var innerField []byte
+	innerField = append(innerField, 0x0a)
+	innerField = binary.AppendUvarint(innerField, uint64(len(inner)))
+	innerField = append(innerField, inner...)
+	outer := append(innerField, extra...)
+	var full []byte
+	full = append(full, 0x12)
+	full = binary.AppendUvarint(full, uint64(len(outer)))
+	full = append(full, outer...)
+	return base64.StdEncoding.EncodeToString(full)
+}
+
+func TestResolveGeminiThoughtSignature(t *testing.T) {
+	// RXE0... unwraps two base64 layers to 12 ae03 0a 48 08 0b ..., matching Claude's 0x12/0x0a/0x08 envelope.
+	claudeDoubleB64 := "RXE0RENrZ0lDeEFDR0FJcVFOZDdjUzlleGFuRktRdFcvSzNyZ2MvWDNCcDQ4RmxSbGxOWUlOVU5kR1l1UHMrMGdkMVp0Vkg3ekdKU0g4YVljc2JjN3lNK0FrdGpTNUdqamI4T3Z0VVNETzdQd3pmcFhUOGl3U3hXUEJvTVFRQ09mWTFyMEtTWGZxUUlJakFqdmFGWk83RW1XRlBKckJVOVpkYzdDKw=="
+	geminiSingle0x12 := makeTestField2Sig(
+		append([]byte{0x12, 0x20}, bytes.Repeat([]byte{0x31}, 32)...),
+		append([]byte{0x1a, 0x20}, bytes.Repeat([]byte{0x42}, 32)...),
+	)
+	geminiField1 := "CiQBjz1rX5mS3o8pQ0Zx7oRmqf3t0V2c1k8s9Hn6Gq0Yw1y2u3i4o5p6a7s8d9f0g1h2j3k4l5z6x7c8v9b0"
+	claudeCAIS := "CAISY2xhdWRlLXNpZ25hdHVyZS1ib2R5LWNsYXVkZS1zaWduYXR1cmUtYm9keS1jbGF1ZGUtc2lnbmF0dXJlLWJvZHkt"
+	claudeCAISDoubleB64 := base64.StdEncoding.EncodeToString([]byte(claudeCAIS))
+	claudeClassic := "EqQBCkYIAxgCKkD5mZ7kZ9vQ1Zx7oRmqf3t0V2c1k8s9Hn6Gq0Yw1y2u3i4o5p6a7s8d9f0g1h2j3k4l5z6x7c8v9b0"
+	claudeFull0x08 := makeTestField2Sig(append([]byte{0x08, 0x03, 0x18, 0x02, 0x2a, 0x20}, bytes.Repeat([]byte{0xab}, 32)...), nil)
+	claudeFull0x08DoubleB64 := base64.StdEncoding.EncodeToString([]byte(claudeFull0x08))
+	claudeFull0x18 := makeTestField2Sig(append([]byte{0x18, 0x02, 0x2a, 0x28}, bytes.Repeat([]byte{0xcd}, 40)...), nil)
+	truncated0x12 := base64.StdEncoding.EncodeToString(append([]byte{0x12, 0x60, 0x0a, 0x10}, bytes.Repeat([]byte{0x31}, 40)...))
+	trailing0x12Raw, _ := base64.StdEncoding.DecodeString(geminiSingle0x12)
+	trailing0x12 := base64.StdEncoding.EncodeToString(append(trailing0x12Raw, 0x00))
+	non0x0aInner0x12 := base64.StdEncoding.EncodeToString(append([]byte{0x12, 0x2c, 0x1a, 0x2a}, bytes.Repeat([]byte{0x55}, 42)...))
+	innerOverflow0x12 := base64.StdEncoding.EncodeToString(append([]byte{0x12, 0x2c, 0x0a, 0x40}, bytes.Repeat([]byte{0x55}, 42)...))
+	gptFernet := "gAAAAABpAbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcdefghijklmnopqrstuvwxyzAAAA"
+
+	tests := []struct {
+		name   string
+		in     string
+		want   string
+		wantOK bool
+	}{
+		{"gemini single-layer 0x12", geminiSingle0x12, geminiSingle0x12, true},
+		{"gemini field 1", geminiField1, geminiField1, true},
+		{"gemini prefixed", "gemini#" + geminiField1, geminiField1, true},
+		{"sentinel", "skip_thought_signature_validator", "skip_thought_signature_validator", true},
+		{"gemini prefixed sentinel", "gemini#skip_thought_signature_validator", "skip_thought_signature_validator", true},
+		{"claude double base64 RXE0", claudeDoubleB64, "", false},
+		{"claude CAIS", claudeCAIS, "", false},
+		{"claude double base64 CAIS", claudeCAISDoubleB64, "", false},
+		{"claude classic 0x12 EqQB", claudeClassic, "", false},
+		{"claude full 0x12 inner 0x08", claudeFull0x08, "", false},
+		{"claude double base64 full 0x12 inner 0x08", claudeFull0x08DoubleB64, "", false},
+		{"claude full 0x12 inner 0x18", claudeFull0x18, "", false},
+		{"truncated 0x12 length mismatch", truncated0x12, "", false},
+		{"trailing bytes after 0x12 envelope", trailing0x12, "", false},
+		{"0x12 without leading 0x0a block", non0x0aInner0x12, "", false},
+		{"0x12 with inner 0x0a overflow", innerOverflow0x12, "", false},
+		{"claude redacted", "claude-redacted-thinking:EmwKAhgBEgxmb29iYXI=", "", false},
+		{"claude prefix", "claude#" + geminiField1, "", false},
+		{"gpt fernet", gptFernet, "", false},
+		{"gpt prefix", "gpt#" + geminiField1, "", false},
+		{"garbled non-base64", "!!!not-base64-garbled-signature-longer-than-fifty-chars!!!", "", false},
+		{"empty", "   ", "", false},
+		{"short", "CiQB", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := ResolveGeminiThoughtSignature(tt.in)
+			if ok != tt.wantOK || got != tt.want {
+				t.Errorf("ResolveGeminiThoughtSignature(%q) = (%q, %v), want (%q, %v)", tt.in, got, ok, tt.want, tt.wantOK)
 			}
 		})
 	}

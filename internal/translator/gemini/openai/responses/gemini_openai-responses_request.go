@@ -3,20 +3,42 @@ package responses
 import (
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/cache"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v6/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/translator/gemini/common"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
-const geminiResponsesThoughtSignature = "skip_thought_signature_validator"
+const geminiResponsesThoughtSignature = common.SkipThoughtSignatureSentinel
+
+func buildGeminiThoughtPart(modelName string, item gjson.Result) string {
+	summaryText := item.Get("summary.0.text").String()
+	encrypted := item.Get("encrypted_content").String()
+	sig := encrypted
+	// Antigravity shares this translator for Claude models; leave Claude's
+	// encrypted_content untouched so sanitizeAntigravityThoughts decides keep/drop.
+	if cache.GetModelGroup(modelName) != "claude" {
+		resolved, ok := cache.ResolveGeminiThoughtSignature(encrypted)
+		if !ok {
+			if summaryText == "" {
+				return ""
+			}
+			resolved = geminiResponsesThoughtSignature
+		}
+		sig = resolved
+	}
+	thought := `{"text":"","thoughtSignature":"","thought":true}`
+	thought, _ = sjson.Set(thought, "text", summaryText)
+	thought, _ = sjson.Set(thought, "thoughtSignature", sig)
+	return thought
+}
 
 func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte, stream bool) []byte {
 	rawJSON := inputRawJSON
 
-	// Note: modelName and stream parameters are part of the fixed method signature
-	_ = modelName // Unused but required by interface
-	_ = stream    // Unused but required by interface
+	// stream is part of the fixed translator signature.
+	_ = stream
 
 	// Base Gemini API template (do not include thinkingConfig by default)
 	out := `{"contents":[]}`
@@ -118,6 +140,16 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 		// carries it: the match the old code found by rescanning the whole input
 		// for every function_call_output. Built on first use.
 		var callNames map[string]string
+		pendingThought := ""
+		flushPendingThought := func() {
+			if pendingThought == "" {
+				return
+			}
+			thoughtContent := `{"role":"model","parts":[]}`
+			thoughtContent, _ = sjson.SetRaw(thoughtContent, "parts.-1", pendingThought)
+			contents.Append(thoughtContent)
+			pendingThought = ""
+		}
 
 		for _, item := range normalized {
 			itemType := item.Get("type").String()
@@ -157,6 +189,7 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 					}
 					continue
 				}
+				flushPendingThought()
 
 				// Handle regular messages
 				// Note: In Responses format, model outputs may appear as content items with type "output_text"
@@ -218,36 +251,41 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 								partJSON, _ = sjson.Set(partJSON, "text", text.String())
 							}
 						case "input_image":
-							imageURL := contentItem.Get("image_url").String()
+							rawURL := contentItem.Get("image_url")
+							imageURL := rawURL.String()
+							if rawURL.IsObject() {
+								imageURL = rawURL.Get("url").String()
+							}
 							if imageURL == "" {
 								imageURL = contentItem.Get("url").String()
 							}
-							if imageURL != "" {
-								mimeType := "application/octet-stream"
-								data := ""
-								if strings.HasPrefix(imageURL, "data:") {
-									trimmed := strings.TrimPrefix(imageURL, "data:")
-									mediaAndData := strings.SplitN(trimmed, ";base64,", 2)
-									if len(mediaAndData) == 2 {
-										if mediaAndData[0] != "" {
-											mimeType = mediaAndData[0]
-										}
-										data = mediaAndData[1]
-									} else {
-										mediaAndData = strings.SplitN(trimmed, ",", 2)
-										if len(mediaAndData) == 2 {
-											if mediaAndData[0] != "" {
-												mimeType = mediaAndData[0]
-											}
-											data = mediaAndData[1]
-										}
-									}
+							if mimeType, data, ok := translatorcommon.ParseDataURL(imageURL); ok && data != "" {
+								if mimeType == "" {
+									mimeType = "application/octet-stream"
 								}
-								if data != "" {
-									partJSON = `{"inline_data":{"mime_type":"","data":""}}`
-									partJSON, _ = sjson.Set(partJSON, "inline_data.mime_type", mimeType)
-									partJSON, _ = sjson.Set(partJSON, "inline_data.data", data)
-								}
+								partJSON = `{"inline_data":{"mime_type":"","data":""}}`
+								partJSON, _ = sjson.Set(partJSON, "inline_data.mime_type", mimeType)
+								partJSON, _ = sjson.Set(partJSON, "inline_data.data", data)
+							} else if translatorcommon.IsRemoteImageURL(imageURL) {
+								partJSON = `{"file_data":{"mime_type":"","file_uri":""}}`
+								partJSON, _ = sjson.Set(partJSON, "file_data.mime_type", translatorcommon.ImageMimeFromURL(imageURL))
+								partJSON, _ = sjson.Set(partJSON, "file_data.file_uri", imageURL)
+							}
+						case "input_file":
+							fileData := contentItem.Get("file_data").String()
+							filename := contentItem.Get("filename").String()
+							if mimeType, data, ok := translatorcommon.ResolveFileData(fileData, filename); ok {
+								partJSON = `{"inline_data":{"mime_type":"","data":""}}`
+								partJSON, _ = sjson.Set(partJSON, "inline_data.mime_type", mimeType)
+								partJSON, _ = sjson.Set(partJSON, "inline_data.data", data)
+							}
+						case "input_audio":
+							audio := contentItem.Get("input_audio")
+							data := strings.TrimSpace(audio.Get("data").String())
+							if mimeType, ok := translatorcommon.AudioMimeFromFormat(audio.Get("format").String()); ok && data != "" {
+								partJSON = `{"inline_data":{"mime_type":"","data":""}}`
+								partJSON, _ = sjson.Set(partJSON, "inline_data.mime_type", mimeType)
+								partJSON, _ = sjson.Set(partJSON, "inline_data.data", data)
 							}
 						}
 
@@ -280,6 +318,10 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 				arguments := item.Get("arguments").String()
 
 				modelContent := `{"role":"model","parts":[]}`
+				if pendingThought != "" {
+					modelContent, _ = sjson.SetRaw(modelContent, "parts.-1", pendingThought)
+					pendingThought = ""
+				}
 				functionCall := `{"functionCall":{"name":"","args":{}}}`
 				functionCall, _ = sjson.Set(functionCall, "functionCall.name", name)
 				functionCall, _ = sjson.Set(functionCall, "thoughtSignature", geminiResponsesThoughtSignature)
@@ -295,6 +337,7 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 				contents.Append(modelContent)
 
 			case "function_call_output":
+				flushPendingThought()
 				// Handle function call outputs - convert to function message with functionResponse
 				callID := item.Get("call_id").String()
 
@@ -340,15 +383,11 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 				contents.Append(functionContent)
 
 			case "reasoning":
-				thoughtContent := `{"role":"model","parts":[]}`
-				thought := `{"text":"","thoughtSignature":"","thought":true}`
-				thought, _ = sjson.Set(thought, "text", item.Get("summary.0.text").String())
-				thought, _ = sjson.Set(thought, "thoughtSignature", item.Get("encrypted_content").String())
-
-				thoughtContent, _ = sjson.SetRaw(thoughtContent, "parts.-1", thought)
-				contents.Append(thoughtContent)
+				flushPendingThought()
+				pendingThought = buildGeminiThoughtPart(modelName, item)
 			}
 		}
+		flushPendingThought()
 		if contents.Len() > 0 {
 			out, _ = sjson.SetRaw(out, "contents", contents.String())
 		}
@@ -360,11 +399,15 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 	}
 
 	// Convert tools to Gemini functionDeclarations format
+	tcSpec := translatorcommon.ParseOpenAIToolChoice(root.Get("tool_choice"))
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
 		geminiTools := `[{"functionDeclarations":[]}]`
 
 		tools.ForEach(func(_, tool gjson.Result) bool {
 			if tool.Get("type").String() == "function" {
+				if !tcSpec.AllowsTool(tool.Get("name").String()) {
+					return true
+				}
 				funcDecl := `{"name":"","description":"","parametersJsonSchema":{}}`
 
 				if name := tool.Get("name"); name.Exists() {
@@ -399,6 +442,9 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 		// Only add tools if there are function declarations
 		if funcDecls := gjson.Get(geminiTools, "0.functionDeclarations"); funcDecls.Exists() && len(funcDecls.Array()) > 0 {
 			out, _ = sjson.SetRaw(out, "tools", geminiTools)
+			if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+				out, _ = sjson.SetRaw(out, "toolConfig.functionCallingConfig", fcJSON)
+			}
 		}
 	}
 

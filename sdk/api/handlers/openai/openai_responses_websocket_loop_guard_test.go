@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -285,6 +286,82 @@ func TestResponsesWebsocketSurfacesTheErrorOfAStreamThatEndedWithOne(t *testing.
 		if got := gjson.GetBytes(message, "error.code").String(); got != loopdetect.ReplyLoopCode {
 			t.Fatalf("turn %d ended with %s, want the stream's own error", i, message)
 		}
+	}
+}
+
+type wsRetryAfterError struct {
+	msg  string
+	wait time.Duration
+}
+
+func (e wsRetryAfterError) Error() string { return e.msg }
+
+func (e wsRetryAfterError) RetryAfter() *time.Duration {
+	w := e.wait
+	return &w
+}
+
+func TestWriteResponsesWebsocketErrorIncludesLocalRetryAfter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	cases := []struct {
+		name      string
+		errMsg    *interfaces.ErrorMessage
+		wantRetry string
+	}{
+		{
+			name: "derives Retry-After from error when Addon is empty",
+			errMsg: &interfaces.ErrorMessage{
+				StatusCode: http.StatusServiceUnavailable,
+				Error:      wsRetryAfterError{msg: "overloaded", wait: 42 * time.Second},
+			},
+			wantRetry: "42",
+		},
+		{
+			name: "preserves explicit Addon retry-after header",
+			errMsg: &interfaces.ErrorMessage{
+				StatusCode: http.StatusServiceUnavailable,
+				Error:      wsRetryAfterError{msg: "overloaded", wait: 42 * time.Second},
+				Addon:      http.Header{"retry-after": {"9"}},
+			},
+			wantRetry: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			router := gin.New()
+			router.GET("/ws", func(c *gin.Context) {
+				conn, err := (&websocket.Upgrader{}).Upgrade(c.Writer, c.Request, nil)
+				if err != nil {
+					t.Errorf("upgrade: %v", err)
+					return
+				}
+				wsConn := newResponsesWebsocketConn(c.Request.Context(), conn, 1<<20, 0)
+				defer func() { _ = wsConn.Close() }()
+				_, _ = writeResponsesWebsocketError(wsConn, tc.errMsg)
+			})
+			server := httptest.NewServer(router)
+			defer server.Close()
+
+			conn := dialWS(t, "ws"+strings.TrimPrefix(server.URL, "http")+"/ws")
+			_, message, err := conn.ReadMessage()
+			_ = conn.Close()
+			if err != nil {
+				t.Fatalf("read error: %v", err)
+			}
+			if tc.wantRetry != "" {
+				if got := gjson.GetBytes(message, "headers.Retry-After").String(); got != tc.wantRetry {
+					t.Fatalf("headers.Retry-After = %q, want %q; body=%s", got, tc.wantRetry, message)
+				}
+				return
+			}
+			if got := gjson.GetBytes(message, "headers.retry-after").String(); got != "9" {
+				t.Fatalf("headers.retry-after = %q, want 9; body=%s", got, message)
+			}
+			if gjson.GetBytes(message, "headers.Retry-After").Exists() {
+				t.Fatalf("unexpected duplicate Retry-After header; body=%s", message)
+			}
+		})
 	}
 }
 

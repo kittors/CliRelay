@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	antigravityauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
@@ -94,7 +95,10 @@ func (e *AntigravityExecutor) buildRequest(ctx context.Context, auth *cliproxyau
 	}
 
 	if strings.Contains(modelName, "claude") {
-		payloadStr, _ = sjson.Set(payloadStr, "request.toolConfig.functionCallingConfig.mode", "VALIDATED")
+		fc := gjson.Get(payloadStr, "request.toolConfig.functionCallingConfig")
+		if fc.Get("mode").String() != "NONE" && fc.Get("allowedFunctionNames.#").Int() == 0 {
+			payloadStr, _ = sjson.Set(payloadStr, "request.toolConfig.functionCallingConfig.mode", "VALIDATED")
+		}
 	} else {
 		payloadStr, _ = sjson.Delete(payloadStr, "request.generationConfig.maxOutputTokens")
 	}
@@ -226,6 +230,13 @@ func antigravityShouldRetryNoCapacity(statusCode int, body []byte) bool {
 	return strings.Contains(msg, "no capacity available")
 }
 
+func antigravityShouldRetrySandboxLockdown(statusCode int, body []byte) bool {
+	if len(body) == 0 {
+		return false
+	}
+	return cliproxyauth.IsSandboxLockdown(statusCode, string(body))
+}
+
 // antigravityShouldRetryHost reports whether an upstream response is a verdict on
 // this attempt rather than on the request itself.
 //
@@ -315,20 +326,10 @@ func antigravityBaseURLFallbackOrder(auth *cliproxyauth.Auth) []string {
 	if base := resolveCustomAntigravityBaseURL(auth); base != "" {
 		return []string{base}
 	}
-	// Sandbox first: the non-sandbox daily host throttles far more readily, and
-	// every 429 it returns costs a retry and risks being read as an exhausted
-	// quota. Production logs showed the daily host rate-limiting requests that
-	// the sandbox host then served without complaint.
-	//
-	// Production stays out on purpose: it answers every request for a free-tier
-	// account with `429 Resource has been exhausted` (6/6 measured), and a 429 is
-	// read as an account-level signal that trips the credential cool-down — which
-	// then fails the requests that follow. A host that only ever says "quota" can
-	// never serve the caller that just got gated.
-	return []string{
-		antigravitySandboxBaseURLDaily,
-		antigravityBaseURLDaily,
-	}
+	// Shared with the account status probe: daily first, sandbox last for probe
+	// and model-list fallback (including 429) and request-path capacity,
+	// location-gate, lockdown, or transport errors; prod stays out (free-tier 429).
+	return antigravityauth.DefaultBaseURLFallbackOrder()
 }
 
 func resolveCustomAntigravityBaseURL(auth *cliproxyauth.Auth) string {

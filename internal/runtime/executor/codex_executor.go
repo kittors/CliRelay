@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	codexauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
@@ -148,13 +147,14 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	}
 
 	to := execCtx.Execution.TargetFormat
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
-
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return resp, err
 	}
-
 	body = execCtx.ApplyPayloadConfig(body, originalTranslated)
 	body = ensureTranslatedCodexModel(body, execCtx.BaseModel)
 	body = sanitizeCodexResponsesRequest(body, edits)
@@ -174,8 +174,10 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	body = applyCodexConvergenceClientMetadata(body, convergedIDs)
 	body = applyCodexServiceTierPolicy(body, execCtx.Request.Payload, auth)
 
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
-	httpReq, sentBody, err := e.cacheRequest(execCtx.Context, auth, execCtx.SourceFormat, url, req, body, execCtx.Options)
+	httpReq, sentBody, err := e.cacheRequest(streamCtx, auth, execCtx.SourceFormat, url, req, body, execCtx.Options)
 	if err != nil {
 		return resp, err
 	}
@@ -205,6 +207,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 		err = newCodexStatusErr(httpResp.StatusCode, b, httpResp.Header)
 		return resp, err
 	}
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	data, err := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
 	if err != nil {
 		err = normalizeCodexIncrementalStreamErr(incremental, err)
@@ -220,6 +223,7 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	var streamErr error
 	var terminalLine []byte
 	for _, line := range codexResponsesSSEPayloads(lines) {
+		line, _ = normalizeCodexResponseDone(line)
 		switch gjson.GetBytes(line, "type").String() {
 		case "response.failed", "error":
 			execCtx.codexImageFiles.recordStreamRejection(line)
@@ -295,13 +299,14 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	}
 
 	to := execCtx.Execution.TargetFormat
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
-
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return resp, err
 	}
-
 	body = execCtx.ApplyPayloadConfig(body, originalTranslated)
 	body = ensureTranslatedCodexModel(body, execCtx.BaseModel)
 	body = sanitizeCodexResponsesRequest(body, edits)
@@ -378,13 +383,14 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	}
 
 	to := execCtx.Execution.TargetFormat
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
-
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, err
+	}
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}
-
 	body = execCtx.ApplyPayloadConfig(body, originalTranslated)
 	body = sanitizeCodexResponsesRequest(body, edits)
 	body = prepareCodexResponsesForUpstream(body, req.Payload, execCtx.SourceFormat, auth, baseURL, edits)
@@ -402,8 +408,10 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	body = applyCodexConvergenceClientMetadata(body, convergedIDs)
 	body = applyCodexServiceTierPolicy(body, execCtx.Request.Payload, auth)
 
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
-	httpReq, sentBody, err := e.cacheRequest(execCtx.Context, auth, execCtx.SourceFormat, url, req, body, execCtx.Options)
+	httpReq, sentBody, err := e.cacheRequest(streamCtx, auth, execCtx.SourceFormat, url, req, body, execCtx.Options)
 	if err != nil {
 		return nil, err
 	}
@@ -441,6 +449,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		err = newCodexStatusErr(httpResp.StatusCode, data, httpResp.Header)
 		return nil, err
 	}
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	out := make(chan cliproxyexecutor.StreamChunk)
 	reporter.setInputContentBytes(req.Payload)
 	streaming = true
@@ -488,6 +497,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 			if err := execCtx.Context.Err(); err != nil {
 				return err
 			}
+			eventLines = normalizeCodexResponseDoneLines(eventLines)
 			// The framer preserves original multiline data fields. Inspect their
 			// joined JSON without changing the lines forwarded to the translator.
 			for _, payload := range codexResponsesSSEPayloads(eventLines) {
@@ -597,15 +607,6 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	return &cliproxyexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}, nil
 }
 
-func newCodexResponsesIncompleteError() *cliproxyauth.Error {
-	return &cliproxyauth.Error{
-		Code:       "response_stream_incomplete",
-		Message:    "upstream responses stream closed before response.completed",
-		Retryable:  true,
-		HTTPStatus: http.StatusBadGateway,
-	}
-}
-
 func (e *CodexExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth, req cliproxyexecutor.Request, opts cliproxyexecutor.Options) (cliproxyexecutor.Response, error) {
 	if opts.Alt == "alpha/search" {
 		return cliproxyexecutor.Response{}, newInvalidRequestErr("token counting is not supported for Alpha Search")
@@ -614,9 +615,11 @@ func (e *CodexExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth
 		TargetFormat: sdktranslator.FromString("codex"),
 	})
 	to := execCtx.Execution.TargetFormat
-	body, _ := execCtx.TranslateRequestPair(req.Payload)
-
-	body, err := thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
+	body, _, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return cliproxyexecutor.Response{}, err
+	}
+	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}
@@ -722,68 +725,4 @@ func maybeStripCodexHistoryDataURLImagesOnRequest(req cliproxyexecutor.Request, 
 	}
 	req.Payload = stripped
 	return req, opts
-}
-
-func (e *CodexExecutor) cacheHelper(ctx context.Context, auth *cliproxyauth.Auth, from sdktranslator.Format, url string, req cliproxyexecutor.Request, rawJSON []byte, opts cliproxyexecutor.Options) (*http.Request, error) {
-	httpReq, _, err := e.cacheRequest(ctx, auth, from, url, req, rawJSON, opts)
-	return httpReq, err
-}
-
-// cacheRequest is cacheHelper also returning the body as sent, prompt_cache_key
-// included, for callers that read it again (codex_incremental.go).
-func (e *CodexExecutor) cacheRequest(ctx context.Context, auth *cliproxyauth.Auth, from sdktranslator.Format, url string, req cliproxyexecutor.Request, rawJSON []byte, opts cliproxyexecutor.Options) (*http.Request, []byte, error) {
-	var cache codexCache
-	if from == "claude" {
-		userIDResult := gjson.GetBytes(req.Payload, "metadata.user_id")
-		if userIDResult.Exists() {
-			key := codexPromptCacheMapKey(auth, req.Model, userIDResult.String())
-			cache.ID = getOrCreateCodexCacheID(key, codexClaudePromptCacheTTL, uuid.NewString)
-		}
-	} else if from == "openai-response" {
-		promptCacheKey := gjson.GetBytes(req.Payload, "prompt_cache_key")
-		if promptCacheKey.Exists() {
-			cache.ID = codexAccountScopedExplicitSessionID(auth, promptCacheKey.String())
-		} else {
-			// Third-party Responses clients often send no session identifier at
-			// all. Leaving the key off costs them most of the prefix cache, so
-			// derive one the same way selection derives the sticky binding.
-			cache.ID = codexSyntheticSessionID(auth, req.Model, codexSessionPromptCacheSeed(opts, req.Payload))
-		}
-	} else if from == "openai" {
-		// Chat Completions carries no Codex session identity of its own; see
-		// codex_chat_cache_key.go for how one is derived and why only part of the
-		// usual header set goes with it.
-		cache.ID = codexChatPromptCacheKey(ctx, auth, req.Model, opts, req.Payload)
-	}
-
-	if cache.ID != "" {
-		rawJSON, _ = sjson.SetBytes(rawJSON, "prompt_cache_key", cache.ID)
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(rawJSON))
-	if err != nil {
-		return nil, nil, err
-	}
-	for key, values := range codexPromptCacheSessionHeaders(e.cfg, from, cache.ID) {
-		httpReq.Header[key] = values
-	}
-	return httpReq, rawJSON, nil
-}
-
-// codexPromptCacheSessionHeaders are the session headers that go with a prompt
-// cache key. The incremental websocket handshake sends the same ones, so a turn
-// moved onto the socket keeps the cache routing it had over HTTP.
-func codexPromptCacheSessionHeaders(cfg *config.Config, from sdktranslator.Format, cacheID string) http.Header {
-	headers := http.Header{}
-	if cacheID == "" {
-		return headers
-	}
-	if from == "openai" {
-		if codexChatSessionHeaderApplies(cfg) {
-			headers.Set("Session_id", cacheID)
-		}
-		return headers
-	}
-	headers.Set("Conversation_id", cacheID)
-	headers.Set("Session_id", cacheID)
-	return headers
 }
