@@ -151,10 +151,7 @@ func convertClaudeRequestToGeminiReference(modelName string, inputRawJSON []byte
 				inputSchema := inputSchemaResult.Raw
 				tool, _ := sjson.Delete(toolResult.Raw, "input_schema")
 				tool, _ = sjson.SetRaw(tool, "parametersJsonSchema", inputSchema)
-				tool, _ = sjson.Delete(tool, "strict")
-				tool, _ = sjson.Delete(tool, "input_examples")
-				tool, _ = sjson.Delete(tool, "type")
-				tool, _ = sjson.Delete(tool, "cache_control")
+				tool = translatorcommon.StripAnthropicToolFieldsForGemini(tool)
 				if gjson.Valid(tool) && gjson.Parse(tool).IsObject() {
 					if !hasTools {
 						out, _ = sjson.SetRaw(out, "tools", `[{"functionDeclarations":[]}]`)
@@ -165,7 +162,11 @@ func convertClaudeRequestToGeminiReference(modelName string, inputRawJSON []byte
 			}
 			return true
 		})
-		if !hasTools {
+		if hasTools {
+			if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))); fcJSON != "" {
+				out, _ = sjson.SetRaw(out, "toolConfig.functionCallingConfig", fcJSON)
+			}
+		} else {
 			out, _ = sjson.Delete(out, "tools")
 		}
 	}

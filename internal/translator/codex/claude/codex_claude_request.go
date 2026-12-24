@@ -244,6 +244,7 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 	var toolsBuf bytes.Buffer
 	toolsFirst := true
 	hasTools := false
+	var shortMap map[string]string
 	appendTool := func(raw string) {
 		if raw == "" {
 			return
@@ -265,7 +266,7 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 				names = append(names, n)
 			}
 		}
-		shortMap := buildShortNameMap(names)
+		shortMap = buildShortNameMap(names)
 		for i := 0; i < len(toolResults); i++ {
 			toolResult := toolResults[i]
 			// Special handling: map Claude web search tool to Codex web_search
@@ -328,21 +329,32 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 	out.Write(inputBuf.Bytes())
 	// Look tool_choice up once: each rootResult.Get rescans the whole request,
 	// and tool_choice usually sits after a multi-MB messages array.
-	toolChoice := rootResult.Get("tool_choice")
+	tcSpec := common.ParseClaudeToolChoice(rootResult.Get("tool_choice"))
 	if hasTools {
 		out.WriteString(`,"tools":`)
 		out.Write(toolsBuf.Bytes())
-		// Preserve a caller's prohibition instead of changing it to auto.
+		// Preserve caller directives instead of downgrading any/tool/none to auto.
 		// Keep declarations for cache stability; omit choice when no tools exist.
-		if toolChoice.Get("type").String() == "none" {
-			out.WriteString(`,"tool_choice":"none"`)
+		shorten := func(name string) string {
+			if short, ok := shortMap[name]; ok {
+				return short
+			}
+			return shortenNameIfNeeded(name)
+		}
+		if val, isRaw, ok := common.CodexToolChoice(tcSpec, shorten); ok {
+			out.WriteString(`,"tool_choice":`)
+			if isRaw {
+				out.WriteString(val)
+			} else {
+				out.Write(mustJSONString(val))
+			}
 		} else {
 			out.WriteString(`,"tool_choice":"auto"`)
 		}
 	}
 	// Anthropic's opt-out is the inverse of the Responses parallel flag.
 	// Only a JSON boolean true disables it; absent/false retain the default.
-	if toolChoice.Get("disable_parallel_tool_use").Type == gjson.True {
+	if tcSpec.DisableParallel {
 		out.WriteString(`,"parallel_tool_calls":false`)
 	} else {
 		out.WriteString(`,"parallel_tool_calls":true`)

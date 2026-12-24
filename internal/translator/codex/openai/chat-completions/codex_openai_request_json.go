@@ -10,12 +10,13 @@ import (
 // chatRequestFields are the top-level members of a Chat Completions request
 // that the translation reads.
 type chatRequestFields struct {
-	messages        gjson.Result
-	tools           gjson.Result
-	toolChoice      gjson.Result
-	reasoningEffort gjson.Result
-	responseFormat  gjson.Result
-	verbosity       gjson.Result // text.verbosity
+	messages          gjson.Result
+	tools             gjson.Result
+	toolChoice        gjson.Result
+	parallelToolCalls gjson.Result
+	reasoningEffort   gjson.Result
+	responseFormat    gjson.Result
+	verbosity         gjson.Result // text.verbosity
 }
 
 // readChatRequestFields finds the members in one walk of the request. A
@@ -42,6 +43,8 @@ func readChatRequestFields(rawJSON string) chatRequestFields {
 			keepFirst(&f.tools, value)
 		case "tool_choice":
 			keepFirst(&f.toolChoice, value)
+		case "parallel_tool_calls":
+			keepFirst(&f.parallelToolCalls, value)
 		case "reasoning_effort":
 			keepFirst(&f.reasoningEffort, value)
 		case "response_format":

@@ -297,14 +297,21 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 		})
 	}
 
+	tcSpec := common.ParseOpenAIToolChoice(root.Get("tool_choice"))
+	disableParallel := root.Get("parallel_tool_calls").Type == gjson.False
+
 	// Tools mapping: OpenAI tools -> Claude Code tools
+	hasAnthropicTools := false
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() && len(tools.Array()) > 0 {
-		hasAnthropicTools := false
 		tools.ForEach(func(_, tool gjson.Result) bool {
 			if tool.Get("type").String() == "function" {
 				function := tool.Get("function")
+				name := function.Get("name").String()
+				if !tcSpec.AllowsTool(name) {
+					return true
+				}
 				anthropicTool := `{"name":"","description":""}`
-				anthropicTool, _ = sjson.Set(anthropicTool, "name", function.Get("name").String())
+				anthropicTool, _ = sjson.Set(anthropicTool, "name", name)
 				anthropicTool, _ = sjson.Set(anthropicTool, "description", function.Get("description").String())
 
 				// Convert parameters schema for the tool
@@ -313,6 +320,7 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 				} else if parameters := function.Get("parametersJsonSchema"); parameters.Exists() {
 					anthropicTool, _ = sjson.SetRaw(anthropicTool, "input_schema", parameters.Raw)
 				}
+				anthropicTool = common.CopyBoolField(anthropicTool, "strict", function.Get("strict"))
 
 				out, _ = sjson.SetRaw(out, "tools.-1", anthropicTool)
 				hasAnthropicTools = true
@@ -326,33 +334,8 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 	}
 
 	// Tool choice mapping from OpenAI format to Claude Code format
-	if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
-		switch toolChoice.Type {
-		case gjson.String:
-			choice := toolChoice.String()
-			switch choice {
-			case "none":
-				// Leaving tool_choice unset would not stop tool use: Anthropic defaults to
-				// auto whenever tools are present. Omitted when no tools are sent: Anthropic
-				// rejects a tool_choice without tools, and "none" is already its default then.
-				if gjson.Get(out, "tools.#").Int() > 0 {
-					out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"none"}`)
-				}
-			case "auto":
-				out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"auto"}`)
-			case "required":
-				out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"any"}`)
-			}
-		case gjson.JSON:
-			// Specific tool choice mapping
-			if toolChoice.Get("type").String() == "function" {
-				functionName := toolChoice.Get("function.name").String()
-				toolChoiceJSON := `{"type":"tool","name":""}`
-				toolChoiceJSON, _ = sjson.Set(toolChoiceJSON, "name", functionName)
-				out, _ = sjson.SetRaw(out, "tool_choice", toolChoiceJSON)
-			}
-		default:
-		}
+	if tcJSON := common.ClaudeToolChoiceJSON(tcSpec, disableParallel, hasAnthropicTools); tcJSON != "" {
+		out, _ = sjson.SetRaw(out, "tool_choice", tcJSON)
 	}
 
 	// Written last, so the fields above were all set on the small request

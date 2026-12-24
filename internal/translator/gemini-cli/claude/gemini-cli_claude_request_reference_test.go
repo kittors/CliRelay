@@ -139,10 +139,7 @@ func convertClaudeRequestToCLIReference(modelName string, inputRawJSON []byte, _
 				inputSchema := inputSchemaResult.Raw
 				tool, _ := sjson.Delete(toolResult.Raw, "input_schema")
 				tool, _ = sjson.SetRaw(tool, "parametersJsonSchema", inputSchema)
-				tool, _ = sjson.Delete(tool, "strict")
-				tool, _ = sjson.Delete(tool, "input_examples")
-				tool, _ = sjson.Delete(tool, "type")
-				tool, _ = sjson.Delete(tool, "cache_control")
+				tool = translatorcommon.StripAnthropicToolFieldsForGemini(tool)
 				if gjson.Valid(tool) && gjson.Parse(tool).IsObject() {
 					if !hasTools {
 						out, _ = sjson.SetRaw(out, "request.tools", `[{"functionDeclarations":[]}]`)
@@ -153,7 +150,11 @@ func convertClaudeRequestToCLIReference(modelName string, inputRawJSON []byte, _
 			}
 			return true
 		})
-		if !hasTools {
+		if hasTools {
+			if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))); fcJSON != "" {
+				out, _ = sjson.SetRaw(out, "request.toolConfig.functionCallingConfig", fcJSON)
+			}
+		} else {
 			out, _ = sjson.Delete(out, "request.tools")
 		}
 	}

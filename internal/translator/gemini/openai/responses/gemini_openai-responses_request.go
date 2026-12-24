@@ -360,11 +360,15 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 	}
 
 	// Convert tools to Gemini functionDeclarations format
+	tcSpec := translatorcommon.ParseOpenAIToolChoice(root.Get("tool_choice"))
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
 		geminiTools := `[{"functionDeclarations":[]}]`
 
 		tools.ForEach(func(_, tool gjson.Result) bool {
 			if tool.Get("type").String() == "function" {
+				if !tcSpec.AllowsTool(tool.Get("name").String()) {
+					return true
+				}
 				funcDecl := `{"name":"","description":"","parametersJsonSchema":{}}`
 
 				if name := tool.Get("name"); name.Exists() {
@@ -399,6 +403,9 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 		// Only add tools if there are function declarations
 		if funcDecls := gjson.Get(geminiTools, "0.functionDeclarations"); funcDecls.Exists() && len(funcDecls.Array()) > 0 {
 			out, _ = sjson.SetRaw(out, "tools", geminiTools)
+			if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+				out, _ = sjson.SetRaw(out, "toolConfig.functionCallingConfig", fcJSON)
+			}
 		}
 	}
 

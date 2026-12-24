@@ -18,10 +18,12 @@ func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte,
 
 	// One-pass top-level mutate: avoid N full-document sjson copies on large bodies.
 	sets := map[string][]byte{
-		"stream":              util.JSONBool(true),
-		"store":               util.JSONBool(false),
-		"parallel_tool_calls": util.JSONBool(true),
-		"include":             []byte(`["reasoning.encrypted_content"]`),
+		"stream":  util.JSONBool(true),
+		"store":   util.JSONBool(false),
+		"include": []byte(`["reasoning.encrypted_content"]`),
+	}
+	if gjson.GetBytes(rawJSON, "parallel_tool_calls").Type != gjson.False {
+		sets["parallel_tool_calls"] = util.JSONBool(true)
 	}
 	dels := []string{
 		"max_output_tokens",
@@ -32,6 +34,9 @@ func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte,
 		"truncation",
 		"user",
 		"context_management",
+	}
+	if tools := gjson.GetBytes(rawJSON, "tools"); (!tools.IsArray() || len(tools.Array()) == 0) && gjson.GetBytes(rawJSON, "tool_choice").Exists() {
+		dels = append(dels, "tool_choice")
 	}
 
 	inputResult := gjson.GetBytes(rawJSON, "input")

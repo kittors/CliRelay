@@ -187,7 +187,7 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 	} else {
 		out, _ = sjson.Set(out, "reasoning.effort", "medium")
 	}
-	out, _ = sjson.Set(out, "parallel_tool_calls", true)
+	out, _ = sjson.Set(out, "parallel_tool_calls", fields.parallelToolCalls.Type != gjson.False)
 	out, _ = sjson.Set(out, "reasoning.summary", "auto")
 	out, _ = sjson.Set(out, "include", []string{"reasoning.encrypted_content"})
 	out, _ = sjson.Set(out, "model", modelName)
@@ -205,6 +205,7 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 	}
 
 	// Map tools (flatten function fields) once.
+	hasTools := false
 	tools := fields.tools
 	if tools.IsArray() && len(tools.Array()) > 0 {
 		var toolsBuf bytes.Buffer
@@ -219,6 +220,7 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 			}
 			toolsFirst = false
 			toolsBuf.WriteString(raw)
+			hasTools = true
 		}
 		arr := tools.Array()
 		for i := 0; i < len(arr); i++ {
@@ -272,29 +274,24 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 		out, _ = sjson.SetRaw(out, "tools", toolsBuf.String())
 	}
 
-	// Map tool_choice when present.
-	if tc := fields.toolChoice; tc.Exists() {
-		switch {
-		case tc.Type == gjson.String:
-			out, _ = sjson.Set(out, "tool_choice", tc.String())
-		case tc.IsObject():
-			tcType := tc.Get("type").String()
-			if tcType == "function" {
-				name := tc.Get("function.name").String()
-				if name != "" {
-					if short, ok := originalToolNameMap[name]; ok {
-						name = short
-					} else {
-						name = shortenNameIfNeeded(name)
-					}
-				}
-				choice := `{}`
-				choice, _ = sjson.Set(choice, "type", "function")
-				if name != "" {
-					choice, _ = sjson.Set(choice, "name", name)
-				}
-				out, _ = sjson.SetRaw(out, "tool_choice", choice)
-			} else if tcType != "" {
+	// Map tool_choice only when at least one tool is forwarded.
+	if hasTools && fields.toolChoice.Exists() {
+		tc := fields.toolChoice
+		shorten := func(name string) string {
+			if short, ok := originalToolNameMap[name]; ok {
+				return short
+			}
+			return shortenNameIfNeeded(name)
+		}
+		tcSpec := common.ParseOpenAIToolChoice(tc)
+		if val, isRaw, ok := common.CodexToolChoice(tcSpec, shorten); ok {
+			if isRaw {
+				out, _ = sjson.SetRaw(out, "tool_choice", val)
+			} else {
+				out, _ = sjson.Set(out, "tool_choice", val)
+			}
+		} else if tc.IsObject() {
+			if tcType := tc.Get("type").String(); tcType != "" {
 				out, _ = sjson.SetRaw(out, "tool_choice", tc.Raw)
 			}
 		}

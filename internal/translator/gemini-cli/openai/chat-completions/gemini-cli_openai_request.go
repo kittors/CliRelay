@@ -307,6 +307,7 @@ func ConvertOpenAIRequestToGeminiCLI(modelName string, inputRawJSON []byte, _ bo
 	}
 
 	// tools -> request.tools[].functionDeclarations + request.tools[].googleSearch/codeExecution/urlContext passthrough
+	tcSpec := translatorcommon.ParseOpenAIToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))
 	tools := gjson.GetBytes(rawJSON, "tools")
 	if tools.IsArray() && len(tools.Array()) > 0 {
 		functionToolNode := []byte(`{}`)
@@ -318,6 +319,9 @@ func ConvertOpenAIRequestToGeminiCLI(modelName string, inputRawJSON []byte, _ bo
 			if t.Get("type").String() == "function" {
 				fn := t.Get("function")
 				if fn.Exists() && fn.IsObject() {
+					if !tcSpec.AllowsTool(fn.Get("name").String()) {
+						continue
+					}
 					fnRaw := fn.Raw
 					if fn.Get("parameters").Exists() {
 						renamed, errRename := util.RenameKey(fnRaw, "parameters", "parametersJsonSchema")
@@ -409,6 +413,11 @@ func ConvertOpenAIRequestToGeminiCLI(modelName string, inputRawJSON []byte, _ bo
 				toolsNode, _ = sjson.SetRawBytes(toolsNode, "-1", urlNode)
 			}
 			out, _ = sjson.SetRawBytes(out, "request.tools", toolsNode)
+			if hasFunction {
+				if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+					out, _ = sjson.SetRawBytes(out, "request.toolConfig.functionCallingConfig", []byte(fcJSON))
+				}
+			}
 		}
 	}
 

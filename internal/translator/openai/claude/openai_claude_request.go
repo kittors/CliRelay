@@ -314,6 +314,7 @@ func ConvertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 			if inputSchema := tool.Get("input_schema"); inputSchema.Exists() {
 				openAIToolJSON, _ = sjson.Set(openAIToolJSON, "function.parameters", inputSchema.Value())
 			}
+			openAIToolJSON = common.CopyBoolField(openAIToolJSON, "function.strict", tool.Get("strict"))
 
 			toolsJSON, _ = sjson.Set(toolsJSON, "-1", gjson.Parse(openAIToolJSON).Value())
 			return true
@@ -325,33 +326,17 @@ func ConvertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 	}
 
 	// Tool choice mapping - convert Anthropic tool_choice to OpenAI format
-	if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
-		switch toolChoice.Get("type").String() {
-		case "auto":
-			out, _ = sjson.Set(out, "tool_choice", "auto")
-		case "any":
-			out, _ = sjson.Set(out, "tool_choice", "required")
-		case "none":
-			// Keep the tools declared but forbid calling them. Omitted when no tools are
-			// sent: Chat Completions rejects any tool_choice without tools, even "none",
-			// and "none" is already its default then.
-			if gjson.Get(out, "tools.#").Int() > 0 {
-				out, _ = sjson.Set(out, "tool_choice", "none")
+	if tcSpec := common.ParseClaudeToolChoice(root.Get("tool_choice")); tcSpec.Kind != common.ToolChoiceAbsent {
+		hasTools := gjson.Get(out, "tools.#").Int() > 0
+		if val, isRaw, ok := common.OpenAIChatToolChoice(tcSpec, hasTools); ok {
+			if isRaw {
+				out, _ = sjson.SetRaw(out, "tool_choice", val)
+			} else {
+				out, _ = sjson.Set(out, "tool_choice", val)
 			}
-		case "tool":
-			// Specific tool choice
-			toolName := strings.TrimSpace(toolChoice.Get("name").String())
-			if toolName == "" {
-				out, _ = sjson.Set(out, "tool_choice", "auto")
-				break
-			}
-			toolChoiceJSON := `{"type":"function","function":{"name":""}}`
-			toolChoiceJSON, _ = sjson.Set(toolChoiceJSON, "function.name", toolName)
-			out, _ = sjson.SetRaw(out, "tool_choice", toolChoiceJSON)
-		default:
-			// Unknown or missing type: leave tool_choice unset so the upstream default
-			// applies (auto with tools, none without). A forced "auto" behaves the same
-			// when tools are present and is rejected by Chat Completions when they are not.
+		}
+		if hasTools && tcSpec.DisableParallel {
+			out, _ = sjson.Set(out, "parallel_tool_calls", false)
 		}
 	}
 

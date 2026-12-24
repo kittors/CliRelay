@@ -174,7 +174,10 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 		out, _ = sjson.SetRaw(out, "messages.-1", msg)
 	}
 
+	tcSpec := common.ParseOpenAIToolChoice(root.Get("tool_choice"))
+
 	// Convert tools from responses format to chat completions format
+	hasTools := false
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
 		var chatCompletionsTools []interface{}
 
@@ -185,6 +188,9 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 			if toolType != "" && toolType != "function" && tool.IsObject() {
 				// Almost all providers lack built-in tools, so we just ignore them.
 				// chatCompletionsTools = append(chatCompletionsTools, tool.Value())
+				return true
+			}
+			if !tcSpec.AllowsTool(tool.Get("name").String()) {
 				return true
 			}
 
@@ -204,6 +210,7 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 			if parameters := tool.Get("parameters"); parameters.Exists() {
 				function, _ = sjson.SetRaw(function, "parameters", parameters.Raw)
 			}
+			function = common.CopyBoolField(function, "strict", tool.Get("strict"))
 
 			chatTool, _ = sjson.SetRaw(chatTool, "function", function)
 			chatCompletionsTools = append(chatCompletionsTools, gjson.Parse(chatTool).Value())
@@ -213,6 +220,7 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 
 		if len(chatCompletionsTools) > 0 {
 			out, _ = sjson.Set(out, "tools", chatCompletionsTools)
+			hasTools = true
 		}
 	}
 
@@ -224,8 +232,12 @@ func convertOpenAIResponsesRequestToOpenAIChatCompletionsReference(modelName str
 	}
 
 	// Convert tool_choice if present
-	if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
-		out, _ = sjson.Set(out, "tool_choice", toolChoice.String())
+	if val, isRaw, ok := common.OpenAIChatToolChoice(tcSpec, hasTools); ok {
+		if isRaw {
+			out, _ = sjson.SetRaw(out, "tool_choice", val)
+		} else {
+			out, _ = sjson.Set(out, "tool_choice", val)
+		}
 	}
 
 	return common.OutputFormatFromResponses(root).WriteChat([]byte(out))

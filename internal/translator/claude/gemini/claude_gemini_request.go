@@ -314,13 +314,19 @@ func ConvertGeminiRequestToClaude(modelName string, inputRawJSON []byte, stream 
 		out, _ = sjson.SetRaw(out, "messages", messageNodes.String())
 	}
 
+	tcSpec, _ := translatorcommon.ParseGeminiToolConfig(root)
+
 	// Tools mapping: Gemini functionDeclarations -> Claude Code tools
+	hasAnthropicTools := false
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
 		var anthropicTools []interface{}
 
 		tools.ForEach(func(_, tool gjson.Result) bool {
 			if funcDecls := tool.Get("functionDeclarations"); funcDecls.Exists() && funcDecls.IsArray() {
 				funcDecls.ForEach(func(_, funcDecl gjson.Result) bool {
+					if !tcSpec.AllowsTool(funcDecl.Get("name").String()) {
+						return true
+					}
 					anthropicTool := `{"name":"","description":"","input_schema":{}}`
 
 					if name := funcDecl.Get("name"); name.Exists() {
@@ -352,23 +358,13 @@ func ConvertGeminiRequestToClaude(modelName string, inputRawJSON []byte, stream 
 
 		if len(anthropicTools) > 0 {
 			out, _ = sjson.Set(out, "tools", anthropicTools)
+			hasAnthropicTools = true
 		}
 	}
 
 	// Tool config mapping from Gemini format to Claude Code format
-	if toolConfig := root.Get("tool_config"); toolConfig.Exists() {
-		if funcCalling := toolConfig.Get("function_calling_config"); funcCalling.Exists() {
-			if mode := funcCalling.Get("mode"); mode.Exists() {
-				switch mode.String() {
-				case "AUTO":
-					out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"auto"}`)
-				case "NONE":
-					out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"none"}`)
-				case "ANY":
-					out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"any"}`)
-				}
-			}
-		}
+	if tcJSON := translatorcommon.ClaudeToolChoiceJSON(tcSpec, false, hasAnthropicTools); tcJSON != "" {
+		out, _ = sjson.SetRaw(out, "tool_choice", tcJSON)
 	}
 
 	// Stream setting configuration

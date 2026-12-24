@@ -276,11 +276,17 @@ func convertGeminiRequestToOpenAIReference(modelName string, inputRawJSON []byte
 		})
 	}
 
+	tcSpec, _ := translatorcommon.ParseGeminiToolConfig(root)
+
 	// Tools mapping: Gemini tools -> OpenAI tools
+	hasTools := false
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
 		tools.ForEach(func(_, tool gjson.Result) bool {
 			if functionDeclarations := tool.Get("functionDeclarations"); functionDeclarations.Exists() && functionDeclarations.IsArray() {
 				functionDeclarations.ForEach(func(_, funcDecl gjson.Result) bool {
+					if !tcSpec.AllowsTool(funcDecl.Get("name").String()) {
+						return true
+					}
 					openAITool := `{"type":"function","function":{"name":"","description":""}}`
 					openAITool, _ = sjson.Set(openAITool, "function.name", funcDecl.Get("name").String())
 					openAITool, _ = sjson.Set(openAITool, "function.description", funcDecl.Get("description").String())
@@ -293,6 +299,7 @@ func convertGeminiRequestToOpenAIReference(modelName string, inputRawJSON []byte
 					}
 
 					out, _ = sjson.SetRaw(out, "tools.-1", openAITool)
+					hasTools = true
 					return true
 				})
 			}
@@ -300,18 +307,12 @@ func convertGeminiRequestToOpenAIReference(modelName string, inputRawJSON []byte
 		})
 	}
 
-	// Tool choice mapping (Gemini doesn't have direct equivalent, but we can handle it)
-	if toolConfig := root.Get("toolConfig"); toolConfig.Exists() {
-		if functionCallingConfig := toolConfig.Get("functionCallingConfig"); functionCallingConfig.Exists() {
-			mode := functionCallingConfig.Get("mode").String()
-			switch mode {
-			case "NONE":
-				out, _ = sjson.Set(out, "tool_choice", "none")
-			case "AUTO":
-				out, _ = sjson.Set(out, "tool_choice", "auto")
-			case "ANY":
-				out, _ = sjson.Set(out, "tool_choice", "required")
-			}
+	// Tool choice mapping from Gemini toolConfig/tool_config to OpenAI Chat format
+	if val, isRaw, ok := translatorcommon.OpenAIChatToolChoice(tcSpec, hasTools); ok {
+		if isRaw {
+			out, _ = sjson.SetRaw(out, "tool_choice", val)
+		} else {
+			out, _ = sjson.Set(out, "tool_choice", val)
 		}
 	}
 

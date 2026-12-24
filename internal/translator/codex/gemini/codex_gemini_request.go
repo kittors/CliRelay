@@ -204,12 +204,11 @@ func ConvertGeminiRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 	}
 
 	// Tools mapping: Gemini functionDeclarations -> Codex tools
+	tcSpec, hasTC := translatorcommon.ParseGeminiToolConfig(root)
 	tools := root.Get("tools")
 	if tools.IsArray() {
 		// The tools are collected and written over the empty array once, for
 		// the same reason as the input: each append copied the whole request.
-		out, _ = sjson.SetRaw(out, "tools", `[]`)
-		out, _ = sjson.Set(out, "tool_choice", "auto")
 		var toolNodes translatorcommon.JSONArrayBuilder
 		tarr := tools.Array()
 		for i := 0; i < len(tarr); i++ {
@@ -221,6 +220,10 @@ func ConvertGeminiRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 			farr := fns.Array()
 			for j := 0; j < len(farr); j++ {
 				fn := farr[j]
+				origName := fn.Get("name").String()
+				if !tcSpec.AllowsTool(origName) {
+					continue
+				}
 				tool := `{}`
 				tool, _ = sjson.Set(tool, "type", "function")
 				if v := fn.Get("name"); v.Exists() {
@@ -254,6 +257,25 @@ func ConvertGeminiRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 		}
 		if toolNodes.Len() > 0 {
 			out, _ = sjson.SetRaw(out, "tools", toolNodes.String())
+			shorten := func(name string) string {
+				if short, ok := shortMap[name]; ok {
+					return short
+				}
+				return shortenNameIfNeeded(name)
+			}
+			if hasTC {
+				if val, isRaw, ok := translatorcommon.CodexToolChoice(tcSpec, shorten); ok {
+					if isRaw {
+						out, _ = sjson.SetRaw(out, "tool_choice", val)
+					} else {
+						out, _ = sjson.Set(out, "tool_choice", val)
+					}
+				} else {
+					out, _ = sjson.Set(out, "tool_choice", "auto")
+				}
+			} else {
+				out, _ = sjson.Set(out, "tool_choice", "auto")
+			}
 		}
 	}
 

@@ -176,10 +176,7 @@ func ConvertClaudeRequestToCLI(modelName string, inputRawJSON []byte, _ bool) []
 				inputSchema := inputSchemaResult.Raw
 				tool, _ := sjson.Delete(toolResult.Raw, "input_schema")
 				tool, _ = sjson.SetRaw(tool, "parametersJsonSchema", inputSchema)
-				tool, _ = sjson.Delete(tool, "strict")
-				tool, _ = sjson.Delete(tool, "input_examples")
-				tool, _ = sjson.Delete(tool, "type")
-				tool, _ = sjson.Delete(tool, "cache_control")
+				tool = translatorcommon.StripAnthropicToolFieldsForGemini(tool)
 				if gjson.Valid(tool) && gjson.Parse(tool).IsObject() {
 					declarations.Append(tool)
 				}
@@ -188,6 +185,9 @@ func ConvertClaudeRequestToCLI(modelName string, inputRawJSON []byte, _ bool) []
 		})
 		if declarations.Len() > 0 {
 			out, _ = sjson.SetRaw(out, "request.tools", `[{"functionDeclarations":`+declarations.String()+`}]`)
+			if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))); fcJSON != "" {
+				out, _ = sjson.SetRaw(out, "request.toolConfig.functionCallingConfig", fcJSON)
+			}
 		} else {
 			out, _ = sjson.Delete(out, "request.tools")
 		}
