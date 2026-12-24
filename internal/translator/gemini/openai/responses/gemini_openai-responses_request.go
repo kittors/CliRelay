@@ -12,14 +12,21 @@ import (
 
 const geminiResponsesThoughtSignature = common.SkipThoughtSignatureSentinel
 
-func buildGeminiThoughtPart(item gjson.Result) string {
+func buildGeminiThoughtPart(modelName string, item gjson.Result) string {
 	summaryText := item.Get("summary.0.text").String()
-	sig, ok := cache.ResolveGeminiThoughtSignature(item.Get("encrypted_content").String())
-	if !ok {
-		if summaryText == "" {
-			return ""
+	encrypted := item.Get("encrypted_content").String()
+	sig := encrypted
+	// Antigravity shares this translator for Claude models; leave Claude's
+	// encrypted_content untouched so sanitizeAntigravityThoughts decides keep/drop.
+	if cache.GetModelGroup(modelName) != "claude" {
+		resolved, ok := cache.ResolveGeminiThoughtSignature(encrypted)
+		if !ok {
+			if summaryText == "" {
+				return ""
+			}
+			resolved = geminiResponsesThoughtSignature
 		}
-		sig = geminiResponsesThoughtSignature
+		sig = resolved
 	}
 	thought := `{"text":"","thoughtSignature":"","thought":true}`
 	thought, _ = sjson.Set(thought, "text", summaryText)
@@ -30,9 +37,8 @@ func buildGeminiThoughtPart(item gjson.Result) string {
 func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte, stream bool) []byte {
 	rawJSON := inputRawJSON
 
-	// Note: modelName and stream parameters are part of the fixed method signature
-	_ = modelName // Unused but required by interface
-	_ = stream    // Unused but required by interface
+	// stream is part of the fixed translator signature.
+	_ = stream
 
 	// Base Gemini API template (do not include thinkingConfig by default)
 	out := `{"contents":[]}`
@@ -373,7 +379,7 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 
 			case "reasoning":
 				flushPendingThought()
-				pendingThought = buildGeminiThoughtPart(item)
+				pendingThought = buildGeminiThoughtPart(modelName, item)
 			}
 		}
 		flushPendingThought()

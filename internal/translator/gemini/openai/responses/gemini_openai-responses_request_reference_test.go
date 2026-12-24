@@ -354,7 +354,7 @@ func convertOpenAIResponsesRequestToGeminiReference(modelName string, inputRawJS
 
 			case "reasoning":
 				flushPendingThought()
-				pendingThought = buildGeminiThoughtPart(item)
+				pendingThought = buildGeminiThoughtPart(modelName, item)
 			}
 		}
 		flushPendingThought()

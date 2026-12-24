@@ -3,6 +3,7 @@ package cache
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"strings"
 	"sync"
@@ -224,23 +225,74 @@ func ResolveGeminiThoughtSignature(signature string) (string, bool) {
 	if !HasValidSignature("gemini", sig) {
 		return "", false
 	}
-	decoded, ok := decodeSignatureBase64(sig)
-	if !ok || len(decoded) == 0 {
+	payload, ok := unwrapSignatureBase64(sig)
+	if !ok || len(payload) == 0 {
 		return "", false
 	}
-	switch decoded[0] {
+	switch payload[0] {
 	case 0x0a:
 		return sig, true
-	case 0x08, 0x12:
-		// 0x08 is Anthropic's CAIS envelope; single-layer 0x12 overlaps with
-		// classic Claude signatures, so reject it conservatively.
+	case 0x08:
+		// Anthropic's CAIS envelope (single or double base64).
+		return "", false
+	case 0x12:
+		if isGeminiField2Envelope(payload) {
+			return sig, true
+		}
+		return "", false
+	default:
 		return "", false
 	}
-	inner, ok := decodeSignatureBase64(string(decoded))
-	if ok && len(inner) > 0 && (inner[0] == 0x12 || inner[0] == 0x0a) {
-		return sig, true
+}
+
+// unwrapSignatureBase64 strips one or two layers of base64 without assuming
+// which vendor uses double wrapping. Base64 characters are all >= 0x2b, so a
+// decoded byte of 0x08, 0x0a, or 0x12 marks the protobuf payload itself.
+func unwrapSignatureBase64(sig string) ([]byte, bool) {
+	decoded, ok := decodeSignatureBase64(sig)
+	if !ok || len(decoded) == 0 {
+		return nil, false
 	}
-	return "", false
+	if decoded[0] == 0x08 || decoded[0] == 0x0a || decoded[0] == 0x12 {
+		return decoded, true
+	}
+	inner, ok := decodeSignatureBase64(string(decoded))
+	if !ok || len(inner) == 0 {
+		return nil, false
+	}
+	return inner, true
+}
+
+// isGeminiField2Envelope parses a 0x12 length-delimited protobuf record and
+// its leading 0x0a inner block. Claude's classic 0x12 envelopes (including
+// double-base64 variants) begin their inner 0x0a block with 0x08 or 0x18;
+// truncated or structurally invalid payloads are rejected as unrecognized.
+func isGeminiField2Envelope(payload []byte) bool {
+	if len(payload) < 2 || payload[0] != 0x12 {
+		return false
+	}
+	outerLen, n := binary.Uvarint(payload[1:])
+	if n <= 0 || outerLen == 0 {
+		return false
+	}
+	outerStart := 1 + n
+	if outerLen != uint64(len(payload)-outerStart) {
+		return false
+	}
+	outer := payload[outerStart:]
+	if len(outer) < 2 || outer[0] != 0x0a {
+		return false
+	}
+	innerLen, m := binary.Uvarint(outer[1:])
+	if m <= 0 || innerLen == 0 {
+		return false
+	}
+	innerStart := 1 + m
+	if innerLen > uint64(len(outer)-innerStart) {
+		return false
+	}
+	inner := outer[innerStart : innerStart+int(innerLen)]
+	return inner[0] != 0x08 && inner[0] != 0x18
 }
 
 func decodeSignatureBase64(s string) ([]byte, bool) {
