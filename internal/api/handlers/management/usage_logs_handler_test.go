@@ -1929,6 +1929,7 @@ func TestGetPublicUsageLogs_IgnoresChannelFilterAndHidesChannelFacets(t *testing
 	var payload struct {
 		Items []struct {
 			ChannelName string `json:"channel_name"`
+			Provider    string `json:"provider"`
 		} `json:"items"`
 		Filters struct {
 			Channels       []string `json:"channels"`
@@ -1942,10 +1943,22 @@ func TestGetPublicUsageLogs_IgnoresChannelFilterAndHidesChannelFacets(t *testing
 	if len(payload.Items) != 2 {
 		t.Fatalf("items count = %d, want 2 (channels filter must be ignored on public logs)", len(payload.Items))
 	}
+	var codexCount, emptyProviderCount int
 	for i, item := range payload.Items {
 		if item.ChannelName != "" {
 			t.Fatalf("items[%d].channel_name = %q, want empty", i, item.ChannelName)
 		}
+		switch item.Provider {
+		case "codex":
+			codexCount++
+		case "":
+			emptyProviderCount++
+		default:
+			t.Fatalf("items[%d].provider = %q, want codex or empty (source \"other\" must not leak)", i, item.Provider)
+		}
+	}
+	if codexCount != 1 || emptyProviderCount != 1 {
+		t.Fatalf("provider counts = (codex:%d, empty:%d), want (1, 1); items=%+v", codexCount, emptyProviderCount, payload.Items)
 	}
 	if payload.Filters.Channels == nil || len(payload.Filters.Channels) != 0 {
 		t.Fatalf("filters.channels = %#v, want empty slice", payload.Filters.Channels)
@@ -1954,13 +1967,82 @@ func TestGetPublicUsageLogs_IgnoresChannelFilterAndHidesChannelFacets(t *testing
 		t.Fatalf("filters.channel_options = %#v, want empty slice", payload.Filters.ChannelOptions)
 	}
 	rawBody := rec.Body.String()
-	for _, leaked := range []string{"Codex 主渠道", "OpenCode", "owner@example.com"} {
+	for _, leaked := range []string{"Codex 主渠道", "OpenCode", "owner@example.com", `"other"`} {
 		if strings.Contains(rawBody, leaked) {
 			t.Fatalf("public logs leaked %q: %s", leaked, rawBody)
 		}
 	}
 	if !containsString(payload.Filters.Statuses, "success") {
 		t.Fatalf("filters.statuses = %#v, want success", payload.Filters.Statuses)
+	}
+}
+
+func TestGetPublicUsageLogs_HidesUnknownProviderChannelName(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "usage.db")
+	if err := usage.InitDB(dbPath, config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() {
+		usage.CloseDB()
+		_ = os.Remove(dbPath)
+		_ = os.Remove(dbPath + "-wal")
+		_ = os.Remove(dbPath + "-shm")
+	})
+
+	store := &memoryAuthStore{}
+	manager := coreauth.NewManager(store, nil, nil)
+	auth, err := manager.Register(context.Background(), &coreauth.Auth{
+		ID:       "public-lookup-compat-auth",
+		FileName: "acme-relay.json",
+		Provider: "acme-relay",
+		Label:    "Acme-Relay",
+	})
+	if err != nil {
+		t.Fatalf("register auth: %v", err)
+	}
+
+	if err := usage.UpsertAPIKey(usage.APIKeyRow{ID: "public-lookup-compat-key", Key: "sk-test", Name: "Primary"}); err != nil {
+		t.Fatalf("UpsertAPIKey: %v", err)
+	}
+	usage.InsertLog("sk-test", "Primary", "gpt-5.5", "config:acme-relay[tok]", "Acme-Relay", auth.Index, false, time.Now().UTC(), 123, 45, usage.TokenStats{TotalTokens: 3}, "", "")
+
+	h := &Handler{
+		cfg:         &config.Config{},
+		authManager: manager,
+	}
+
+	body := []byte(`{"api_key":"sk-test","days":7,"page":1,"size":50}`)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v0/management/public/usage/logs", bytes.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	h.UsageLogs().GetPublicUsageLogs(c)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d, body=%s", http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	var payload struct {
+		Items []struct {
+			ChannelName string `json:"channel_name"`
+			Provider    string `json:"provider"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if len(payload.Items) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(payload.Items))
+	}
+	if payload.Items[0].Provider != "" || payload.Items[0].ChannelName != "" {
+		t.Fatalf("expected empty provider and channel_name, got %+v", payload.Items[0])
+	}
+	if strings.Contains(strings.ToLower(rec.Body.String()), "acme-relay") {
+		t.Fatalf("public logs leaked acme-relay: %s", rec.Body.String())
 	}
 }
 

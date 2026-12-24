@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/accessfreeze"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 )
 
@@ -244,6 +245,10 @@ func (s *Service) PublicUsageLogs(input PublicLogQueryInput) (map[string]any, er
 		// Infer provider/auth_type before stripping channel identity and labels
 		// (which may contain internal channel names or account emails).
 		enrichLogRowChannelMeta(&result.Items[i], maps.authMetaByIndex, maps.authMetaBySubject)
+		if _, known := accessfreeze.ProviderDisplayName(result.Items[i].Provider); !known {
+			// An operator-named upstream or short legacy source: its value may be the channel's name.
+			result.Items[i].Provider = ""
+		}
 		result.Items[i].ChannelName = ""
 		result.Items[i].Source = ""
 		result.Items[i].AuthIndex = ""
