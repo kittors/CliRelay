@@ -14,6 +14,7 @@ func TestClaudeAdaptiveModelsDeclareTheirOffSwitch(t *testing.T) {
 		offMaxLevel string
 	}{
 		{id: "claude-opus-5-5", off: ClaudeThinkingAlwaysOn},
+		{id: "claude-fable-5-2", off: ClaudeThinkingAlwaysOn},
 		{id: "claude-fable-5-1", off: ClaudeThinkingAlwaysOn},
 		{id: "claude-fable-5", off: ClaudeThinkingAlwaysOn},
 		{id: "claude-opus-5", off: ClaudeThinkingOffDisabled, offMaxLevel: "high"},

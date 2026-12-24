@@ -244,8 +244,8 @@ func applyClaudeHeaders(r *http.Request, auth *cliproxyauth.Auth, apiKey string,
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Stainless-Lang", "js")
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Stainless-Arch", mapStainlessArch())
 	misc.EnsureHeader(r.Header, ginHeaders, "X-Stainless-Os", mapStainlessOS())
-	misc.EnsureHeader(r.Header, ginHeaders, "X-Stainless-Timeout", hdrDefault(hd.Timeout, "600"))
-	// Anthropic gates newer models (e.g. claude-fable-5-1) on the reported
+	misc.EnsureHeader(r.Header, ginHeaders, "X-Stainless-Timeout", hdrDefault(hd.Timeout, config.DefaultClaudeFingerprintStainlessTimeout))
+	// Anthropic gates newer models (e.g. claude-fable-5-1, claude-fable-5-2) on the reported
 	// Claude Code version and on the canonical
 	// "claude-cli/<version> (external, <entrypoint>)" User-Agent shape. A
 	// client that sends its own agent (curl, a bare "claude-cli/x.y.z"

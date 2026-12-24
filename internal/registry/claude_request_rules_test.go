@@ -15,6 +15,7 @@ func TestClaudeCatalogRequestRules(t *testing.T) {
 	cases := map[string]ClaudeRequestRules{
 		"claude-opus-5-5":           both,
 		"claude-sonnet-5-5":         both,
+		"claude-fable-5-2":          both,
 		"claude-fable-5-1":          both,
 		"CLAUDE-OPUS-5-5":           both,
 		"claude-opus-5":             sampling,

@@ -95,3 +95,26 @@ func TestLookupStaticModelInfoResolvesLatestClaude(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeFable52MatchesFable51CatalogSpec(t *testing.T) {
+	fable51 := LookupStaticModelInfo("claude-fable-5-1")
+	fable52 := LookupStaticModelInfo("claude-fable-5-2")
+	if fable51 == nil || fable52 == nil {
+		t.Fatalf("LookupStaticModelInfo: 5-1=%v 5-2=%v, want both present", fable51, fable52)
+	}
+	if fable52.DisplayName != "Claude Fable 5.2" {
+		t.Errorf("DisplayName = %q, want Claude Fable 5.2", fable52.DisplayName)
+	}
+	if fable52.ContextLength != 1000000 || fable52.ContextLength != fable51.ContextLength {
+		t.Errorf("ContextLength = %d, want 1000000 (matching 5-1: %d)", fable52.ContextLength, fable51.ContextLength)
+	}
+	if fable52.MaxCompletionTokens != 128000 || fable52.MaxCompletionTokens != fable51.MaxCompletionTokens {
+		t.Errorf("MaxCompletionTokens = %d, want 128000 (matching 5-1: %d)", fable52.MaxCompletionTokens, fable51.MaxCompletionTokens)
+	}
+	if fable52.Thinking == nil || fable52.Thinking.Adaptive == nil || *fable52.Thinking.Adaptive != *fable51.Thinking.Adaptive {
+		t.Errorf("Adaptive = %+v, want match with 5-1 %+v", fable52.Thinking, fable51.Thinking)
+	}
+	if fable52.ClaudeRequest == nil || *fable52.ClaudeRequest != *fable51.ClaudeRequest {
+		t.Errorf("ClaudeRequest = %+v, want match with 5-1 %+v", fable52.ClaudeRequest, fable51.ClaudeRequest)
+	}
+}

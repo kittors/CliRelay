@@ -23,6 +23,7 @@ func TestClaudeModelTakesOutputFormat(t *testing.T) {
 		{"claude-sonnet-5-5", true},
 		{"claude-fable-5", true},
 		{"claude-fable-5-1", true},
+		{"claude-fable-5-2", true},
 		{"claude-mythos-5", true},
 		{"claude-mythos-5-1", true},
 		{"claude-mythos-preview", true},
