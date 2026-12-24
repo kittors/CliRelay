@@ -8,6 +8,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
@@ -274,13 +275,7 @@ func (ec *ExecutionContext) TranslateRequestPair(payload []byte) ([]byte, []byte
 	if payload == nil {
 		payload = ec.Request.Payload
 	}
-	translated := sdktranslator.TranslateRequest(
-		ec.SourceFormat,
-		ec.Execution.TargetFormat,
-		ec.BaseModel,
-		payload,
-		ec.Execution.TranslateAsStream,
-	)
+	translated := ec.translateRequest(payload)
 	// Skip second translate when original is the same request (empty override,
 	// shared storage with req.Payload, or payload already is OriginalPayload).
 	if ec.originalPayloadIsRequest ||
@@ -288,14 +283,19 @@ func (ec *ExecutionContext) TranslateRequestPair(payload []byte) ([]byte, []byte
 		samePayloadStorage(payload, ec.Request.Payload) && samePayloadStorage(ec.OriginalPayload, ec.Request.Payload) {
 		return translated, translated
 	}
-	originalTranslated := sdktranslator.TranslateRequest(
-		ec.SourceFormat,
-		ec.Execution.TargetFormat,
-		ec.BaseModel,
-		ec.OriginalPayload,
-		ec.Execution.TranslateAsStream,
-	)
+	originalTranslated := ec.translateRequest(ec.OriginalPayload)
 	return translated, originalTranslated
+}
+
+// Responses-to-Responses translators can pass the existing model through.
+// On a virtual route it belongs to the client, while BaseModel is the real
+// model resolved by the scheduler for this attempt.
+func (ec *ExecutionContext) translateRequest(payload []byte) []byte {
+	virtualMember, _ := ec.Options.Metadata[cliproxyexecutor.VirtualModelMemberMetadataKey].(bool)
+	if virtualMember && ec.SourceFormat == sdktranslator.FormatOpenAIResponse && strings.TrimSpace(ec.BaseModel) != "" {
+		payload = util.MutateTopLevelObject(payload, map[string][]byte{"model": util.JSONString(ec.BaseModel)}, nil)
+	}
+	return sdktranslator.TranslateRequest(ec.SourceFormat, ec.Execution.TargetFormat, ec.BaseModel, payload, ec.Execution.TranslateAsStream)
 }
 
 func samePayloadStorage(left, right []byte) bool {
