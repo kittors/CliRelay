@@ -56,6 +56,8 @@ func convertClaudeRequestToCLIReference(modelName string, inputRawJSON []byte, _
 			role := roleResult.String()
 			if role == "assistant" {
 				role = "model"
+			} else if role == "system" {
+				role = "user"
 			}
 
 			contentJSON := `{"role":"","parts":[]}`
@@ -104,13 +106,41 @@ func convertClaudeRequestToCLIReference(modelName string, inputRawJSON []byte, _
 
 					case "image":
 						source := contentResult.Get("source")
-						if source.Get("type").String() == "base64" {
+						switch source.Get("type").String() {
+						case "base64":
 							mimeType := source.Get("media_type").String()
 							data := source.Get("data").String()
 							if mimeType != "" && data != "" {
 								part := `{"inlineData":{"mime_type":"","data":""}}`
 								part, _ = sjson.Set(part, "inlineData.mime_type", mimeType)
 								part, _ = sjson.Set(part, "inlineData.data", data)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
+						case "url":
+							if imageURL := strings.TrimSpace(source.Get("url").String()); imageURL != "" {
+								part := `{"fileData":{"mimeType":"","fileUri":""}}`
+								part, _ = sjson.Set(part, "fileData.mimeType", translatorcommon.ImageMimeFromURL(imageURL))
+								part, _ = sjson.Set(part, "fileData.fileUri", imageURL)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
+						}
+
+					case "document":
+						source := contentResult.Get("source")
+						switch source.Get("type").String() {
+						case "base64":
+							mimeType := strings.TrimSpace(source.Get("media_type").String())
+							data := strings.TrimSpace(source.Get("data").String())
+							if mimeType != "" && data != "" {
+								part := `{"inlineData":{"mime_type":"","data":""}}`
+								part, _ = sjson.Set(part, "inlineData.mime_type", mimeType)
+								part, _ = sjson.Set(part, "inlineData.data", data)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
+						case "text":
+							if text := source.Get("data").String(); text != "" {
+								part := `{"text":""}`
+								part, _ = sjson.Set(part, "text", text)
 								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
 							}
 						}
@@ -131,27 +161,38 @@ func convertClaudeRequestToCLIReference(modelName string, inputRawJSON []byte, _
 	// tools
 	if toolsResult := gjson.GetBytes(rawJSON, "tools"); toolsResult.IsArray() {
 		hasTools := false
+		var declaredNames map[string]struct{}
 		toolsResult.ForEach(func(_, toolResult gjson.Result) bool {
 			inputSchemaResult := toolResult.Get("input_schema")
 			if inputSchemaResult.Exists() && inputSchemaResult.IsObject() {
 				inputSchema := inputSchemaResult.Raw
 				tool, _ := sjson.Delete(toolResult.Raw, "input_schema")
 				tool, _ = sjson.SetRaw(tool, "parametersJsonSchema", inputSchema)
-				tool, _ = sjson.Delete(tool, "strict")
-				tool, _ = sjson.Delete(tool, "input_examples")
-				tool, _ = sjson.Delete(tool, "type")
-				tool, _ = sjson.Delete(tool, "cache_control")
+				tool = translatorcommon.StripAnthropicToolFieldsForGemini(tool)
 				if gjson.Valid(tool) && gjson.Parse(tool).IsObject() {
 					if !hasTools {
 						out, _ = sjson.SetRaw(out, "request.tools", `[{"functionDeclarations":[]}]`)
 						hasTools = true
 					}
 					out, _ = sjson.SetRaw(out, "request.tools.0.functionDeclarations.-1", tool)
+					if name := toolResult.Get("name").String(); name != "" {
+						if declaredNames == nil {
+							declaredNames = make(map[string]struct{})
+						}
+						declaredNames[name] = struct{}{}
+					}
 				}
 			}
 			return true
 		})
-		if !hasTools {
+		if hasTools {
+			tcSpec := translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))
+			if _, ok := declaredNames[tcSpec.Name]; tcSpec.Kind != translatorcommon.ToolChoiceNamed || ok {
+				if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+					out, _ = sjson.SetRaw(out, "request.toolConfig.functionCallingConfig", fcJSON)
+				}
+			}
+		} else {
 			out, _ = sjson.Delete(out, "request.tools")
 		}
 	}

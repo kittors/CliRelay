@@ -12,6 +12,7 @@ import (
 func TestStaticReasoningLevelsForClaudeModels(t *testing.T) {
 	cases := map[string][]string{
 		"claude-opus-5-5":   {"low", "medium", "high", "xhigh", "max"},
+		"claude-fable-5-2":  {"low", "medium", "high", "xhigh", "max"},
 		"claude-fable-5-1":  {"low", "medium", "high", "xhigh", "max"},
 		"claude-sonnet-5-5": {"none", "low", "medium", "high", "xhigh", "max"},
 		"claude-opus-4-7":   {"none", "low", "medium", "high", "xhigh", "max"},

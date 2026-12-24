@@ -129,10 +129,15 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 						case "file":
 							if role == "user" {
 								fileData := it.Get("file.file_data").String()
+								fileID := it.Get("file.file_id").String()
 								filename := it.Get("file.filename").String()
-								if fileData != "" {
+								if fileData != "" || fileID != "" {
 									startPart(&inputBuf, &partsFirst, "input_file")
-									writeStringMember(&inputBuf, "file_data", fileData)
+									if fileData != "" {
+										writeStringMember(&inputBuf, "file_data", fileData)
+									} else {
+										writeStringMember(&inputBuf, "file_id", fileID)
+									}
 									if filename != "" {
 										writeStringMember(&inputBuf, "filename", filename)
 									}
@@ -187,7 +192,7 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 	} else {
 		out, _ = sjson.Set(out, "reasoning.effort", "medium")
 	}
-	out, _ = sjson.Set(out, "parallel_tool_calls", true)
+	out, _ = sjson.Set(out, "parallel_tool_calls", fields.parallelToolCalls.Type != gjson.False)
 	out, _ = sjson.Set(out, "reasoning.summary", "auto")
 	out, _ = sjson.Set(out, "include", []string{"reasoning.encrypted_content"})
 	out, _ = sjson.Set(out, "model", modelName)
@@ -205,96 +210,96 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 	}
 
 	// Map tools (flatten function fields) once.
+	hasTools := false
+	var tcSpec common.ToolChoiceSpec
 	tools := fields.tools
 	if tools.IsArray() && len(tools.Array()) > 0 {
-		var toolsBuf bytes.Buffer
-		toolsBuf.WriteByte('[')
-		toolsFirst := true
-		appendTool := func(raw string) {
-			if raw == "" {
-				return
-			}
-			if !toolsFirst {
-				toolsBuf.WriteByte(',')
-			}
-			toolsFirst = false
-			toolsBuf.WriteString(raw)
-		}
-		arr := tools.Array()
-		for i := 0; i < len(arr); i++ {
-			t := arr[i]
-			toolType := t.Get("type").String()
-			if toolType != "" && toolType != "function" && t.IsObject() {
-				appendTool(t.Raw)
-				continue
-			}
-			if toolType == "function" {
-				item := `{}`
-				item, _ = sjson.Set(item, "type", "function")
-				fn := t.Get("function")
-				if fn.Exists() {
-					if v := fn.Get("name"); v.Exists() {
-						name := v.String()
-						if short, ok := originalToolNameMap[name]; ok {
-							name = short
-						} else {
-							name = shortenNameIfNeeded(name)
-						}
-						item, _ = sjson.Set(item, "name", name)
-					}
-					if v := fn.Get("description"); v.Exists() {
-						item, _ = sjson.Set(item, "description", v.Value())
-					}
-					if v := fn.Get("parameters"); v.Exists() {
-						item, _ = sjson.SetRaw(item, "parameters", v.Raw)
-					}
-					// Chat Completions treats a function without strict (or
-					// with strict null) as non-strict. The Responses API
-					// treats a missing strict as a request to try strict
-					// mode. On 2026-11-11 the Codex backend fell back to
-					// non-strict only when the request had no Version
-					// header; with the one Codex clients send (the executor
-					// forwards it), gpt-6-astra rejected Codex App's
-					// automation_update (root "properties":{} beside a oneOf
-					// of $ref branches) with "required property 'id' is
-					// unsatisfiable". Write the Chat default out, as the
-					// Claude and Gemini translators to Codex already do.
-					if v := fn.Get("strict"); v.Exists() && v.Type != gjson.Null {
-						item, _ = sjson.Set(item, "strict", v.Value())
-					} else {
-						item, _ = sjson.Set(item, "strict", false)
-					}
+		tcSpec = common.ParseOpenAIToolChoice(fields.toolChoice)
+		if tcSpec.Kind != common.ToolChoiceAllowed || len(tcSpec.AllowedOrder) > 0 {
+			var toolsBuf bytes.Buffer
+			toolsBuf.WriteByte('[')
+			toolsFirst := true
+			appendTool := func(raw string) {
+				if raw == "" {
+					return
 				}
-				appendTool(item)
+				if !toolsFirst {
+					toolsBuf.WriteByte(',')
+				}
+				toolsFirst = false
+				toolsBuf.WriteString(raw)
+				hasTools = true
 			}
+			arr := tools.Array()
+			for i := 0; i < len(arr); i++ {
+				t := arr[i]
+				toolType := t.Get("type").String()
+				if toolType != "" && toolType != "function" && t.IsObject() {
+					appendTool(t.Raw)
+					continue
+				}
+				if toolType == "function" {
+					item := `{}`
+					item, _ = sjson.Set(item, "type", "function")
+					fn := t.Get("function")
+					if fn.Exists() {
+						if v := fn.Get("name"); v.Exists() {
+							name := v.String()
+							if short, ok := originalToolNameMap[name]; ok {
+								name = short
+							} else {
+								name = shortenNameIfNeeded(name)
+							}
+							item, _ = sjson.Set(item, "name", name)
+						}
+						if v := fn.Get("description"); v.Exists() {
+							item, _ = sjson.Set(item, "description", v.Value())
+						}
+						if v := fn.Get("parameters"); v.Exists() {
+							item, _ = sjson.SetRaw(item, "parameters", v.Raw)
+						}
+						// Chat Completions treats a function without strict (or
+						// with strict null) as non-strict. The Responses API
+						// treats a missing strict as a request to try strict
+						// mode. On 2026-11-11 the Codex backend fell back to
+						// non-strict only when the request had no Version
+						// header; with the one Codex clients send (the executor
+						// forwards it), gpt-6-astra rejected Codex App's
+						// automation_update (root "properties":{} beside a oneOf
+						// of $ref branches) with "required property 'id' is
+						// unsatisfiable". Write the Chat default out, as the
+						// Claude and Gemini translators to Codex already do.
+						if v := fn.Get("strict"); v.Exists() && v.Type != gjson.Null {
+							item, _ = sjson.Set(item, "strict", v.Value())
+						} else {
+							item, _ = sjson.Set(item, "strict", false)
+						}
+					}
+					appendTool(item)
+				}
+			}
+			toolsBuf.WriteByte(']')
+			out, _ = sjson.SetRaw(out, "tools", toolsBuf.String())
 		}
-		toolsBuf.WriteByte(']')
-		out, _ = sjson.SetRaw(out, "tools", toolsBuf.String())
 	}
 
-	// Map tool_choice when present.
-	if tc := fields.toolChoice; tc.Exists() {
-		switch {
-		case tc.Type == gjson.String:
-			out, _ = sjson.Set(out, "tool_choice", tc.String())
-		case tc.IsObject():
-			tcType := tc.Get("type").String()
-			if tcType == "function" {
-				name := tc.Get("function.name").String()
-				if name != "" {
-					if short, ok := originalToolNameMap[name]; ok {
-						name = short
-					} else {
-						name = shortenNameIfNeeded(name)
-					}
-				}
-				choice := `{}`
-				choice, _ = sjson.Set(choice, "type", "function")
-				if name != "" {
-					choice, _ = sjson.Set(choice, "name", name)
-				}
-				out, _ = sjson.SetRaw(out, "tool_choice", choice)
-			} else if tcType != "" {
+	// Map tool_choice only when at least one tool is forwarded.
+	if hasTools && fields.toolChoice.Exists() {
+		tc := fields.toolChoice
+		shorten := func(name string) string {
+			if short, ok := originalToolNameMap[name]; ok {
+				return short
+			}
+			return shortenNameIfNeeded(name)
+		}
+		if val, isRaw, ok := common.CodexToolChoice(tcSpec, shorten); ok {
+			if isRaw {
+				out, _ = sjson.SetRaw(out, "tool_choice", val)
+			} else {
+				out, _ = sjson.Set(out, "tool_choice", val)
+			}
+		} else if tc.IsObject() {
+			if tcType := tc.Get("type").String(); tcType != "" {
 				out, _ = sjson.SetRaw(out, "tool_choice", tc.Raw)
 			}
 		}

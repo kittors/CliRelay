@@ -24,12 +24,15 @@ type codexImageSSEFramer struct {
 	normalizer *codexImageStreamNormalizer
 	// Responses passthrough must retain late metadata and multi-data boundaries.
 	waitForDelimiter bool
-	pending          [][]byte
-	data             [][]byte
-	synthetic        [][]byte
-	buffered         int
-	streaming        bool
-	limit            int // zero uses maxCodexImageSSEBufferedBytes; small values aid boundary tests
+	// skipImageNormalize frames events and compacts multi-data JSON without
+	// applying Codex image fallback rewrites (used by non-Codex executors).
+	skipImageNormalize bool
+	pending            [][]byte
+	data               [][]byte
+	synthetic          [][]byte
+	buffered           int
+	streaming          bool
+	limit              int // zero uses maxCodexImageSSEBufferedBytes; small values aid boundary tests
 }
 
 func (f *codexImageSSEFramer) push(line []byte) ([][]byte, error) {
@@ -99,6 +102,10 @@ func (f *codexImageSSEFramer) normalize(payload []byte) {
 				break
 			}
 		}
+	}
+	if f.skipImageNormalize {
+		f.data = nil
+		return
 	}
 	events := normalizeCodexImageGenerationOutboundEventWithState(f.normalizer, canonical)
 	if len(events) == 0 {

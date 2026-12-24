@@ -36,8 +36,11 @@ func (e *GeminiVertexExecutor) buildVertexPayload(execCtx *ExecutionContext) ([]
 		return convertToImagenRequest(execCtx.Request.Payload)
 	}
 
-	body, originalTranslated := execCtx.TranslateRequestPair(execCtx.Request.Payload)
-	body, err := thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(execCtx.Request.Payload)
+	if err != nil {
+		return nil, err
+	}
+	body, err = thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}
@@ -53,8 +56,11 @@ func (e *GeminiVertexExecutor) buildVertexCountTokensPayload(execCtx *ExecutionC
 		return nil, nil
 	}
 
-	body, _ := execCtx.TranslateRequestPair(execCtx.Request.Payload)
-	body, err := thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
+	body, _, err := execCtx.TranslateRequestPairChecked(execCtx.Request.Payload)
+	if err != nil {
+		return nil, err
+	}
+	body, err = thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +168,9 @@ func (e *GeminiVertexExecutor) executeVertexStream(
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 
-	httpReq, err := e.newVertexHTTPRequest(execCtx.Context, auth, url, body, apiKey, saJSON)
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
+	httpReq, err := e.newVertexHTTPRequest(streamCtx, auth, url, body, apiKey, saJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +196,7 @@ func (e *GeminiVertexExecutor) executeVertexStream(
 		return nil, statusErr{code: httpResp.StatusCode, msg: string(b), headers: failureHeaders(httpResp.Header)}
 	}
 
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	out := make(chan cliproxyexecutor.StreamChunk)
 	go func() {
 		defer close(out)
@@ -211,11 +220,14 @@ func (e *GeminiVertexExecutor) executeVertexStream(
 				out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
 			}
 		}
-		lines := sdktranslator.TranslateStream(execCtx.Context, execCtx.Execution.TargetFormat, execCtx.SourceFormat, execCtx.Request.Model, execCtx.OriginalPayload, body, []byte("[DONE]"), &param)
-		for i := range lines {
-			out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
+		errScan := scanner.Err()
+		if !isUpstreamStreamIdleTimeout(errScan) {
+			lines := sdktranslator.TranslateStream(execCtx.Context, execCtx.Execution.TargetFormat, execCtx.SourceFormat, execCtx.Request.Model, execCtx.OriginalPayload, body, []byte("[DONE]"), &param)
+			for i := range lines {
+				out <- cliproxyexecutor.StreamChunk{Payload: []byte(lines[i])}
+			}
 		}
-		if errScan := scanner.Err(); errScan != nil {
+		if errScan != nil {
 			recorder.RecordResponseError(errScan)
 			reporter.publishFailure(execCtx.Context)
 			out <- cliproxyexecutor.StreamChunk{Err: errScan}

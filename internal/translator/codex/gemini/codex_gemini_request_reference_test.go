@@ -102,12 +102,31 @@ func convertGeminiRequestToCodexReference(modelName string, inputRawJSON []byte,
 				continue
 			}
 			parr := parts.Array()
+			hasMedia := false
+			for j := 0; j < len(parr); j++ {
+				p := parr[j]
+				if p.Get("inlineData").Exists() || p.Get("inline_data").Exists() || p.Get("fileData").Exists() || p.Get("file_data").Exists() {
+					hasMedia = true
+					break
+				}
+			}
+			var pendingParts translatorcommon.JSONArrayBuilder
+			flushPendingMsg := func() {
+				if pendingParts.Len() > 0 {
+					msg := `{"type":"message","role":"","content":[]}`
+					msg, _ = sjson.Set(msg, "role", role)
+					msg, _ = sjson.SetRaw(msg, "content", pendingParts.String())
+					out, _ = sjson.SetRaw(out, "input.-1", msg)
+					pendingParts = translatorcommon.JSONArrayBuilder{}
+				}
+			}
+			appendMsgPart := func(part string) {
+				pendingParts.Append(part)
+			}
 			for j := 0; j < len(parr); j++ {
 				p := parr[j]
 				// text part
 				if t := p.Get("text"); t.Exists() {
-					msg := `{"type":"message","role":"","content":[]}`
-					msg, _ = sjson.Set(msg, "role", role)
 					partType := "input_text"
 					if role == "assistant" {
 						partType = "output_text"
@@ -115,13 +134,74 @@ func convertGeminiRequestToCodexReference(modelName string, inputRawJSON []byte,
 					part := `{}`
 					part, _ = sjson.Set(part, "type", partType)
 					part, _ = sjson.Set(part, "text", t.String())
-					msg, _ = sjson.SetRaw(msg, "content.-1", part)
-					out, _ = sjson.SetRaw(out, "input.-1", msg)
+					if !hasMedia {
+						msg := `{"type":"message","role":"","content":[]}`
+						msg, _ = sjson.Set(msg, "role", role)
+						msg, _ = sjson.SetRaw(msg, "content.-1", part)
+						out, _ = sjson.SetRaw(out, "input.-1", msg)
+					} else {
+						appendMsgPart(part)
+					}
+					continue
+				}
+
+				// inline data (image / PDF)
+				inlineData := p.Get("inlineData")
+				mimeKey := "mimeType"
+				if !inlineData.Exists() {
+					inlineData = p.Get("inline_data")
+					mimeKey = "mime_type"
+				}
+				if inlineData.Exists() {
+					mimeType := inlineData.Get(mimeKey).String()
+					if mimeType == "" {
+						mimeType = inlineData.Get("mimeType").String()
+					}
+					if mimeType == "" {
+						mimeType = inlineData.Get("mime_type").String()
+					}
+					data := strings.TrimSpace(inlineData.Get("data").String())
+					baseMime := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
+					if data != "" {
+						if baseMime == "application/pdf" {
+							part := `{"type":"input_file","file_data":""}`
+							part, _ = sjson.Set(part, "file_data", translatorcommon.FormatDataURL(mimeType, data))
+							appendMsgPart(part)
+						} else if baseMime == "" || strings.HasPrefix(baseMime, "image/") {
+							if mimeType == "" {
+								mimeType = "application/octet-stream"
+							}
+							part := `{"type":"input_image","image_url":""}`
+							part, _ = sjson.Set(part, "image_url", translatorcommon.FormatDataURL(mimeType, data))
+							appendMsgPart(part)
+						}
+					}
+					continue
+				}
+
+				// file data (remote image URL)
+				fileData := p.Get("fileData")
+				fileURIKey := "fileUri"
+				fileMimeKey := "mimeType"
+				if !fileData.Exists() {
+					fileData = p.Get("file_data")
+					fileURIKey = "file_uri"
+					fileMimeKey = "mime_type"
+				}
+				if fileData.Exists() {
+					fileURI := strings.TrimSpace(fileData.Get(fileURIKey).String())
+					baseMime := strings.ToLower(strings.TrimSpace(fileData.Get(fileMimeKey).String()))
+					if fileURI != "" && (baseMime == "" || strings.HasPrefix(baseMime, "image/")) {
+						part := `{"type":"input_image","image_url":""}`
+						part, _ = sjson.Set(part, "image_url", fileURI)
+						appendMsgPart(part)
+					}
 					continue
 				}
 
 				// function call from model
 				if fc := p.Get("functionCall"); fc.Exists() {
+					flushPendingMsg()
 					fn := `{"type":"function_call"}`
 					if name := fc.Get("name"); name.Exists() {
 						n := name.String()
@@ -147,6 +227,7 @@ func convertGeminiRequestToCodexReference(modelName string, inputRawJSON []byte,
 
 				// function response from user
 				if fr := p.Get("functionResponse"); fr.Exists() {
+					flushPendingMsg()
 					fno := `{"type":"function_call_output"}`
 					parsed := translatorcommon.ParseGeminiFunctionResponse(fr)
 					if parsed.HasImage() {
@@ -172,14 +253,15 @@ func convertGeminiRequestToCodexReference(modelName string, inputRawJSON []byte,
 					continue
 				}
 			}
+			flushPendingMsg()
 		}
 	}
 
 	// Tools mapping: Gemini functionDeclarations -> Codex tools
+	tcSpec, hasTC := translatorcommon.ParseGeminiToolConfig(root)
 	tools := root.Get("tools")
 	if tools.IsArray() {
-		out, _ = sjson.SetRaw(out, "tools", `[]`)
-		out, _ = sjson.Set(out, "tool_choice", "auto")
+		var toolNodes translatorcommon.JSONArrayBuilder
 		tarr := tools.Array()
 		for i := 0; i < len(tarr); i++ {
 			td := tarr[i]
@@ -190,6 +272,9 @@ func convertGeminiRequestToCodexReference(modelName string, inputRawJSON []byte,
 			farr := fns.Array()
 			for j := 0; j < len(farr); j++ {
 				fn := farr[j]
+				if !tcSpec.AllowsTool(fn.Get("name").String()) {
+					continue
+				}
 				tool := `{}`
 				tool, _ = sjson.Set(tool, "type", "function")
 				if v := fn.Get("name"); v.Exists() {
@@ -218,7 +303,29 @@ func convertGeminiRequestToCodexReference(modelName string, inputRawJSON []byte,
 					tool, _ = sjson.SetRaw(tool, "parameters", cleaned)
 				}
 				tool, _ = sjson.Set(tool, "strict", false)
-				out, _ = sjson.SetRaw(out, "tools.-1", tool)
+				toolNodes.Append(tool)
+			}
+		}
+		if toolNodes.Len() > 0 {
+			out, _ = sjson.SetRaw(out, "tools", toolNodes.String())
+			shorten := func(name string) string {
+				if short, ok := shortMap[name]; ok {
+					return short
+				}
+				return shortenNameIfNeeded(name)
+			}
+			if hasTC {
+				if val, isRaw, ok := translatorcommon.CodexToolChoice(tcSpec, shorten); ok {
+					if isRaw {
+						out, _ = sjson.SetRaw(out, "tool_choice", val)
+					} else {
+						out, _ = sjson.Set(out, "tool_choice", val)
+					}
+				} else {
+					out, _ = sjson.Set(out, "tool_choice", "auto")
+				}
+			} else {
+				out, _ = sjson.Set(out, "tool_choice", "auto")
 			}
 		}
 	}

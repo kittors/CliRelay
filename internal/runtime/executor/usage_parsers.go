@@ -206,13 +206,18 @@ func parseClaudeUsage(data []byte) usage.Detail {
 	return claudeUsageDetail(usageNode)
 }
 
+// Claude reports cache reads and writes separately from input_tokens.
+func claudeTotalTokens(detail usage.Detail) int64 {
+	return detail.InputTokens + detail.CacheReadTokens + detail.CacheWriteTokens + detail.OutputTokens
+}
+
 func claudeUsageDetail(usageNode gjson.Result) usage.Detail {
 	detail := usage.Detail{
 		InputTokens:  usageNode.Get("input_tokens").Int(),
 		OutputTokens: usageNode.Get("output_tokens").Int(),
 	}
 	applyClaudeCacheUsage(&detail, usageNode)
-	detail.TotalTokens = detail.InputTokens + detail.OutputTokens
+	detail.TotalTokens = claudeTotalTokens(detail)
 	return detail
 }
 
@@ -261,7 +266,7 @@ func (u *claudeStreamUsage) observe(line []byte) (usage.Detail, bool) {
 	if detail.CachedTokens == 0 {
 		detail.CachedTokens = detail.CacheWriteTokens
 	}
-	detail.TotalTokens = detail.InputTokens + detail.OutputTokens
+	detail.TotalTokens = claudeTotalTokens(detail)
 	return detail, true
 }
 

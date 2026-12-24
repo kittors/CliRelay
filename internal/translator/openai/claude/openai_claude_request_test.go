@@ -795,8 +795,8 @@ func TestConvertClaudeRequestToOpenAI_ToolsAndToolChoiceNameInvariantsGenerated(
 				if resultJSON.Get("tools.0.function.name").Exists() {
 					t.Fatalf("invalid tool name should not be emitted: %s", result)
 				}
-				if got := resultJSON.Get("tool_choice").String(); got != "auto" {
-					t.Fatalf("invalid tool_choice should downgrade to auto, got %q: %s", got, result)
+				if resultJSON.Get("tool_choice").Exists() {
+					t.Fatalf("tool_choice must be omitted when no tools are emitted, got %s", resultJSON.Get("tool_choice").Raw)
 				}
 			}
 		})

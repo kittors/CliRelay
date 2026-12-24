@@ -37,8 +37,11 @@ func (e *AntigravityExecutor) obfuscateSensitiveWords(payload []byte) []byte {
 }
 
 func (e *AntigravityExecutor) buildAntigravityPayload(execCtx *ExecutionContext) ([]byte, error) {
-	body, originalTranslated := execCtx.TranslateRequestPair(execCtx.Request.Payload)
-	body, err := thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(execCtx.Request.Payload)
+	if err != nil {
+		return nil, err
+	}
+	body, err = thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}
@@ -48,8 +51,11 @@ func (e *AntigravityExecutor) buildAntigravityPayload(execCtx *ExecutionContext)
 }
 
 func (e *AntigravityExecutor) buildAntigravityCountTokensPayload(execCtx *ExecutionContext) ([]byte, error) {
-	body, _ := execCtx.TranslateRequestPair(execCtx.Request.Payload)
-	body, err := thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
+	body, _, err := execCtx.TranslateRequestPairChecked(execCtx.Request.Payload)
+	if err != nil {
+		return nil, err
+	}
+	body, err = thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}

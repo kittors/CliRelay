@@ -167,7 +167,7 @@ func ConvertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 					case "redacted_thinking":
 						// Explicitly ignore redacted_thinking - never map to reasoning_content (AC2)
 
-					case "text", "image":
+					case "text", "image", "document":
 						if contentItem, ok := convertClaudeContentPart(part); ok {
 							contentItems = append(contentItems, contentItem)
 						}
@@ -314,6 +314,7 @@ func ConvertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 			if inputSchema := tool.Get("input_schema"); inputSchema.Exists() {
 				openAIToolJSON, _ = sjson.Set(openAIToolJSON, "function.parameters", inputSchema.Value())
 			}
+			openAIToolJSON = common.CopyBoolField(openAIToolJSON, "function.strict", tool.Get("strict"))
 
 			toolsJSON, _ = sjson.Set(toolsJSON, "-1", gjson.Parse(openAIToolJSON).Value())
 			return true
@@ -325,33 +326,17 @@ func ConvertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 	}
 
 	// Tool choice mapping - convert Anthropic tool_choice to OpenAI format
-	if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
-		switch toolChoice.Get("type").String() {
-		case "auto":
-			out, _ = sjson.Set(out, "tool_choice", "auto")
-		case "any":
-			out, _ = sjson.Set(out, "tool_choice", "required")
-		case "none":
-			// Keep the tools declared but forbid calling them. Omitted when no tools are
-			// sent: Chat Completions rejects any tool_choice without tools, even "none",
-			// and "none" is already its default then.
-			if gjson.Get(out, "tools.#").Int() > 0 {
-				out, _ = sjson.Set(out, "tool_choice", "none")
+	if tcSpec := common.ParseClaudeToolChoice(root.Get("tool_choice")); tcSpec.Kind != common.ToolChoiceAbsent {
+		hasTools := gjson.Get(out, "tools.#").Int() > 0
+		if val, isRaw, ok := common.OpenAIChatToolChoice(tcSpec, hasTools); ok {
+			if isRaw {
+				out, _ = sjson.SetRaw(out, "tool_choice", val)
+			} else {
+				out, _ = sjson.Set(out, "tool_choice", val)
 			}
-		case "tool":
-			// Specific tool choice
-			toolName := strings.TrimSpace(toolChoice.Get("name").String())
-			if toolName == "" {
-				out, _ = sjson.Set(out, "tool_choice", "auto")
-				break
-			}
-			toolChoiceJSON := `{"type":"function","function":{"name":""}}`
-			toolChoiceJSON, _ = sjson.Set(toolChoiceJSON, "function.name", toolName)
-			out, _ = sjson.SetRaw(out, "tool_choice", toolChoiceJSON)
-		default:
-			// Unknown or missing type: leave tool_choice unset so the upstream default
-			// applies (auto with tools, none without). A forced "auto" behaves the same
-			// when tools are present and is rejected by Chat Completions when they are not.
+		}
+		if hasTools && tcSpec.DisableParallel {
+			out, _ = sjson.Set(out, "parallel_tool_calls", false)
 		}
 	}
 
@@ -408,6 +393,41 @@ func convertClaudeContentPart(part gjson.Result) (string, bool) {
 		imageContent, _ = sjson.Set(imageContent, "image_url.url", imageURL)
 
 		return imageContent, true
+
+	case "document":
+		source := part.Get("source")
+		if !source.Exists() {
+			return "", false
+		}
+		switch source.Get("type").String() {
+		case "base64":
+			mediaType := strings.TrimSpace(source.Get("media_type").String())
+			data := strings.TrimSpace(source.Get("data").String())
+			if mediaType == "" || data == "" {
+				return "", false
+			}
+			filename := strings.TrimSpace(part.Get("title").String())
+			if filename == "" {
+				filename = "document"
+				if mediaType == "application/pdf" {
+					filename = "document.pdf"
+				}
+			}
+			fileContent := `{"type":"file","file":{"filename":"","file_data":""}}`
+			fileContent, _ = sjson.Set(fileContent, "file.filename", filename)
+			fileContent, _ = sjson.Set(fileContent, "file.file_data", common.FormatDataURL(mediaType, data))
+			return fileContent, true
+		case "text":
+			text := source.Get("data").String()
+			if strings.TrimSpace(text) == "" {
+				return "", false
+			}
+			textContent := `{"type":"text","text":""}`
+			textContent, _ = sjson.Set(textContent, "text", text)
+			return textContent, true
+		default:
+			return "", false
+		}
 
 	default:
 		return "", false

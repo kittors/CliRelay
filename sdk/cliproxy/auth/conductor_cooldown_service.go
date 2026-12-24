@@ -241,6 +241,9 @@ func (s cooldownService) applyFailureLocked(auth *Auth, result Result, now time.
 	if auth == nil {
 		return
 	}
+	if result.Error != nil && isSandboxLockdownError(result.Error) {
+		return
+	}
 	// Client request errors (400 invalid payload/image/etc.) are not auth health
 	// signals, so single occurrences do not start a cooldown. However, repeated
 	// upstream safety blocks (such as misalignment_policy_violation) or repeated
@@ -352,7 +355,15 @@ func (s cooldownService) applyModelFailureLocked(auth *Auth, result Result, now 
 				// The proxy in front of the upstream failed, not this credential.
 				state.NextRetryAfter = time.Time{}
 			} else if wait, ok := upstreamFailureCooldown(result); ok {
-				// The upstream said how long to leave it alone.
+				// The upstream said how long to leave it alone. A capacity
+				// refusal names the client's backoff, not how long this
+				// credential must stay out: every account would draw the same
+				// answer, and the figure an overloaded fleet ships (Codex sends
+				// ~370s) would empty a small pool for six minutes. Bound that
+				// case; ordinary 5xx hints are still followed.
+				if isTransientUpstreamOverloadError(result.Error) {
+					wait = min(wait, maxTransientOverloadCooldown)
+				}
 				state.NextRetryAfter = now.Add(wait)
 			} else if isTransientUpstreamOverloadError(result.Error) {
 				state.NextRetryAfter = now.Add(transientUpstreamOverloadCooldown)
@@ -486,6 +497,10 @@ const transientRateLimitCooldown = time.Minute
 // recovers before a retrying client can notice it was ever empty.
 const transientUpstreamOverloadCooldown = 5 * time.Second
 
+// maxTransientOverloadCooldown bounds a wait an overloaded fleet published for
+// itself. It is the client's retry-after, not a statement about this credential.
+const maxTransientOverloadCooldown = time.Minute
+
 // isTransientUpstreamOverloadError reports whether a 5xx describes the provider
 // shedding load rather than a fault attributable to this credential.
 //
@@ -508,6 +523,7 @@ func isTransientUpstreamOverloadError(err *Error) bool {
 	for _, signal := range []string{
 		"server_is_overloaded",
 		"service_unavailable_error",
+		"service_unavailable",
 		"overloaded",
 	} {
 		if strings.Contains(haystack, signal) {

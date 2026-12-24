@@ -210,35 +210,26 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 
 						case "image_url":
 							// Convert OpenAI image format to Claude Code format
-							imageURL := part.Get("image_url.url").String()
-							if strings.HasPrefix(imageURL, "data:") {
-								// Extract base64 data and media type from data URL
-								parts := strings.Split(imageURL, ",")
-								if len(parts) == 2 {
-									mediaTypePart := strings.Split(parts[0], ";")[0]
-									mediaType := strings.TrimPrefix(mediaTypePart, "data:")
-									data := parts[1]
-
-									imagePart := `{"type":"image","source":{"type":"base64","media_type":"","data":""}}`
-									imagePart, _ = sjson.Set(imagePart, "source.media_type", mediaType)
-									imagePart, _ = sjson.Set(imagePart, "source.data", data)
-									msg, _ = sjson.SetRaw(msg, "content.-1", imagePart)
-								}
+							imageURL := common.ExtractImageURL(part.Get("image_url"))
+							if mime, data, ok := common.ParseDataURL(imageURL); ok && mime != "" && data != "" {
+								imagePart := `{"type":"image","source":{"type":"base64","media_type":"","data":""}}`
+								imagePart, _ = sjson.Set(imagePart, "source.media_type", mime)
+								imagePart, _ = sjson.Set(imagePart, "source.data", data)
+								msg, _ = sjson.SetRaw(msg, "content.-1", imagePart)
+							} else if common.IsRemoteImageURL(imageURL) {
+								imagePart := `{"type":"image","source":{"type":"url","url":""}}`
+								imagePart, _ = sjson.Set(imagePart, "source.url", imageURL)
+								msg, _ = sjson.SetRaw(msg, "content.-1", imagePart)
 							}
 
 						case "file":
 							fileData := part.Get("file.file_data").String()
-							if strings.HasPrefix(fileData, "data:") {
-								semicolonIdx := strings.Index(fileData, ";")
-								commaIdx := strings.Index(fileData, ",")
-								if semicolonIdx != -1 && commaIdx != -1 && commaIdx > semicolonIdx {
-									mediaType := strings.TrimPrefix(fileData[:semicolonIdx], "data:")
-									data := fileData[commaIdx+1:]
-									docPart := `{"type":"document","source":{"type":"base64","media_type":"","data":""}}`
-									docPart, _ = sjson.Set(docPart, "source.media_type", mediaType)
-									docPart, _ = sjson.Set(docPart, "source.data", data)
-									msg, _ = sjson.SetRaw(msg, "content.-1", docPart)
-								}
+							filename := part.Get("file.filename").String()
+							if mediaType, data, ok := common.ResolveFileData(fileData, filename); ok {
+								docPart := `{"type":"document","source":{"type":"base64","media_type":"","data":""}}`
+								docPart, _ = sjson.Set(docPart, "source.media_type", mediaType)
+								docPart, _ = sjson.Set(docPart, "source.data", data)
+								msg, _ = sjson.SetRaw(msg, "content.-1", docPart)
 							}
 						}
 						return true
@@ -297,14 +288,21 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 		})
 	}
 
+	tcSpec := common.ParseOpenAIToolChoice(root.Get("tool_choice"))
+	disableParallel := root.Get("parallel_tool_calls").Type == gjson.False
+
 	// Tools mapping: OpenAI tools -> Claude Code tools
+	hasAnthropicTools := false
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() && len(tools.Array()) > 0 {
-		hasAnthropicTools := false
 		tools.ForEach(func(_, tool gjson.Result) bool {
 			if tool.Get("type").String() == "function" {
 				function := tool.Get("function")
+				name := function.Get("name").String()
+				if !tcSpec.AllowsTool(name) {
+					return true
+				}
 				anthropicTool := `{"name":"","description":""}`
-				anthropicTool, _ = sjson.Set(anthropicTool, "name", function.Get("name").String())
+				anthropicTool, _ = sjson.Set(anthropicTool, "name", name)
 				anthropicTool, _ = sjson.Set(anthropicTool, "description", function.Get("description").String())
 
 				// Convert parameters schema for the tool
@@ -313,6 +311,7 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 				} else if parameters := function.Get("parametersJsonSchema"); parameters.Exists() {
 					anthropicTool, _ = sjson.SetRaw(anthropicTool, "input_schema", parameters.Raw)
 				}
+				anthropicTool = common.CopyBoolField(anthropicTool, "strict", function.Get("strict"))
 
 				out, _ = sjson.SetRaw(out, "tools.-1", anthropicTool)
 				hasAnthropicTools = true
@@ -326,33 +325,8 @@ func ConvertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream 
 	}
 
 	// Tool choice mapping from OpenAI format to Claude Code format
-	if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
-		switch toolChoice.Type {
-		case gjson.String:
-			choice := toolChoice.String()
-			switch choice {
-			case "none":
-				// Leaving tool_choice unset would not stop tool use: Anthropic defaults to
-				// auto whenever tools are present. Omitted when no tools are sent: Anthropic
-				// rejects a tool_choice without tools, and "none" is already its default then.
-				if gjson.Get(out, "tools.#").Int() > 0 {
-					out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"none"}`)
-				}
-			case "auto":
-				out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"auto"}`)
-			case "required":
-				out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"any"}`)
-			}
-		case gjson.JSON:
-			// Specific tool choice mapping
-			if toolChoice.Get("type").String() == "function" {
-				functionName := toolChoice.Get("function.name").String()
-				toolChoiceJSON := `{"type":"tool","name":""}`
-				toolChoiceJSON, _ = sjson.Set(toolChoiceJSON, "name", functionName)
-				out, _ = sjson.SetRaw(out, "tool_choice", toolChoiceJSON)
-			}
-		default:
-		}
+	if tcJSON := common.ClaudeToolChoiceJSON(tcSpec, disableParallel, hasAnthropicTools); tcJSON != "" {
+		out, _ = sjson.SetRaw(out, "tool_choice", tcJSON)
 	}
 
 	// Written last, so the fields above were all set on the small request

@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -94,20 +95,33 @@ func TestDefaultClaudeIdentityFingerprintMirrorsClaudeCode(t *testing.T) {
 	if !got.Enabled {
 		t.Fatalf("Enabled = false, want true by default")
 	}
-	if got.CLIVersion != "2.1.284" {
-		t.Fatalf("CLIVersion = %q, want 2.1.284", got.CLIVersion)
+	if got.CLIVersion != DefaultClaudeFingerprintCLIVersion {
+		t.Fatalf("CLIVersion = %q, want %q", got.CLIVersion, DefaultClaudeFingerprintCLIVersion)
+	}
+	if compareDottedVersion(got.CLIVersion, "2.1.290") < 0 {
+		t.Fatalf("CLIVersion = %q, want >= 2.1.290 for claude-fable-5-2 support", got.CLIVersion)
 	}
 	if got.Entrypoint != "cli" {
 		t.Fatalf("Entrypoint = %q, want cli", got.Entrypoint)
 	}
-	if got.UserAgent != "claude-cli/2.1.284 (external, cli)" {
-		t.Fatalf("UserAgent = %q, want Claude Code user agent", got.UserAgent)
+	wantUA := "claude-cli/" + got.CLIVersion + " (external, cli)"
+	if got.UserAgent != wantUA {
+		t.Fatalf("UserAgent = %q, want %q", got.UserAgent, wantUA)
 	}
-	if got.StainlessPackageVersion != "0.94.0" {
-		t.Fatalf("StainlessPackageVersion = %q, want 0.94.0", got.StainlessPackageVersion)
+	if got.StainlessPackageVersion != DefaultClaudeFingerprintStainlessPackageVersion {
+		t.Fatalf("StainlessPackageVersion = %q, want %q", got.StainlessPackageVersion, DefaultClaudeFingerprintStainlessPackageVersion)
 	}
-	if got.StainlessRuntimeVersion != "v24.3.0" {
-		t.Fatalf("StainlessRuntimeVersion = %q, want v24.3.0", got.StainlessRuntimeVersion)
+	if !isDottedNumericVersion(got.StainlessPackageVersion) {
+		t.Fatalf("StainlessPackageVersion = %q, want dotted numeric version", got.StainlessPackageVersion)
+	}
+	if got.StainlessRuntimeVersion != DefaultClaudeFingerprintStainlessRuntimeVersion {
+		t.Fatalf("StainlessRuntimeVersion = %q, want %q", got.StainlessRuntimeVersion, DefaultClaudeFingerprintStainlessRuntimeVersion)
+	}
+	if !strings.HasPrefix(got.StainlessRuntimeVersion, "v") || !isDottedNumericVersion(strings.TrimPrefix(got.StainlessRuntimeVersion, "v")) {
+		t.Fatalf("StainlessRuntimeVersion = %q, want v-prefixed dotted numeric version", got.StainlessRuntimeVersion)
+	}
+	if got.StainlessTimeout != "600" {
+		t.Fatalf("StainlessTimeout = %q, want 600", got.StainlessTimeout)
 	}
 	if got.AnthropicBeta != "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,prompt-caching-scope-2026-01-05,effort-2025-11-24,context-management-2025-06-27,extended-cache-ttl-2025-04-11" {
 		t.Fatalf("AnthropicBeta = %q, want Claude Code OAuth beta set", got.AnthropicBeta)
@@ -115,6 +129,46 @@ func TestDefaultClaudeIdentityFingerprintMirrorsClaudeCode(t *testing.T) {
 	if got.SessionMode != "per-request" {
 		t.Fatalf("SessionMode = %q, want per-request", got.SessionMode)
 	}
+}
+
+func isDottedNumericVersion(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, part := range strings.Split(v, ".") {
+		if part == "" {
+			return false
+		}
+		if _, err := strconv.Atoi(part); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func compareDottedVersion(a, b string) int {
+	as := strings.Split(a, ".")
+	bs := strings.Split(b, ".")
+	n := len(as)
+	if len(bs) > n {
+		n = len(bs)
+	}
+	for i := 0; i < n; i++ {
+		var av, bv int
+		if i < len(as) {
+			av, _ = strconv.Atoi(strings.TrimSpace(as[i]))
+		}
+		if i < len(bs) {
+			bv, _ = strconv.Atoi(strings.TrimSpace(bs[i]))
+		}
+		if av < bv {
+			return -1
+		}
+		if av > bv {
+			return 1
+		}
+	}
+	return 0
 }
 
 func TestNormalizeClaudeIdentityFingerprintBuildsUserAgentFromVersionAndEntrypoint(t *testing.T) {

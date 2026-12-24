@@ -251,36 +251,41 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 								partJSON, _ = sjson.Set(partJSON, "text", text.String())
 							}
 						case "input_image":
-							imageURL := contentItem.Get("image_url").String()
+							rawURL := contentItem.Get("image_url")
+							imageURL := rawURL.String()
+							if rawURL.IsObject() {
+								imageURL = rawURL.Get("url").String()
+							}
 							if imageURL == "" {
 								imageURL = contentItem.Get("url").String()
 							}
-							if imageURL != "" {
-								mimeType := "application/octet-stream"
-								data := ""
-								if strings.HasPrefix(imageURL, "data:") {
-									trimmed := strings.TrimPrefix(imageURL, "data:")
-									mediaAndData := strings.SplitN(trimmed, ";base64,", 2)
-									if len(mediaAndData) == 2 {
-										if mediaAndData[0] != "" {
-											mimeType = mediaAndData[0]
-										}
-										data = mediaAndData[1]
-									} else {
-										mediaAndData = strings.SplitN(trimmed, ",", 2)
-										if len(mediaAndData) == 2 {
-											if mediaAndData[0] != "" {
-												mimeType = mediaAndData[0]
-											}
-											data = mediaAndData[1]
-										}
-									}
+							if mimeType, data, ok := translatorcommon.ParseDataURL(imageURL); ok && data != "" {
+								if mimeType == "" {
+									mimeType = "application/octet-stream"
 								}
-								if data != "" {
-									partJSON = `{"inline_data":{"mime_type":"","data":""}}`
-									partJSON, _ = sjson.Set(partJSON, "inline_data.mime_type", mimeType)
-									partJSON, _ = sjson.Set(partJSON, "inline_data.data", data)
-								}
+								partJSON = `{"inline_data":{"mime_type":"","data":""}}`
+								partJSON, _ = sjson.Set(partJSON, "inline_data.mime_type", mimeType)
+								partJSON, _ = sjson.Set(partJSON, "inline_data.data", data)
+							} else if translatorcommon.IsRemoteImageURL(imageURL) {
+								partJSON = `{"file_data":{"mime_type":"","file_uri":""}}`
+								partJSON, _ = sjson.Set(partJSON, "file_data.mime_type", translatorcommon.ImageMimeFromURL(imageURL))
+								partJSON, _ = sjson.Set(partJSON, "file_data.file_uri", imageURL)
+							}
+						case "input_file":
+							fileData := contentItem.Get("file_data").String()
+							filename := contentItem.Get("filename").String()
+							if mimeType, data, ok := translatorcommon.ResolveFileData(fileData, filename); ok {
+								partJSON = `{"inline_data":{"mime_type":"","data":""}}`
+								partJSON, _ = sjson.Set(partJSON, "inline_data.mime_type", mimeType)
+								partJSON, _ = sjson.Set(partJSON, "inline_data.data", data)
+							}
+						case "input_audio":
+							audio := contentItem.Get("input_audio")
+							data := strings.TrimSpace(audio.Get("data").String())
+							if mimeType, ok := translatorcommon.AudioMimeFromFormat(audio.Get("format").String()); ok && data != "" {
+								partJSON = `{"inline_data":{"mime_type":"","data":""}}`
+								partJSON, _ = sjson.Set(partJSON, "inline_data.mime_type", mimeType)
+								partJSON, _ = sjson.Set(partJSON, "inline_data.data", data)
 							}
 						}
 
@@ -394,11 +399,15 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 	}
 
 	// Convert tools to Gemini functionDeclarations format
+	tcSpec := translatorcommon.ParseOpenAIToolChoice(root.Get("tool_choice"))
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
 		geminiTools := `[{"functionDeclarations":[]}]`
 
 		tools.ForEach(func(_, tool gjson.Result) bool {
 			if tool.Get("type").String() == "function" {
+				if !tcSpec.AllowsTool(tool.Get("name").String()) {
+					return true
+				}
 				funcDecl := `{"name":"","description":"","parametersJsonSchema":{}}`
 
 				if name := tool.Get("name"); name.Exists() {
@@ -433,6 +442,9 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 		// Only add tools if there are function declarations
 		if funcDecls := gjson.Get(geminiTools, "0.functionDeclarations"); funcDecls.Exists() && len(funcDecls.Array()) > 0 {
 			out, _ = sjson.SetRaw(out, "tools", geminiTools)
+			if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+				out, _ = sjson.SetRaw(out, "toolConfig.functionCallingConfig", fcJSON)
+			}
 		}
 	}
 

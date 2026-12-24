@@ -288,6 +288,9 @@ func openAIErrorBody(status int, message string, parsed upstreamError, contextEx
 			code = parsed.code
 		}
 	}
+	if parsed.code == "" && coreauth.IsSandboxLockdown(status, message) {
+		errType, code = "permission_error", "permission_denied"
+	}
 	if contextExceeded {
 		errType, code = "invalid_request_error", "context_length_exceeded"
 	}

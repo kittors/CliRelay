@@ -388,6 +388,11 @@ streaming:
   # requests and image/video submissions wait silently, so a client whose own
   # timeout is shorter than the group's wait counts the wait as a failure.
   # busy-wait-max-waiters: 64
+  # Maximum time in seconds an upstream HTTP stream may go without sending any
+  # bytes (comments and heartbeats count as activity) before the proxy cancels
+  # it and ends the stream with a timeout error. Default: 600 (10 minutes).
+  # Set to 0 to disable. Does not affect the Codex WebSocket 5-minute idle rule.
+  # idle-timeout-seconds: 600
 
 # Gemini API keys
 # gemini-api-key:

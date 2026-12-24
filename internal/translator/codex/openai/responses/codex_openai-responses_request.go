@@ -18,10 +18,40 @@ func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte,
 
 	// One-pass top-level mutate: avoid N full-document sjson copies on large bodies.
 	sets := map[string][]byte{
-		"stream":              util.JSONBool(true),
-		"store":               util.JSONBool(false),
-		"parallel_tool_calls": util.JSONBool(true),
-		"include":             []byte(`["reasoning.encrypted_content"]`),
+		"stream":  util.JSONBool(true),
+		"store":   util.JSONBool(false),
+		"include": []byte(`["reasoning.encrypted_content"]`),
+	}
+	var parallelResult, toolsResult, toolChoiceResult, inputResult gjson.Result
+	var seenParallel, seenTools, seenToolChoice, seenInput bool
+	gjson.ParseBytes(rawJSON).ForEach(func(key, val gjson.Result) bool {
+		switch key.String() {
+		case "parallel_tool_calls":
+			if !seenParallel {
+				parallelResult = val
+				seenParallel = true
+			}
+		case "tools":
+			if !seenTools {
+				toolsResult = val
+				seenTools = true
+			}
+		case "tool_choice":
+			if !seenToolChoice {
+				toolChoiceResult = val
+				seenToolChoice = true
+			}
+		case "input":
+			if !seenInput {
+				inputResult = val
+				seenInput = true
+			}
+		}
+		return !(seenParallel && seenTools && seenToolChoice && seenInput)
+	})
+
+	if parallelResult.Type != gjson.False {
+		sets["parallel_tool_calls"] = util.JSONBool(true)
 	}
 	dels := []string{
 		"max_output_tokens",
@@ -33,8 +63,13 @@ func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte,
 		"user",
 		"context_management",
 	}
+	if toolChoiceResult.Exists() && !hasNonEmptyArray(toolsResult) {
+		// Responses Lite declares tools inside input[].additional_tools; only strip tool_choice when neither location has tools.
+		if !bytes.Contains(rawJSON, []byte("additional_tools")) || !inputResult.IsArray() || !hasNonEmptyAdditionalTools(inputResult) {
+			dels = append(dels, "tool_choice")
+		}
+	}
 
-	inputResult := gjson.GetBytes(rawJSON, "input")
 	switch {
 	case inputResult.Type == gjson.String:
 		input, _ := sjson.Set(`[{"type":"message","role":"user","content":[{"type":"input_text","text":""}]}]`, "0.content.0.text", inputResult.String())
@@ -46,6 +81,30 @@ func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte,
 	}
 
 	return util.MutateTopLevelObject(rawJSON, sets, dels)
+}
+
+func hasNonEmptyArray(arr gjson.Result) bool {
+	if !arr.IsArray() {
+		return false
+	}
+	nonEmpty := false
+	arr.ForEach(func(_, _ gjson.Result) bool {
+		nonEmpty = true
+		return false
+	})
+	return nonEmpty
+}
+
+func hasNonEmptyAdditionalTools(input gjson.Result) bool {
+	found := false
+	input.ForEach(func(_, item gjson.Result) bool {
+		if item.Get("type").String() == "additional_tools" && hasNonEmptyArray(item.Get("tools")) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 func normalizeOpenAIResponsesImageRequest(rawJSON []byte) []byte {

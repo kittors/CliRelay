@@ -369,3 +369,76 @@ func TestUpstreamRecorderCapturesAuthMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestExecutionContextVirtualModelResponsesUsesRoutedModel(t *testing.T) {
+	payload := []byte(`{"model":"coding","input":"hello"}`)
+	original := []byte(`{"model":"coding","input":"original prompt"}`)
+	for _, routed := range []bool{false, true} {
+		for _, stream := range []bool{false, true} {
+			context := newExecutionContext(context.Background(), "openai-compatibility", &config.Config{}, nil,
+				cliproxyexecutor.Request{Model: "upstream-coding-model", Payload: payload},
+				cliproxyexecutor.Options{
+					Stream:          stream,
+					SourceFormat:    sdktranslator.FormatOpenAIResponse,
+					OriginalRequest: original,
+					Metadata:        map[string]any{cliproxyexecutor.VirtualModelMemberMetadataKey: routed},
+				},
+				ExecutionOptions{TargetFormat: sdktranslator.FormatOpenAIResponse, TranslateAsStream: stream},
+			)
+			got, gotOriginal := context.TranslateRequestPair(payload)
+			want := "coding"
+			if routed {
+				want = "upstream-coding-model"
+			}
+			if gjson.GetBytes(got, "model").String() != want || gjson.GetBytes(gotOriginal, "model").String() != want {
+				t.Fatalf("routed=%v stream=%v: want %q in each payload; got %s and %s", routed, stream, want, got, gotOriginal)
+			}
+			if gjson.GetBytes(got, "input").String() != "hello" || gjson.GetBytes(gotOriginal, "input").String() != "original prompt" ||
+				gjson.GetBytes(context.OriginalPayload, "model").String() != "coding" {
+				t.Fatal("translation mutated original payload or prompt text")
+			}
+		}
+	}
+}
+
+func TestExecutionContextNonVirtualResponsesPreservesPayloadBytes(t *testing.T) {
+	// Deliberately use non-canonical formatting and key order so any accidental
+	// rewrite via MutateTopLevelObject fails the byte-for-byte comparison.
+	payload := []byte("{\n  \"input\" : \"hello\",\n  \"model\" : \"gpt-5.5\"\n}\n")
+	original := []byte("{\n  \"instructions\" : \"keep exact bytes\",\n  \"model\" : \"gpt-5.5\"\n}\n")
+
+	for _, tc := range []struct {
+		name     string
+		metadata map[string]any
+		separate bool
+	}{
+		{name: "unset_shared"},
+		{name: "unset_separate", separate: true},
+		{name: "false_shared", metadata: map[string]any{cliproxyexecutor.VirtualModelMemberMetadataKey: false}},
+		{name: "false_separate", metadata: map[string]any{cliproxyexecutor.VirtualModelMemberMetadataKey: false}, separate: true},
+	} {
+		for _, stream := range []bool{false, true} {
+			orig := payload
+			if tc.separate {
+				orig = original
+			}
+			execCtx := newExecutionContext(context.Background(), "openai-compatibility", &config.Config{}, nil,
+				cliproxyexecutor.Request{Model: "different-base-model", Payload: payload},
+				cliproxyexecutor.Options{
+					Stream:          stream,
+					SourceFormat:    sdktranslator.FormatOpenAIResponse,
+					OriginalRequest: orig,
+					Metadata:        tc.metadata,
+				},
+				ExecutionOptions{TargetFormat: sdktranslator.FormatOpenAIResponse, TranslateAsStream: stream},
+			)
+			got, gotOriginal := execCtx.TranslateRequestPair(payload)
+			if !bytes.Equal(got, payload) {
+				t.Fatalf("%s stream=%v: translated bytes changed: got %q want %q", tc.name, stream, got, payload)
+			}
+			if !bytes.Equal(gotOriginal, orig) {
+				t.Fatalf("%s stream=%v: original translated bytes changed: got %q want %q", tc.name, stream, gotOriginal, orig)
+			}
+		}
+	}
+}

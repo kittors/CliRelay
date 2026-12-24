@@ -4,7 +4,11 @@
 // debug settings, proxy configuration, and API keys.
 package config
 
-import "github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
+import (
+	"time"
+
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
+)
 
 // SDKConfig represents the application's configuration, loaded from a YAML file.
 type SDKConfig struct {
@@ -132,6 +136,30 @@ type StreamingConfig struct {
 	// It only matters while some group has busy waiting on. A reload applies it to waits that start
 	// afterwards; requests already waiting keep their slot.
 	BusyWaitMaxWaiters int `yaml:"busy-wait-max-waiters,omitempty" json:"busy-wait-max-waiters,omitempty"`
+
+	// IdleTimeoutSeconds controls how long an upstream HTTP stream read may wait
+	// without receiving any bytes before the proxy cancels the upstream request
+	// and ends the stream with a timeout error.
+	//
+	// It is a pointer because unset (default DefaultStreamingIdleTimeout, 10 minutes)
+	// and an explicit 0 (disabled) mean different things.
+	IdleTimeoutSeconds *int `yaml:"idle-timeout-seconds,omitempty" json:"idle-timeout-seconds,omitempty"`
+}
+
+// DefaultStreamingIdleTimeout is how long an upstream HTTP stream read may go
+// without receiving any bytes when streaming.idle-timeout-seconds is unset.
+const DefaultStreamingIdleTimeout = 10 * time.Minute
+
+// IdleTimeout returns the configured upstream HTTP stream idle timeout.
+// Unset returns DefaultStreamingIdleTimeout; 0 or negative disables it.
+func (c StreamingConfig) IdleTimeout() time.Duration {
+	if c.IdleTimeoutSeconds == nil {
+		return DefaultStreamingIdleTimeout
+	}
+	if *c.IdleTimeoutSeconds <= 0 {
+		return 0
+	}
+	return time.Duration(*c.IdleTimeoutSeconds) * time.Second
 }
 
 // DefaultBusyWaitMaxWaiters is how many requests may wait for a cooling account at once when

@@ -152,8 +152,14 @@ func doAuthRequestStatus(ctx context.Context, svc *managementapitools.Service, a
 		// Deliberately omit raw upstream error body here: some providers echo the
 		// submitted credential verbatim on 401/403 (e.g. non-sk API keys), which
 		// must never be persisted into shared account status rows.
+		// Record only a fixed safe summary for Google sandbox lockdown 403 HTML.
+		summary := ""
+		if coreauth.IsSandboxLockdown(resp.StatusCode, string(raw)) {
+			summary = "sandbox service lockdown"
+		}
 		return nil, resp.StatusCode, &errclassify.HTTPStatusError{
 			StatusCode: resp.StatusCode,
+			Summary:    summary,
 		}
 	}
 	return raw, resp.StatusCode, nil

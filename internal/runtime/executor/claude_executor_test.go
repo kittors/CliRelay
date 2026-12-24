@@ -378,11 +378,14 @@ func TestClaudeExecutorAppliesClaudeIdentityFingerprint(t *testing.T) {
 		!strings.Contains(got, "oauth-2025-04-20") {
 		t.Fatalf("Anthropic-Beta = %q, want Claude Code OAuth betas", got)
 	}
-	if got := gotHeaders.Get("X-Stainless-Package-Version"); got != "0.94.0" {
-		t.Fatalf("X-Stainless-Package-Version = %q, want 0.94.0", got)
+	if got := gotHeaders.Get("X-Stainless-Package-Version"); got != config.DefaultClaudeFingerprintStainlessPackageVersion {
+		t.Fatalf("X-Stainless-Package-Version = %q, want %q", got, config.DefaultClaudeFingerprintStainlessPackageVersion)
 	}
-	if got := gotHeaders.Get("X-Stainless-Runtime-Version"); got != "v24.3.0" {
-		t.Fatalf("X-Stainless-Runtime-Version = %q, want v24.3.0", got)
+	if got := gotHeaders.Get("X-Stainless-Runtime-Version"); got != config.DefaultClaudeFingerprintStainlessRuntimeVersion {
+		t.Fatalf("X-Stainless-Runtime-Version = %q, want %q", got, config.DefaultClaudeFingerprintStainlessRuntimeVersion)
+	}
+	if got := gotHeaders.Get("X-Stainless-Timeout"); got != config.DefaultClaudeFingerprintStainlessTimeout {
+		t.Fatalf("X-Stainless-Timeout = %q, want %q", got, config.DefaultClaudeFingerprintStainlessTimeout)
 	}
 	if got := gotHeaders.Get("X-Claude-Code-Session-Id"); got != "session-fixed-123" {
 		t.Fatalf("X-Claude-Code-Session-Id = %q, want fixed session", got)

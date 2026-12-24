@@ -194,29 +194,20 @@ func convertOpenAIResponsesRequestToClaudeReference(modelName string, inputRawJS
 								role = "assistant"
 							}
 						case "input_image":
-							url := part.Get("image_url").String()
+							url := common.ExtractImageURL(part.Get("image_url"))
 							if url == "" {
 								url = part.Get("url").String()
 							}
 							if url != "" {
 								var contentPart string
-								if strings.HasPrefix(url, "data:") {
-									trimmed := strings.TrimPrefix(url, "data:")
-									mediaAndData := strings.SplitN(trimmed, ";base64,", 2)
-									mediaType := "application/octet-stream"
-									data := ""
-									if len(mediaAndData) == 2 {
-										if mediaAndData[0] != "" {
-											mediaType = mediaAndData[0]
-										}
-										data = mediaAndData[1]
+								if mime, data, ok := common.ParseDataURL(url); ok && data != "" {
+									if mime == "" {
+										mime = "application/octet-stream"
 									}
-									if data != "" {
-										contentPart = `{"type":"image","source":{"type":"base64","media_type":"","data":""}}`
-										contentPart, _ = sjson.Set(contentPart, "source.media_type", mediaType)
-										contentPart, _ = sjson.Set(contentPart, "source.data", data)
-									}
-								} else {
+									contentPart = `{"type":"image","source":{"type":"base64","media_type":"","data":""}}`
+									contentPart, _ = sjson.Set(contentPart, "source.media_type", mime)
+									contentPart, _ = sjson.Set(contentPart, "source.data", data)
+								} else if common.IsRemoteImageURL(url) {
 									contentPart = `{"type":"image","source":{"type":"url","url":""}}`
 									contentPart, _ = sjson.Set(contentPart, "source.url", url)
 								}
@@ -230,19 +221,8 @@ func convertOpenAIResponsesRequestToClaudeReference(modelName string, inputRawJS
 							}
 						case "input_file":
 							fileData := part.Get("file_data").String()
-							if fileData != "" {
-								mediaType := "application/octet-stream"
-								data := fileData
-								if strings.HasPrefix(fileData, "data:") {
-									trimmed := strings.TrimPrefix(fileData, "data:")
-									mediaAndData := strings.SplitN(trimmed, ";base64,", 2)
-									if len(mediaAndData) == 2 {
-										if mediaAndData[0] != "" {
-											mediaType = mediaAndData[0]
-										}
-										data = mediaAndData[1]
-									}
-								}
+							filename := part.Get("filename").String()
+							if mediaType, data, ok := common.ResolveFileData(fileData, filename); ok {
 								contentPart := `{"type":"document","source":{"type":"base64","media_type":"","data":""}}`
 								contentPart, _ = sjson.Set(contentPart, "source.media_type", mediaType)
 								contentPart, _ = sjson.Set(contentPart, "source.data", data)
@@ -359,10 +339,17 @@ func convertOpenAIResponsesRequestToClaudeReference(modelName string, inputRawJS
 
 	out = stripTrailingClaudeThinking(out)
 
+	tcSpec := common.ParseOpenAIToolChoice(root.Get("tool_choice"))
+	disableParallel := root.Get("parallel_tool_calls").Type == gjson.False
+
 	// tools mapping: parameters -> input_schema
+	hasTools := false
 	if tools := root.Get("tools"); tools.Exists() && tools.IsArray() {
 		toolsJSON := "[]"
 		tools.ForEach(func(_, tool gjson.Result) bool {
+			if !tcSpec.AllowsTool(tool.Get("name").String()) {
+				return true
+			}
 			tJSON := `{"name":"","description":"","input_schema":{}}`
 			if n := tool.Get("name"); n.Exists() {
 				tJSON, _ = sjson.Set(tJSON, "name", n.String())
@@ -376,47 +363,20 @@ func convertOpenAIResponsesRequestToClaudeReference(modelName string, inputRawJS
 			} else if params = tool.Get("parametersJsonSchema"); params.Exists() {
 				tJSON, _ = sjson.SetRaw(tJSON, "input_schema", params.Raw)
 			}
+			tJSON = common.CopyBoolField(tJSON, "strict", tool.Get("strict"))
 
 			toolsJSON, _ = sjson.SetRaw(toolsJSON, "-1", tJSON)
+			hasTools = true
 			return true
 		})
-		if gjson.Parse(toolsJSON).IsArray() && len(gjson.Parse(toolsJSON).Array()) > 0 {
+		if hasTools {
 			out, _ = sjson.SetRaw(out, "tools", toolsJSON)
 		}
 	}
 
 	// Map tool_choice similar to Chat Completions translator (optional in docs, safe to handle)
-	if toolChoice := root.Get("tool_choice"); toolChoice.Exists() {
-		switch toolChoice.Type {
-		case gjson.String:
-			switch toolChoice.String() {
-			case "auto":
-				out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"auto"}`)
-			case "none":
-				// Leaving tool_choice unset would not stop tool use: Anthropic defaults to
-				// auto whenever tools are present. Omitted when no tools are sent: Anthropic
-				// rejects a tool_choice without tools, and "none" is already its default then.
-				if gjson.Get(out, "tools.#").Int() > 0 {
-					out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"none"}`)
-				}
-			case "required":
-				out, _ = sjson.SetRaw(out, "tool_choice", `{"type":"any"}`)
-			}
-		case gjson.JSON:
-			if toolChoice.Get("type").String() == "function" {
-				// Responses puts the name at the top level ({"type":"function","name":"x"});
-				// also accept the Chat Completions shape, which nests it under "function".
-				fn := toolChoice.Get("name").String()
-				if fn == "" {
-					fn = toolChoice.Get("function.name").String()
-				}
-				toolChoiceJSON := `{"name":"","type":"tool"}`
-				toolChoiceJSON, _ = sjson.Set(toolChoiceJSON, "name", fn)
-				out, _ = sjson.SetRaw(out, "tool_choice", toolChoiceJSON)
-			}
-		default:
-
-		}
+	if tcJSON := common.ClaudeToolChoiceJSON(tcSpec, disableParallel, hasTools); tcJSON != "" {
+		out, _ = sjson.SetRaw(out, "tool_choice", tcJSON)
 	}
 
 	return common.OutputFormatFromResponses(root).WriteClaude([]byte(out), modelName)

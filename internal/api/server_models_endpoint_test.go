@@ -16,10 +16,12 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	internalrouting "github.com/router-for-me/CLIProxyAPI/v6/internal/routing"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
+	sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers/claude"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers/openai"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	sdkconfig "github.com/router-for-me/CLIProxyAPI/v6/sdk/config"
 )
 
 func TestUnifiedModelsHandlerScopesBusinessTenantToPortalPlazaAndAllowedModels(t *testing.T) {
@@ -449,6 +451,224 @@ func TestEnrichOpenAIModelsWithCatalogInheritsPrefixedPricing(t *testing.T) {
 	}
 	if pricing["input_price_per_million"] != 0.3 || pricing["output_price_per_million"] != 1.2 {
 		t.Fatalf("pricing = %#v, want input=0.3 output=1.2", pricing)
+	}
+}
+
+// The catalog's operator-curated context_length and max_completion_tokens must
+// reach the /v1/models payload: clients that build their model catalog from
+// this endpoint (Codex CLI, the pi provider, ...) otherwise fall back to
+// conservative defaults for models whose limits only live in model_configs.
+func TestEnrichOpenAIModelsWithCatalogPublishesContextLimits(t *testing.T) {
+	usage.CloseDB()
+	if err := usage.InitDB(filepath.Join(t.TempDir(), "usage.db"), config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("usage.InitDB() error = %v", err)
+	}
+	t.Cleanup(usage.CloseDB)
+
+	const contextLength = 131_072
+	const maxCompletionTokens = 8_192
+	if err := usage.UpsertModelConfig(usage.ModelConfigRow{
+		ModelID:             "catalog-limits-model",
+		Enabled:             true,
+		ContextLength:       contextLength,
+		MaxCompletionTokens: maxCompletionTokens,
+	}); err != nil {
+		t.Fatalf("UpsertModelConfig() error = %v", err)
+	}
+
+	models := []map[string]interface{}{{
+		"id":     "catalog-limits-model",
+		"object": "model",
+	}}
+	enrichOpenAIModelsWithCatalog("", models)
+	if got := models[0]["context_length"]; got != contextLength {
+		t.Fatalf("context_length = %v (%T), want %d", got, got, contextLength)
+	}
+	if got := models[0]["max_completion_tokens"]; got != maxCompletionTokens {
+		t.Fatalf("max_completion_tokens = %v (%T), want %d", got, got, maxCompletionTokens)
+	}
+}
+
+// A row that carries no limits (the DEFAULT 0 columns) must not publish zeros
+// that shadow the static registry's context window / completion cap, which the
+// sibling enrichment pass fills in afterwards.
+func TestEnrichOpenAIModelsWithCatalogOmitsZeroContextLimits(t *testing.T) {
+	usage.CloseDB()
+	if err := usage.InitDB(filepath.Join(t.TempDir(), "usage.db"), config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("usage.InitDB() error = %v", err)
+	}
+	t.Cleanup(usage.CloseDB)
+
+	if err := usage.UpsertModelConfig(usage.ModelConfigRow{
+		ModelID:     "no-limits-model",
+		Enabled:     true,
+		Description: "no limits configured",
+	}); err != nil {
+		t.Fatalf("UpsertModelConfig() error = %v", err)
+	}
+
+	models := []map[string]interface{}{{
+		"id":     "no-limits-model",
+		"object": "model",
+	}}
+	enrichOpenAIModelsWithCatalog("", models)
+	if _, hasContextLength := models[0]["context_length"]; hasContextLength {
+		t.Fatalf("unexpected context_length for a row without limits: %#v", models[0]["context_length"])
+	}
+	if _, hasMaxCompletion := models[0]["max_completion_tokens"]; hasMaxCompletion {
+		t.Fatalf("unexpected max_completion_tokens for a row without limits: %#v", models[0]["max_completion_tokens"])
+	}
+}
+
+func TestEnrichOpenAIModelsWithCatalogDoesNotOverwriteExistingLimits(t *testing.T) {
+	usage.CloseDB()
+	if err := usage.InitDB(filepath.Join(t.TempDir(), "usage.db"), config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("usage.InitDB() error = %v", err)
+	}
+	t.Cleanup(usage.CloseDB)
+
+	if err := usage.UpsertModelConfig(usage.ModelConfigRow{
+		ModelID:             "preset-limits-model",
+		Enabled:             true,
+		ContextLength:       131_072,
+		MaxCompletionTokens: 8_192,
+	}); err != nil {
+		t.Fatalf("UpsertModelConfig() error = %v", err)
+	}
+
+	models := []map[string]interface{}{
+		{
+			"id":                    "preset-limits-model",
+			"object":                "model",
+			"context_length":        200_000,
+			"max_completion_tokens": 16_384,
+		},
+		{
+			"id":             "preset-limits-model",
+			"object":         "model",
+			"context_length": 256_000,
+		},
+	}
+	enrichOpenAIModelsWithCatalog("", models)
+	if got := models[0]["context_length"]; got != 200_000 {
+		t.Fatalf("models[0].context_length = %v, want existing 200000", got)
+	}
+	if got := models[0]["max_completion_tokens"]; got != 16_384 {
+		t.Fatalf("models[0].max_completion_tokens = %v, want existing 16384", got)
+	}
+	if got := models[1]["context_length"]; got != 256_000 {
+		t.Fatalf("models[1].context_length = %v, want existing 256000", got)
+	}
+	if got := models[1]["max_completion_tokens"]; got != 8_192 {
+		t.Fatalf("models[1].max_completion_tokens = %v, want catalog fallback 8192", got)
+	}
+}
+
+func TestModelsRoutesPublishCatalogContextLimits(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	usage.CloseDB()
+	if err := usage.InitDB(filepath.Join(t.TempDir(), "usage.db"), config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("usage.InitDB() error = %v", err)
+	}
+	t.Cleanup(usage.CloseDB)
+
+	const (
+		authID              = "models-catalog-limits-auth"
+		catalogModelID      = "catalog-route-limits-model"
+		zeroLimitsModelID   = "catalog-route-zero-limits-model"
+		contextLength       = 131_072
+		maxCompletionTokens = 8_192
+	)
+	if err := usage.UpsertModelConfig(usage.ModelConfigRow{
+		ModelID:             catalogModelID,
+		Enabled:             true,
+		ContextLength:       contextLength,
+		MaxCompletionTokens: maxCompletionTokens,
+	}); err != nil {
+		t.Fatalf("UpsertModelConfig(%s) error = %v", catalogModelID, err)
+	}
+	if err := usage.UpsertModelConfig(usage.ModelConfigRow{
+		ModelID:     zeroLimitsModelID,
+		Enabled:     true,
+		Description: "no limits",
+	}); err != nil {
+		t.Fatalf("UpsertModelConfig(%s) error = %v", zeroLimitsModelID, err)
+	}
+
+	modelRegistry := registry.GetGlobalRegistry()
+	modelRegistry.UnregisterClient(authID)
+	t.Cleanup(func() { modelRegistry.UnregisterClient(authID) })
+	modelRegistry.RegisterClient(authID, "codex", []*registry.ModelInfo{
+		{ID: catalogModelID, Object: "model", OwnedBy: "openai"},
+		{ID: zeroLimitsModelID, Object: "model", OwnedBy: "openai"},
+	})
+
+	cfg := &config.Config{
+		SDKConfig: sdkconfig.SDKConfig{APIKeys: []string{"test-key"}},
+		AuthDir:   t.TempDir(),
+	}
+	cfg.Routing.IncludeDefaultGroup = true
+	cfg.Routing.ChannelGroups = []config.RoutingChannelGroup{{
+		Name:          "team-a",
+		Match:         config.ChannelGroupMatch{Channels: []string{"Team A Channel"}},
+		AllowedModels: []string{catalogModelID, zeroLimitsModelID},
+	}}
+	cfg.SanitizeRouting()
+
+	authManager := coreauth.NewManager(nil, nil, nil)
+	authManager.SetConfig(cfg)
+	if _, err := authManager.Register(context.Background(), &coreauth.Auth{
+		ID:       authID,
+		Label:    "Team A Channel",
+		Provider: "codex",
+		Status:   coreauth.StatusActive,
+	}); err != nil {
+		t.Fatalf("register auth: %v", err)
+	}
+
+	server := NewServer(cfg, authManager, sdkaccess.NewManager(), filepath.Join(t.TempDir(), "config.yaml"), WithRequestLoggerFactory(nil))
+	for _, routePath := range []string{"/v1/models", "/team-a/v1/models"} {
+		t.Run(routePath, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, routePath, nil)
+			req.Header.Set("Authorization", "Bearer test-key")
+			server.engine.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s status = %d, body = %s", routePath, rec.Code, rec.Body.String())
+			}
+			var resp struct {
+				Data []map[string]any `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("unmarshal GET %s: %v", routePath, err)
+			}
+			byID := make(map[string]map[string]any, len(resp.Data))
+			for _, item := range resp.Data {
+				if id, ok := item["id"].(string); ok {
+					byID[id] = item
+				}
+			}
+			catalogModel, ok := byID[catalogModelID]
+			if !ok {
+				t.Fatalf("GET %s missing %q in %v", routePath, catalogModelID, modelIDs(resp.Data))
+			}
+			if got := catalogModel["context_length"]; got != float64(contextLength) {
+				t.Fatalf("GET %s %s context_length = %v (%T), want %d", routePath, catalogModelID, got, got, contextLength)
+			}
+			if got := catalogModel["max_completion_tokens"]; got != float64(maxCompletionTokens) {
+				t.Fatalf("GET %s %s max_completion_tokens = %v (%T), want %d", routePath, catalogModelID, got, got, maxCompletionTokens)
+			}
+			zeroModel, ok := byID[zeroLimitsModelID]
+			if !ok {
+				t.Fatalf("GET %s missing %q in %v", routePath, zeroLimitsModelID, modelIDs(resp.Data))
+			}
+			if _, exists := zeroModel["context_length"]; exists {
+				t.Fatalf("GET %s %s unexpectedly published context_length = %#v", routePath, zeroLimitsModelID, zeroModel["context_length"])
+			}
+			if _, exists := zeroModel["max_completion_tokens"]; exists {
+				t.Fatalf("GET %s %s unexpectedly published max_completion_tokens = %#v", routePath, zeroLimitsModelID, zeroModel["max_completion_tokens"])
+			}
+		})
 	}
 }
 

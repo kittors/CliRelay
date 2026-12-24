@@ -56,6 +56,8 @@ func convertClaudeRequestToGeminiReference(modelName string, inputRawJSON []byte
 			role := roleResult.String()
 			if role == "assistant" {
 				role = "model"
+			} else if role == "system" {
+				role = "user"
 			}
 
 			contentJSON := `{"role":"","parts":[]}`
@@ -107,19 +109,46 @@ func convertClaudeRequestToGeminiReference(modelName string, inputRawJSON []byte
 
 					case "image":
 						sourceResult := contentResult.Get("source")
-						if sourceResult.Get("type").String() != "base64" {
-							return true
+						switch sourceResult.Get("type").String() {
+						case "base64":
+							inlineData := `{}`
+							if mimeType := sourceResult.Get("media_type").String(); mimeType != "" {
+								inlineData, _ = sjson.Set(inlineData, "mimeType", mimeType)
+							}
+							if data := sourceResult.Get("data").String(); data != "" {
+								inlineData, _ = sjson.Set(inlineData, "data", data)
+							}
+							part := `{}`
+							part, _ = sjson.SetRaw(part, "inlineData", inlineData)
+							contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+						case "url":
+							if imageURL := strings.TrimSpace(sourceResult.Get("url").String()); imageURL != "" {
+								part := `{"fileData":{"mimeType":"","fileUri":""}}`
+								part, _ = sjson.Set(part, "fileData.mimeType", translatorcommon.ImageMimeFromURL(imageURL))
+								part, _ = sjson.Set(part, "fileData.fileUri", imageURL)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
 						}
-						inlineData := `{}`
-						if mimeType := sourceResult.Get("media_type").String(); mimeType != "" {
-							inlineData, _ = sjson.Set(inlineData, "mimeType", mimeType)
+
+					case "document":
+						sourceResult := contentResult.Get("source")
+						switch sourceResult.Get("type").String() {
+						case "base64":
+							mimeType := strings.TrimSpace(sourceResult.Get("media_type").String())
+							data := strings.TrimSpace(sourceResult.Get("data").String())
+							if mimeType != "" && data != "" {
+								part := `{"inlineData":{"mimeType":"","data":""}}`
+								part, _ = sjson.Set(part, "inlineData.mimeType", mimeType)
+								part, _ = sjson.Set(part, "inlineData.data", data)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
+						case "text":
+							if text := sourceResult.Get("data").String(); text != "" {
+								part := `{"text":""}`
+								part, _ = sjson.Set(part, "text", text)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
 						}
-						if data := sourceResult.Get("data").String(); data != "" {
-							inlineData, _ = sjson.Set(inlineData, "data", data)
-						}
-						part := `{}`
-						part, _ = sjson.SetRaw(part, "inlineData", inlineData)
-						contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
 					}
 					return true
 				})
@@ -143,27 +172,38 @@ func convertClaudeRequestToGeminiReference(modelName string, inputRawJSON []byte
 	// tools
 	if toolsResult := gjson.GetBytes(rawJSON, "tools"); toolsResult.IsArray() {
 		hasTools := false
+		var declaredNames map[string]struct{}
 		toolsResult.ForEach(func(_, toolResult gjson.Result) bool {
 			inputSchemaResult := toolResult.Get("input_schema")
 			if inputSchemaResult.Exists() && inputSchemaResult.IsObject() {
 				inputSchema := inputSchemaResult.Raw
 				tool, _ := sjson.Delete(toolResult.Raw, "input_schema")
 				tool, _ = sjson.SetRaw(tool, "parametersJsonSchema", inputSchema)
-				tool, _ = sjson.Delete(tool, "strict")
-				tool, _ = sjson.Delete(tool, "input_examples")
-				tool, _ = sjson.Delete(tool, "type")
-				tool, _ = sjson.Delete(tool, "cache_control")
+				tool = translatorcommon.StripAnthropicToolFieldsForGemini(tool)
 				if gjson.Valid(tool) && gjson.Parse(tool).IsObject() {
 					if !hasTools {
 						out, _ = sjson.SetRaw(out, "tools", `[{"functionDeclarations":[]}]`)
 						hasTools = true
 					}
 					out, _ = sjson.SetRaw(out, "tools.0.functionDeclarations.-1", tool)
+					if name := toolResult.Get("name").String(); name != "" {
+						if declaredNames == nil {
+							declaredNames = make(map[string]struct{})
+						}
+						declaredNames[name] = struct{}{}
+					}
 				}
 			}
 			return true
 		})
-		if !hasTools {
+		if hasTools {
+			tcSpec := translatorcommon.ParseClaudeToolChoice(gjson.GetBytes(rawJSON, "tool_choice"))
+			if _, ok := declaredNames[tcSpec.Name]; tcSpec.Kind != translatorcommon.ToolChoiceNamed || ok {
+				if fcJSON := translatorcommon.GeminiFunctionCallingConfigJSON(tcSpec); fcJSON != "" {
+					out, _ = sjson.SetRaw(out, "toolConfig.functionCallingConfig", fcJSON)
+				}
+			}
+		} else {
 			out, _ = sjson.Delete(out, "tools")
 		}
 	}

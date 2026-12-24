@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
@@ -52,7 +53,7 @@ func reasoningPayload(entry, model, level string) (from, payload string) {
 var reasoningEntries = []string{"chat", "responses", "gemini"}
 
 func TestClaudeAdaptiveModelsGetEffortForEveryLevel(t *testing.T) {
-	for _, model := range []string{"claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5"} {
+	for _, model := range []string{"claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5"} {
 		for _, entry := range reasoningEntries {
 			for _, level := range []string{"low", "medium", "high", "xhigh", "max"} {
 				t.Run(model+"/"+entry+"/"+level, func(t *testing.T) {
@@ -80,6 +81,7 @@ func TestClaudeAdaptiveModelsTurnThinkingOffTheirOwnWay(t *testing.T) {
 	}{
 		// Thinking cannot be turned off: omit it and use the lowest effort.
 		{model: "claude-opus-5-5", wantEffort: "low"},
+		{model: "claude-fable-5-2", wantEffort: "low"},
 		{model: "claude-fable-5-1", wantEffort: "low"},
 		// Sonnet 5.5 rejects "disabled" and names between_tools instead.
 		{model: "claude-sonnet-5-5", wantThinking: `{"type":"between_tools"}`},
@@ -191,6 +193,7 @@ func TestClaudeAdaptiveModelsHonorModelSuffix(t *testing.T) {
 	}{
 		{model: "claude-opus-5-5(high)", wantThinking: adaptiveSummarized, wantEffort: "high"},
 		{model: "claude-opus-5-5(max)", wantThinking: adaptiveSummarized, wantEffort: "max"},
+		{model: "claude-fable-5-2(low)", wantThinking: adaptiveSummarized, wantEffort: "low"},
 		{model: "claude-fable-5-1(low)", wantThinking: adaptiveSummarized, wantEffort: "low"},
 		{model: "claude-sonnet-5-5(none)", wantThinking: `{"type":"between_tools"}`},
 		{model: "claude-opus-5-5(none)", wantEffort: "low"},
@@ -225,7 +228,7 @@ func TestClaudeNativeAdaptiveRequestPassesThrough(t *testing.T) {
 		// An effort this build does not list is the upstream's to judge.
 		`{"model":"%s","max_tokens":16000,"thinking":{"type":"adaptive"},"output_config":{"effort":"ultra"},"messages":[{"role":"user","content":"hi"}]}`,
 	}
-	for _, model := range []string{"claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-opus-4-7", "claude-opus-4-6"} {
+	for _, model := range []string{"claude-opus-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-5-5", "claude-opus-4-7", "claude-opus-4-6"} {
 		for i, template := range bodies {
 			t.Run(fmt.Sprintf("%s/%d", model, i), func(t *testing.T) {
 				payload := fmt.Sprintf(template, model)
@@ -264,6 +267,7 @@ func TestClaudeNativeLegacyThinkingIsRewrittenForAdaptiveModels(t *testing.T) {
 		{name: "budget keeps chosen display", model: "claude-opus-4-8", thinking: `{"type":"enabled","budget_tokens":2000,"display":"omitted"}`, wantThinking: `{"type":"adaptive","display":"omitted"}`, wantEffort: "medium"},
 		{name: "enabled without budget is adaptive", model: "claude-fable-5", thinking: `{"type":"enabled"}`, wantThinking: adaptiveSummarized},
 		{name: "always-on model keeps the client's effort", model: "claude-opus-5-5", thinking: `{"type":"disabled"}`, effort: "max", wantEffort: "max"},
+		{name: "always-on model without effort", model: "claude-fable-5-2", thinking: `{"type":"disabled"}`, wantEffort: "low"},
 		{name: "always-on model without effort", model: "claude-fable-5-1", thinking: `{"type":"disabled"}`, wantEffort: "low"},
 		{name: "Opus 5 caps effort when disabled", model: "claude-opus-5", thinking: `{"type":"disabled"}`, effort: "max", wantThinking: `{"type":"disabled"}`, wantEffort: "high"},
 		{name: "Opus 5 below the cap", model: "claude-opus-5", thinking: `{"type":"disabled"}`, effort: "medium", wantThinking: `{"type":"disabled"}`, wantEffort: "medium"},
@@ -358,4 +362,23 @@ func TestClaudeConfiguredModelFollowsItsUpstreamThinkingRules(t *testing.T) {
 			t.Fatalf("body changed:\n got  %s\n want %s", out, payload)
 		}
 	})
+}
+
+func TestClaudeFable52MatchesFable51OneMAlias(t *testing.T) {
+	p51 := thinking.ParseSuffix("claude-fable-5-1[1m]")
+	p52 := thinking.ParseSuffix("claude-fable-5-2[1m]")
+	if p51.ModelName != "claude-fable-5-1" || p52.ModelName != "claude-fable-5-2" {
+		t.Fatalf("ParseSuffix [1m]: 5-1=%q 5-2=%q", p51.ModelName, p52.ModelName)
+	}
+	if q51, q52 := quota.NormalizeModelName("claude-fable-5-1[1m]"), quota.NormalizeModelName("claude-fable-5-2[1m]"); q51 != "claude-fable-5-1" || q52 != "claude-fable-5-2" {
+		t.Fatalf("NormalizeModelName [1m]: 5-1=%q 5-2=%q", q51, q52)
+	}
+	payload := `{"model":"claude-fable-5-2","max_tokens":16000,"messages":[{"role":"user","content":"hi"}]}`
+	out := applyClaudeThinking(t, "chat", "claude-fable-5-2[1m](low)", payload)
+	if got := gjson.GetBytes(out, "thinking").Raw; got != adaptiveSummarized {
+		t.Fatalf("thinking = %s, want %s", got, adaptiveSummarized)
+	}
+	if got := gjson.GetBytes(out, "output_config.effort").String(); got != "low" {
+		t.Fatalf("output_config.effort = %q, want low", got)
+	}
 }
