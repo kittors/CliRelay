@@ -241,43 +241,118 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 		scanner.Buffer(nil, streamScannerBuffer)
 		var param any
 		completed := false
-		for scanner.Scan() {
-			line := scanner.Bytes()
-			recorder.AppendResponseChunk(line)
-			reporter.appendOutputChunk(line)
-
-			var terminalErr error
-			if bytes.HasPrefix(line, dataTag) {
-				payload := bytes.TrimSpace(line[len(dataTag):])
-				switch gjson.GetBytes(payload, "type").String() {
-				case "response.completed":
-					completed = true
-					if detail, ok := parseCodexUsage(payload); ok {
-						reporter.publish(execCtx.Context, detail)
+		if execCtx.SourceFormat == sdktranslator.FormatOpenAIResponse {
+			emit := func(eventLines [][]byte) error {
+				if len(eventLines) == 0 {
+					return nil
+				}
+				eventLines = normalizeCodexResponseDoneLines(eventLines)
+				var terminalErr error
+				for _, payload := range codexResponsesSSEPayloads(eventLines) {
+					switch gjson.GetBytes(payload, "type").String() {
+					case "response.completed", "response.incomplete":
+						completed = true
+						if detail, ok := parseCodexUsage(payload); ok {
+							reporter.publish(execCtx.Context, detail)
+						}
+					case "response.failed", "error":
+						terminalErr = codexResponsesFailedStatusErr(payload)
 					}
-				case "response.failed", "error":
-					terminalErr = codexResponsesFailedStatusErr(payload)
+				}
+				var responseFrame bytes.Buffer
+				for _, eventLine := range eventLines {
+					recorder.AppendResponseChunk(eventLine)
+					reporter.appendOutputChunk(eventLine)
+					// The recorder and usage reporter above keep Grok's own line; the
+					// client gets calls back under the namespaces it declared.
+					chunks := sdktranslator.TranslateStream(execCtx.Context, execCtx.Execution.TargetFormat, execCtx.SourceFormat, req.Model, execCtx.OriginalPayload, body, toolNames.restoreSSELine(bytes.Clone(eventLine)), &param)
+					for i := range chunks {
+						responseFrame.WriteString(chunks[i])
+						responseFrame.WriteByte('\n')
+					}
+				}
+				if responseFrame.Len() > 0 {
+					payload := responseFrame.Bytes()
+					if len(eventLines[len(eventLines)-1]) > 0 && eventLines[0][0] != ':' {
+						payload = append(payload, '\n')
+					}
+					out <- cliproxyexecutor.StreamChunk{Payload: payload}
+				}
+				return terminalErr
+			}
+			framer := codexImageSSEFramer{waitForDelimiter: true, skipImageNormalize: true}
+			for scanner.Scan() {
+				lines, frameErr := framer.push(scanner.Bytes())
+				if frameErr != nil {
+					recorder.RecordResponseError(frameErr)
+					reporter.publishFailure(execCtx.Context)
+					out <- cliproxyexecutor.StreamChunk{Err: frameErr}
+					return
+				}
+				if terminalErr := emit(lines); terminalErr != nil {
+					recorder.RecordResponseError(terminalErr)
+					reporter.publishFailure(execCtx.Context)
+					out <- cliproxyexecutor.StreamChunk{Err: terminalErr}
+					return
 				}
 			}
-
-			// The recorder and usage reporter above keep Grok's own line; the
-			// client gets calls back under the namespaces it declared.
-			chunks := sdktranslator.TranslateStream(execCtx.Context, execCtx.Execution.TargetFormat, execCtx.SourceFormat, req.Model, execCtx.OriginalPayload, body, toolNames.restoreSSELine(bytes.Clone(line)), &param)
-			for i := range chunks {
-				out <- cliproxyexecutor.StreamChunk{Payload: []byte(chunks[i])}
+			if errScan := scanner.Err(); errScan != nil {
+				recorder.RecordResponseError(errScan)
+				reporter.publishFailure(execCtx.Context)
+				out <- cliproxyexecutor.StreamChunk{Err: errScan}
+				return
 			}
-			if terminalErr != nil {
+			if frameErr := framer.validateResponsesEvent(); frameErr != nil {
+				recorder.RecordResponseError(frameErr)
+				reporter.publishFailure(execCtx.Context)
+				out <- cliproxyexecutor.StreamChunk{Err: frameErr}
+				return
+			}
+			if terminalErr := emit(framer.finish(false)); terminalErr != nil {
 				recorder.RecordResponseError(terminalErr)
 				reporter.publishFailure(execCtx.Context)
 				out <- cliproxyexecutor.StreamChunk{Err: terminalErr}
 				return
 			}
-		}
-		if errScan := scanner.Err(); errScan != nil {
-			recorder.RecordResponseError(errScan)
-			reporter.publishFailure(execCtx.Context)
-			out <- cliproxyexecutor.StreamChunk{Err: errScan}
-			return
+		} else {
+			for scanner.Scan() {
+				line := scanner.Bytes()
+				recorder.AppendResponseChunk(line)
+				reporter.appendOutputChunk(line)
+
+				var terminalErr error
+				if bytes.HasPrefix(line, dataTag) {
+					payload := bytes.TrimSpace(line[len(dataTag):])
+					switch gjson.GetBytes(payload, "type").String() {
+					case "response.completed":
+						completed = true
+						if detail, ok := parseCodexUsage(payload); ok {
+							reporter.publish(execCtx.Context, detail)
+						}
+					case "response.failed", "error":
+						terminalErr = codexResponsesFailedStatusErr(payload)
+					}
+				}
+
+				// The recorder and usage reporter above keep Grok's own line; the
+				// client gets calls back under the namespaces it declared.
+				chunks := sdktranslator.TranslateStream(execCtx.Context, execCtx.Execution.TargetFormat, execCtx.SourceFormat, req.Model, execCtx.OriginalPayload, body, toolNames.restoreSSELine(bytes.Clone(line)), &param)
+				for i := range chunks {
+					out <- cliproxyexecutor.StreamChunk{Payload: []byte(chunks[i])}
+				}
+				if terminalErr != nil {
+					recorder.RecordResponseError(terminalErr)
+					reporter.publishFailure(execCtx.Context)
+					out <- cliproxyexecutor.StreamChunk{Err: terminalErr}
+					return
+				}
+			}
+			if errScan := scanner.Err(); errScan != nil {
+				recorder.RecordResponseError(errScan)
+				reporter.publishFailure(execCtx.Context)
+				out <- cliproxyexecutor.StreamChunk{Err: errScan}
+				return
+			}
 		}
 		if completed {
 			reporter.ensurePublished(execCtx.Context)
