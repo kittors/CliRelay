@@ -227,3 +227,37 @@ func TestBuildCodexModelCatalogSpeedTiersAndFastGate(t *testing.T) {
 		t.Fatalf("static export tiers = %#v / %#v, want empty", exported.Models[0].AdditionalSpeedTiers, exported.Models[0].ServiceTiers)
 	}
 }
+
+func TestBuildCodexModelCatalogFiltersInputModalities(t *testing.T) {
+	catalog := BuildCodexModelCatalog([]CodexModelCatalogSpec{
+		{Model: "gpt-mod-mixed", InputModalities: []string{"TEXT", "Image", "file", "video", "audio", "text"}},
+		{Model: "gpt-mod-text", InputModalities: []string{"text"}},
+		{Model: "gpt-mod-only-unsupported", InputModalities: []string{"file", "video", "audio"}},
+	})
+	if catalog == nil || len(catalog.Models) != 3 {
+		t.Fatalf("catalog = %#v, want 3 models", catalog)
+	}
+	bySlug := make(map[string]CcSwitchCodexModelCatalogEntry, len(catalog.Models))
+	for _, entry := range catalog.Models {
+		bySlug[entry.Slug] = entry
+	}
+	cases := []struct {
+		slug string
+		want []string
+	}{
+		{"gpt-mod-mixed", []string{"text", "image"}},
+		{"gpt-mod-text", []string{"text"}},
+		{"gpt-mod-only-unsupported", []string{"text", "image"}},
+	}
+	for _, tc := range cases {
+		entry := bySlug[tc.slug]
+		if len(entry.InputModalities) != len(tc.want) || len(entry.ModelMessages.InputModalities) != len(tc.want) {
+			t.Fatalf("%s modalities = %v / %v, want %v", tc.slug, entry.InputModalities, entry.ModelMessages.InputModalities, tc.want)
+		}
+		for i := range tc.want {
+			if entry.InputModalities[i] != tc.want[i] || entry.ModelMessages.InputModalities[i] != tc.want[i] {
+				t.Fatalf("%s modalities[%d] = %v / %v, want %v", tc.slug, i, entry.InputModalities[i], entry.ModelMessages.InputModalities[i], tc.want[i])
+			}
+		}
+	}
+}

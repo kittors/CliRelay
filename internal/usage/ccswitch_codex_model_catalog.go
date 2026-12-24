@@ -313,6 +313,26 @@ func resolveCatalogSpeedTiers(additional []string, serviceTiers []CcSwitchCodexS
 	return normAdditional, normService
 }
 
+func normalizeCodexCatalogInputModalities(values []string) []string {
+	out := make([]string, 0, 2)
+	seen := make(map[string]struct{}, 2)
+	for _, raw := range values {
+		modality := strings.ToLower(strings.TrimSpace(raw))
+		switch modality {
+		case "text", "image":
+			if _, dup := seen[modality]; dup {
+				continue
+			}
+			seen[modality] = struct{}{}
+			out = append(out, modality)
+		}
+	}
+	if len(out) == 0 {
+		return []string{"text", "image"}
+	}
+	return out
+}
+
 func buildCcSwitchCodexModelCatalogEntry(spec CodexModelCatalogSpec, priority int) CcSwitchCodexModelCatalogEntry {
 	model := strings.TrimSpace(spec.Model)
 	contextWindow, maxContextWindow := resolveCcSwitchCodexContextWindows(spec)
@@ -361,18 +381,7 @@ func buildCcSwitchCodexModelCatalogEntry(spec CodexModelCatalogSpec, priority in
 			defaultReasoningLevel = customDefault
 		}
 	}
-	inputModalities := []string{"text", "image"}
-	if len(spec.InputModalities) > 0 {
-		customModalities := make([]string, 0, len(spec.InputModalities))
-		for _, m := range spec.InputModalities {
-			if trimmed := strings.TrimSpace(m); trimmed != "" {
-				customModalities = append(customModalities, trimmed)
-			}
-		}
-		if len(customModalities) > 0 {
-			inputModalities = customModalities
-		}
-	}
+	inputModalities := normalizeCodexCatalogInputModalities(spec.InputModalities)
 	additionalSpeedTiers, serviceTiers := resolveCatalogSpeedTiers(spec.AdditionalSpeedTiers, spec.ServiceTiers, spec.AllowFast)
 	messages := CcSwitchCodexModelMessages{
 		InstructionsTemplate:          ccSwitchCodexBaseInstructions,

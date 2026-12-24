@@ -12,8 +12,10 @@ import (
 	"github.com/gin-gonic/gin"
 	proxyconfig "github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
+	modelconfigsettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/modelconfig"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/modeldiscovery"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
+	internalrouting "github.com/router-for-me/CLIProxyAPI/v6/internal/routing"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers/openai"
@@ -483,5 +485,275 @@ func TestCodexModelCatalogTenantTierIsolationAndReasoningFallback(t *testing.T) 
 	tenEntry := codexCatalogBySlug(fetchForTenant(tenantID).Models)[modelShared]
 	if len(tenEntry.AdditionalSpeedTiers) != 0 || len(tenEntry.ServiceTiers) != 0 {
 		t.Fatalf("non-system tenant leaked speed tiers: %#v / %#v", tenEntry.AdditionalSpeedTiers, tenEntry.ServiceTiers)
+	}
+}
+
+func TestCodexModelCatalogSanitizesInputModalities(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	initDisabledModelTestDB(t)
+	modeldiscovery.ResetForTest()
+	t.Cleanup(modeldiscovery.ResetForTest)
+
+	const (
+		authID         = "codex-mod-auth"
+		modelMixed     = "gpt-codex-mod-mixed"
+		modelTextOnly  = "gpt-codex-mod-text"
+		modelAllUnsupp = "gpt-codex-mod-unsupported"
+	)
+
+	mixed := []string{"text", "image", "file", "video"}
+	textOnly := []string{"text"}
+	unsupp := []string{"file", "video", "audio"}
+	for _, tc := range []struct {
+		id   string
+		mods []string
+	}{
+		{modelMixed, mixed},
+		{modelTextOnly, textOnly},
+		{modelAllUnsupp, unsupp},
+	} {
+		mods := append([]string(nil), tc.mods...)
+		if _, err := modelconfigsettings.UpsertConfig(modelconfigsettings.UpsertConfigInput{
+			ModelID:         tc.id,
+			Scope:           "active",
+			OwnedBy:         "openai",
+			Enabled:         true,
+			InputModalities: &mods,
+			PricingMode:     "call",
+		}); err != nil {
+			t.Fatalf("UpsertConfig(%s): %v", tc.id, err)
+		}
+	}
+
+	cfg := &proxyconfig.Config{
+		SDKConfig: sdkconfig.SDKConfig{APIKeys: []string{"sk-mod-valid"}},
+		AuthDir:   t.TempDir(),
+	}
+	cfg.Routing.IncludeDefaultGroup = true
+	cfg.SanitizeRouting()
+	manager := auth.NewManager(nil, nil, nil)
+	manager.SetConfig(cfg)
+	if _, err := manager.Register(context.Background(), &auth.Auth{
+		ID:       authID,
+		Label:    "Mod Channel",
+		Provider: "codex",
+		Status:   auth.StatusActive,
+		Metadata: map[string]any{"access_token": "tok-mod"},
+	}); err != nil {
+		t.Fatalf("register auth: %v", err)
+	}
+	reg := registry.GetGlobalRegistry()
+	reg.RegisterClient(authID, "codex", []*registry.ModelInfo{
+		{ID: modelMixed, Object: "model", OwnedBy: "openai", Type: "codex"},
+		{ID: modelTextOnly, Object: "model", OwnedBy: "openai", Type: "codex"},
+		{ID: modelAllUnsupp, Object: "model", OwnedBy: "openai", Type: "codex"},
+	})
+	t.Cleanup(func() { reg.UnregisterClient(authID) })
+
+	server := NewServer(cfg, manager, sdkaccess.NewManager(), filepath.Join(t.TempDir(), "config.yaml"), WithRequestLoggerFactory(nil))
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/codex/model-catalog", nil)
+	req.Header.Set("Authorization", "Bearer sk-mod-valid")
+	rec := httptest.NewRecorder()
+	server.engine.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/codex/model-catalog status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp codexCatalogTestResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal catalog: %v", err)
+	}
+	bySlug := codexCatalogBySlug(resp.Models)
+
+	for _, tc := range []struct {
+		id   string
+		want []string
+	}{
+		{modelMixed, []string{"text", "image"}},
+		{modelTextOnly, []string{"text"}},
+		{modelAllUnsupp, []string{"text", "image"}},
+	} {
+		entry, ok := bySlug[tc.id]
+		if !ok {
+			t.Fatalf("missing model %s in catalog", tc.id)
+		}
+		if !slices.Equal(entry.InputModalities, tc.want) {
+			t.Fatalf("%s top-level input_modalities = %v, want %v", tc.id, entry.InputModalities, tc.want)
+		}
+		if !slices.Equal(entry.ModelMessages.InputModalities, tc.want) {
+			t.Fatalf("%s model_messages.input_modalities = %v, want %v", tc.id, entry.ModelMessages.InputModalities, tc.want)
+		}
+	}
+
+	// /v1/models and model config rows must keep the original modalities unchanged.
+	modelsReq := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	modelsReq.Header.Set("Authorization", "Bearer sk-mod-valid")
+	modelsRec := httptest.NewRecorder()
+	server.engine.ServeHTTP(modelsRec, modelsReq)
+	if modelsRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/models status=%d body=%s", modelsRec.Code, modelsRec.Body.String())
+	}
+	var modelsResp struct {
+		Data []struct {
+			ID              string   `json:"id"`
+			InputModalities []string `json:"input_modalities"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(modelsRec.Body.Bytes(), &modelsResp); err != nil {
+		t.Fatalf("unmarshal /v1/models: %v", err)
+	}
+	foundMixed := false
+	for _, item := range modelsResp.Data {
+		if item.ID == modelMixed {
+			foundMixed = true
+			if !slices.Equal(item.InputModalities, mixed) {
+				t.Fatalf("/v1/models %s input_modalities = %v, want original %v", modelMixed, item.InputModalities, mixed)
+			}
+		}
+	}
+	if !foundMixed {
+		t.Fatalf("/v1/models missing %s", modelMixed)
+	}
+}
+
+func TestCodexModelCatalogHidesDisabledPlainAndMappedTargets(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	initDisabledModelTestDB(t)
+	modeldiscovery.ResetForTest()
+	t.Cleanup(modeldiscovery.ResetForTest)
+
+	const (
+		authID       = "codex-disabled-auth"
+		modelPlain   = "gpt-codex-plain-disable"
+		modelTarget  = "gpt-codex-mapped-target"
+		modelAlias   = "gpt-codex-mapped-alias"
+		modelKeep    = "gpt-codex-mapped-keep"
+		channelGroup = "team-ccswitch"
+	)
+
+	cfg := &proxyconfig.Config{
+		SDKConfig: sdkconfig.SDKConfig{APIKeys: []string{"sk-dis-valid"}},
+		AuthDir:   t.TempDir(),
+	}
+	cfg.Routing.IncludeDefaultGroup = true
+	cfg.Routing.ChannelGroups = []proxyconfig.RoutingChannelGroup{
+		{
+			Name:  channelGroup,
+			Match: proxyconfig.ChannelGroupMatch{Channels: []string{"Disable Channel"}},
+		},
+	}
+	cfg.SanitizeRouting()
+
+	manager := auth.NewManager(nil, nil, nil)
+	manager.SetConfig(cfg)
+	if _, err := manager.Register(context.Background(), &auth.Auth{
+		ID:       authID,
+		Label:    "Disable Channel",
+		Provider: "codex",
+		Status:   auth.StatusActive,
+		Metadata: map[string]any{"access_token": "tok-dis"},
+	}); err != nil {
+		t.Fatalf("register auth: %v", err)
+	}
+	reg := registry.GetGlobalRegistry()
+	reg.RegisterClient(authID, "codex", []*registry.ModelInfo{
+		{ID: modelPlain, Object: "model", OwnedBy: "openai", Type: "codex"},
+		{ID: modelTarget, Object: "model", OwnedBy: "openai", Type: "codex"},
+		{ID: modelKeep, Object: "model", OwnedBy: "openai", Type: "codex"},
+	})
+	t.Cleanup(func() { reg.UnregisterClient(authID) })
+
+	server := NewServer(cfg, manager, sdkaccess.NewManager(), filepath.Join(t.TempDir(), "config.yaml"), WithRequestLoggerFactory(nil))
+	openaiHandler := server.newTestOpenAIHandler()
+
+	// 1. Plain model disabled in panel config disappears and rotates ETag.
+	fetchRoot := func(ifNoneMatch string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/v1/codex/model-catalog", nil)
+		req.Header.Set("Authorization", "Bearer sk-dis-valid")
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		rec := httptest.NewRecorder()
+		server.engine.ServeHTTP(rec, req)
+		return rec
+	}
+	beforePlain := fetchRoot("")
+	if beforePlain.Code != http.StatusOK {
+		t.Fatalf("initial root status=%d body=%s", beforePlain.Code, beforePlain.Body.String())
+	}
+	var beforePlainResp codexCatalogTestResponse
+	if err := json.Unmarshal(beforePlain.Body.Bytes(), &beforePlainResp); err != nil {
+		t.Fatalf("unmarshal before plain: %v", err)
+	}
+	if _, ok := codexCatalogBySlug(beforePlainResp.Models)[modelPlain]; !ok {
+		t.Fatalf("expected %s before disable", modelPlain)
+	}
+	plainETag := beforePlain.Header().Get("ETag")
+
+	seedModelConfig(t, modelPlain, false)
+	afterPlain := fetchRoot(plainETag)
+	if afterPlain.Code != http.StatusOK {
+		t.Fatalf("after disabling plain model status=%d, want 200", afterPlain.Code)
+	}
+	if afterPlain.Header().Get("ETag") == plainETag {
+		t.Fatal("ETag did not rotate after disabling plain model")
+	}
+	var afterPlainResp codexCatalogTestResponse
+	if err := json.Unmarshal(afterPlain.Body.Bytes(), &afterPlainResp); err != nil {
+		t.Fatalf("unmarshal after plain: %v", err)
+	}
+	if _, ok := codexCatalogBySlug(afterPlainResp.Models)[modelPlain]; ok {
+		t.Fatalf("disabled model %s still present in catalog", modelPlain)
+	}
+
+	// 2. CcSwitch Codex route renaming target -> alias hides alias when target is disabled,
+	// and restores alias when target is re-enabled.
+	routeCtx := &internalrouting.PathRouteContext{
+		RoutePath: "/" + channelGroup,
+		Group:     channelGroup,
+		Fallback:  "none",
+		CcSwitch: &internalrouting.CcSwitchRouteContext{
+			ClientType:   "codex",
+			DefaultModel: modelTarget,
+			ModelMappings: []internalrouting.CcSwitchModelMapping{
+				{RequestModel: modelAlias, TargetModel: modelTarget},
+			},
+		},
+	}
+	ccRouter := gin.New()
+	ccRouter.GET("/v1/codex/model-catalog", func(c *gin.Context) {
+		c.Set("tenantID", identity.SystemTenantID)
+		c.Set(internalrouting.GinPathRouteContextKey, routeCtx)
+		server.codexModelCatalogHandler(openaiHandler)(c)
+	})
+	fetchCC := func() codexCatalogTestResponse {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		ccRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/codex/model-catalog", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("ccswitch catalog status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var resp codexCatalogTestResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal ccswitch catalog: %v", err)
+		}
+		return resp
+	}
+
+	if _, ok := codexCatalogBySlug(fetchCC().Models)[modelAlias]; !ok {
+		t.Fatalf("expected alias %s before disabling target", modelAlias)
+	}
+	seedModelConfig(t, modelTarget, false)
+	disabledBySlug := codexCatalogBySlug(fetchCC().Models)
+	if _, ok := disabledBySlug[modelAlias]; ok {
+		t.Fatalf("alias %s remained visible after target %s was disabled", modelAlias, modelTarget)
+	}
+	if _, ok := disabledBySlug[modelKeep]; !ok {
+		t.Fatalf("enabled model %s disappeared unexpectedly", modelKeep)
+	}
+	seedModelConfig(t, modelTarget, true)
+	if _, ok := codexCatalogBySlug(fetchCC().Models)[modelAlias]; !ok {
+		t.Fatalf("alias %s did not return after target %s was re-enabled", modelAlias, modelTarget)
 	}
 }

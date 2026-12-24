@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
+	modelconfigsettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/modelconfig"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/modeldiscovery"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/runtime/executor"
@@ -50,6 +51,7 @@ func (s *Server) codexModelCatalogHandler(openaiHandler *openai.OpenAIAPIHandler
 			return
 		}
 
+		disabledModels := modelconfigsettings.DisabledModelIDsForTenant(res.tenantID)
 		discoveryByID := codexDiscoveryIndexForTenant(res.tenantID)
 		specs := make([]usage.CodexModelCatalogSpec, 0, len(res.entries))
 		for _, entry := range res.entries {
@@ -60,6 +62,9 @@ func (s *Server) codexModelCatalogHandler(openaiHandler *openai.OpenAIAPIHandler
 			sourceID := strings.TrimSpace(entry.sourceID)
 			if sourceID == "" {
 				sourceID = id
+			}
+			if modelconfigsettings.IsDisabled(sourceID, disabledModels) {
+				continue
 			}
 			tierMeta := lookupCodexTierMetadata(res.tenantID, sourceID, discoveryByID)
 			allowFast := false
