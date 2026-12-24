@@ -42,3 +42,20 @@ A dirty migration requires a backup and inspection of the schema against the exa
 ## Word guard switch
 
 The word guard checks every request against the platform, tenant and API key word policies before an account is chosen. It reads its policies from the database with a short time limit (75 ms): when the database does not answer in time, the request continues with the policies the guard last saw, or unchecked if it has seen none. If the guard itself misbehaves, set `CLIRELAY_WORD_GUARD=off` for the application process and restart: no request is checked and no reply is filtered until the variable is removed. Any other value, including a typo, leaves the guard on. The state is logged at start (`word guard is switched off by CLIRELAY_WORD_GUARD`).
+
+## Management api-call intranet allow-list
+
+`POST /v0/management/api-call` blocks private, loopback, link-local, CGNAT, Fake-IP (`198.18.0.0/15`), and reserved addresses by default to mitigate SSRF. For private-network deployments that need the panel to fetch `/models` from internal upstreams (Ollama, vLLM, LiteLLM, private gateways), set the process environment variable `CLIRELAY_API_CALL_ALLOW` and restart:
+
+```text
+CLIRELAY_API_CALL_ALLOW=ollama.internal,10.20.0.0/16,192.168.10.5
+```
+
+- Entries are comma-separated exact hostnames, bare IP literals (`10.0.0.5`, `[::1]`), or CIDRs (`10.20.0.0/16`). Leaving it empty preserves the default block-all behaviour.
+- Hostnames match before DNS resolution and CIDRs match after resolution. Resolved IPs are pinned for the TCP dial (preventing DNS rebinding), and every redirect hop is re-validated.
+- Only the **system tenant** can use the allow-list; other tenants remain blocked regardless of the variable.
+- Loopback, unspecified, link-local, and cloud metadata addresses (`127.0.0.0/8`, `::1`, `0.0.0.0`, `::`, `169.254.0.0/16` including `169.254.169.254` and `169.254.170.2`, `fe80::/10`, `100.100.100.200`, `fd00:ec2::254`) are **never** unlocked by a CIDR (even `/32` or `/128`) or a hostname rule; list the exact bare IP literal if you truly need it.
+- Invalid entries (schemes, wildcards, ports, zones, non-standard numeric IPs, malformed CIDRs) are logged by name and ignored without widening access.
+- Startup logs one summary line; each allowed request logs one `WARN` audit line with tenant, method, scheme, host, resolved IPs, matched rule, and redirect flag (no headers, query strings, request bodies, or keys).
+
+**Risk:** every allow-listed target becomes reachable by any administrator authenticated in the system tenant via `POST /v0/management/api-call` with arbitrary HTTP methods, headers, and paths. Keep the list as narrow as possible, prefer specific service hostnames or small internal IPs/CIDRs over broad ranges, and never add cloud metadata endpoints in hosted environments.
