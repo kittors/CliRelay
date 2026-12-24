@@ -90,6 +90,13 @@ func TestOpenAIUsageReadsEveryUpstreamsCacheCounters(t *testing.T) {
 	}
 }
 
+func TestClaudeUsageTotalIncludesCacheReadsAndWrites(t *testing.T) {
+	detail := parseClaudeUsage([]byte(`{"usage":{"input_tokens":2,"cache_read_input_tokens":87689,"cache_creation_input_tokens":7812,"output_tokens":5634}}`))
+	if detail.TotalTokens != 101137 {
+		t.Fatalf("total tokens = %d, want 101137", detail.TotalTokens)
+	}
+}
+
 func TestClaudeUsageSplitsCacheWritesByLifetime(t *testing.T) {
 	detail := parseClaudeUsage([]byte(`{"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":1000,"cache_creation":{"ephemeral_5m_input_tokens":400,"ephemeral_1h_input_tokens":600}}}`))
 	if detail.CacheWriteTokens != 1000 || detail.CacheWrite1hTokens != 600 {
@@ -99,6 +106,9 @@ func TestClaudeUsageSplitsCacheWritesByLifetime(t *testing.T) {
 	onlySplit := parseClaudeUsage([]byte(`{"usage":{"input_tokens":10,"output_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":800}}}`))
 	if onlySplit.CacheWriteTokens != 800 || onlySplit.CacheWrite1hTokens != 800 || !onlySplit.CacheReported {
 		t.Fatalf("split alone = %+v, want 800 one-hour writes", onlySplit)
+	}
+	if onlySplit.TotalTokens != 815 {
+		t.Fatalf("total tokens with split writes alone = %d, want 815", onlySplit.TotalTokens)
 	}
 }
 
@@ -123,7 +133,7 @@ func TestClaudeStreamUsageTakesThePromptFromMessageStart(t *testing.T) {
 				t.Fatal("message_delta produced no usage record")
 			}
 			want := usage.Detail{
-				InputTokens: 36, OutputTokens: 145, TotalTokens: 181,
+				InputTokens: 36, OutputTokens: 145, TotalTokens: 6181,
 				CacheReadTokens: 5000, CacheWriteTokens: 1000, CacheWrite1hTokens: 1000, CachedTokens: 5000,
 				CacheReported: true,
 			}
