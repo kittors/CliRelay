@@ -93,7 +93,10 @@ func (e *KimiExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 
-	translated, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	translated, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 
 	// Strip kimi- prefix for upstream API
 	upstreamModel := stripKimiPrefix(execCtx.BaseModel)
@@ -191,7 +194,10 @@ func (e *KimiExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 
-	translated, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	translated, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, err
+	}
 
 	// Strip kimi- prefix for upstream API
 	upstreamModel := stripKimiPrefix(execCtx.BaseModel)

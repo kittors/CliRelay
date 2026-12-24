@@ -148,13 +148,14 @@ func (e *CodexExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, re
 	}
 
 	to := execCtx.Execution.TargetFormat
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
-
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return resp, err
 	}
-
 	body = execCtx.ApplyPayloadConfig(body, originalTranslated)
 	body = ensureTranslatedCodexModel(body, execCtx.BaseModel)
 	body = sanitizeCodexResponsesRequest(body, edits)
@@ -295,13 +296,14 @@ func (e *CodexExecutor) executeCompact(ctx context.Context, auth *cliproxyauth.A
 	}
 
 	to := execCtx.Execution.TargetFormat
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
-
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return resp, err
 	}
-
 	body = execCtx.ApplyPayloadConfig(body, originalTranslated)
 	body = ensureTranslatedCodexModel(body, execCtx.BaseModel)
 	body = sanitizeCodexResponsesRequest(body, edits)
@@ -378,13 +380,14 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	}
 
 	to := execCtx.Execution.TargetFormat
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
-
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, err
+	}
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}
-
 	body = execCtx.ApplyPayloadConfig(body, originalTranslated)
 	body = sanitizeCodexResponsesRequest(body, edits)
 	body = prepareCodexResponsesForUpstream(body, req.Payload, execCtx.SourceFormat, auth, baseURL, edits)
@@ -614,9 +617,11 @@ func (e *CodexExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth
 		TargetFormat: sdktranslator.FromString("codex"),
 	})
 	to := execCtx.Execution.TargetFormat
-	body, _ := execCtx.TranslateRequestPair(req.Payload)
-
-	body, err := thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
+	body, _, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return cliproxyexecutor.Response{}, err
+	}
+	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}

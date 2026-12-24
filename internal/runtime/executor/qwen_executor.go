@@ -233,7 +233,10 @@ func (e *QwenExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 
-	translated, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	translated, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 	translated, _ = sjson.SetBytes(translated, "model", execCtx.BaseModel)
 
 	translated, err = thinking.ApplyThinking(
@@ -334,7 +337,10 @@ func (e *QwenExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 
-	translated, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	translated, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, err
+	}
 	translated, _ = sjson.SetBytes(translated, "model", execCtx.BaseModel)
 
 	translated, err = thinking.ApplyThinking(
@@ -448,7 +454,10 @@ func (e *QwenExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Auth,
 		TargetFormat:      sdktranslator.FromString("openai"),
 		TranslateAsStream: false,
 	})
-	body, _ := execCtx.TranslateRequestPair(req.Payload)
+	body, _, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return cliproxyexecutor.Response{}, err
+	}
 
 	modelName := gjson.GetBytes(body, "model").String()
 	if strings.TrimSpace(modelName) == "" {

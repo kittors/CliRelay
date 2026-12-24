@@ -253,19 +253,8 @@ func ConvertOpenAIResponsesRequestToClaude(modelName string, inputRawJSON []byte
 							}
 						case "input_file":
 							fileData := part.Get("file_data").String()
-							if fileData != "" {
-								mediaType := "application/octet-stream"
-								data := fileData
-								if strings.HasPrefix(fileData, "data:") {
-									trimmed := strings.TrimPrefix(fileData, "data:")
-									mediaAndData := strings.SplitN(trimmed, ";base64,", 2)
-									if len(mediaAndData) == 2 {
-										if mediaAndData[0] != "" {
-											mediaType = mediaAndData[0]
-										}
-										data = mediaAndData[1]
-									}
-								}
+							filename := part.Get("filename").String()
+							if mediaType, data, ok := common.ResolveFileData(fileData, filename); ok {
 								contentPart := `{"type":"document","source":{"type":"base64","media_type":"","data":""}}`
 								contentPart, _ = sjson.Set(contentPart, "source.media_type", mediaType)
 								contentPart, _ = sjson.Set(contentPart, "source.data", data)

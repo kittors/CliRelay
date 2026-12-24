@@ -246,6 +246,27 @@ func (ec *ExecutionContext) Recorder() UpstreamRecorder {
 	return ec.recorder
 }
 
+func (ec *ExecutionContext) TranslateRequestPairChecked(payload []byte) ([]byte, []byte, error) {
+	if ec == nil {
+		return payload, payload, nil
+	}
+	if payload == nil {
+		payload = ec.Request.Payload
+	}
+	from := ec.SourceFormat.String()
+	to := ec.Execution.TargetFormat.String()
+	if err := validateRequestAttachments(from, to, payload); err != nil {
+		return nil, nil, err
+	}
+	if !ec.originalPayloadIsRequest && !samePayloadStorage(payload, ec.OriginalPayload) {
+		if err := validateRequestAttachments(from, to, ec.OriginalPayload); err != nil {
+			return nil, nil, err
+		}
+	}
+	translated, originalTranslated := ec.TranslateRequestPair(payload)
+	return translated, originalTranslated, nil
+}
+
 func (ec *ExecutionContext) TranslateRequestPair(payload []byte) ([]byte, []byte) {
 	if ec == nil {
 		return payload, payload

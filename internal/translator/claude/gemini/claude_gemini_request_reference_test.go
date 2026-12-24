@@ -241,26 +241,53 @@ func convertGeminiRequestToClaudeReference(modelName string, inputRawJSON []byte
 						return true
 					}
 
-					// Image content (inline_data) conversion to Claude Code format
-					if inlineData := part.Get("inline_data"); inlineData.Exists() {
-						imageContent := `{"type":"image","source":{"type":"base64","media_type":"","data":""}}`
-						if mimeType := inlineData.Get("mime_type"); mimeType.Exists() {
-							imageContent, _ = sjson.Set(imageContent, "source.media_type", mimeType.String())
+					// Inline media (inline_data / inlineData) conversion to Claude format
+					inlineData := part.Get("inline_data")
+					mimeKey := "mime_type"
+					if !inlineData.Exists() {
+						inlineData = part.Get("inlineData")
+						mimeKey = "mimeType"
+					}
+					if inlineData.Exists() {
+						mimeType := inlineData.Get(mimeKey).String()
+						if mimeType == "" {
+							mimeType = inlineData.Get("mime_type").String()
 						}
-						if data := inlineData.Get("data"); data.Exists() {
-							imageContent, _ = sjson.Set(imageContent, "source.data", data.String())
+						if mimeType == "" {
+							mimeType = inlineData.Get("mimeType").String()
 						}
-						msg, _ = sjson.SetRaw(msg, "content.-1", imageContent)
+						data := inlineData.Get("data").String()
+						blockType := "image"
+						if strings.EqualFold(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]), "application/pdf") {
+							blockType = "document"
+						}
+						mediaContent := `{"type":"","source":{"type":"base64","media_type":"","data":""}}`
+						mediaContent, _ = sjson.Set(mediaContent, "type", blockType)
+						if mimeType != "" {
+							mediaContent, _ = sjson.Set(mediaContent, "source.media_type", mimeType)
+						}
+						if data != "" {
+							mediaContent, _ = sjson.Set(mediaContent, "source.data", data)
+						}
+						msg, _ = sjson.SetRaw(msg, "content.-1", mediaContent)
 						return true
 					}
 
 					// File data conversion to text content with file info
-					if fileData := part.Get("file_data"); fileData.Exists() {
+					fileData := part.Get("file_data")
+					fileURIKey := "file_uri"
+					fileMimeKey := "mime_type"
+					if !fileData.Exists() {
+						fileData = part.Get("fileData")
+						fileURIKey = "fileUri"
+						fileMimeKey = "mimeType"
+					}
+					if fileData.Exists() {
 						// For file data, we'll convert to text content with file info
 						textContent := `{"type":"text","text":""}`
-						fileInfo := "File: " + fileData.Get("file_uri").String()
-						if mimeType := fileData.Get("mime_type"); mimeType.Exists() {
-							fileInfo += " (Type: " + mimeType.String() + ")"
+						fileInfo := "File: " + fileData.Get(fileURIKey).String()
+						if mimeType := fileData.Get(fileMimeKey).String(); mimeType != "" {
+							fileInfo += " (Type: " + mimeType + ")"
 						}
 						textContent, _ = sjson.Set(textContent, "text", fileInfo)
 						msg, _ = sjson.SetRaw(msg, "content.-1", textContent)

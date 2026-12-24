@@ -103,7 +103,10 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, r
 	})
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
@@ -235,7 +238,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	})
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, err
+	}
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
@@ -401,12 +407,15 @@ func (e *ClaudeExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.Aut
 		TargetFormat:      to,
 		TranslateAsStream: stream,
 	})
-	body, _ := execCtx.TranslateRequestPair(req.Payload)
+	body, _, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return cliproxyexecutor.Response{}, err
+	}
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 
 	// count_tokens validates thinking, sampling and tool_choice the way
 	// /v1/messages does, so the body gets the same shaping as Execute.
-	body, err := thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
+	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return cliproxyexecutor.Response{}, err
 	}

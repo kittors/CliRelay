@@ -167,7 +167,7 @@ func ConvertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 					case "redacted_thinking":
 						// Explicitly ignore redacted_thinking - never map to reasoning_content (AC2)
 
-					case "text", "image":
+					case "text", "image", "document":
 						if contentItem, ok := convertClaudeContentPart(part); ok {
 							contentItems = append(contentItems, contentItem)
 						}
@@ -393,6 +393,41 @@ func convertClaudeContentPart(part gjson.Result) (string, bool) {
 		imageContent, _ = sjson.Set(imageContent, "image_url.url", imageURL)
 
 		return imageContent, true
+
+	case "document":
+		source := part.Get("source")
+		if !source.Exists() {
+			return "", false
+		}
+		switch source.Get("type").String() {
+		case "base64":
+			mediaType := strings.TrimSpace(source.Get("media_type").String())
+			data := strings.TrimSpace(source.Get("data").String())
+			if mediaType == "" || data == "" {
+				return "", false
+			}
+			filename := strings.TrimSpace(part.Get("title").String())
+			if filename == "" {
+				filename = "document"
+				if mediaType == "application/pdf" {
+					filename = "document.pdf"
+				}
+			}
+			fileContent := `{"type":"file","file":{"filename":"","file_data":""}}`
+			fileContent, _ = sjson.Set(fileContent, "file.filename", filename)
+			fileContent, _ = sjson.Set(fileContent, "file.file_data", common.FormatDataURL(mediaType, data))
+			return fileContent, true
+		case "text":
+			text := source.Get("data").String()
+			if strings.TrimSpace(text) == "" {
+				return "", false
+			}
+			textContent := `{"type":"text","text":""}`
+			textContent, _ = sjson.Set(textContent, "text", text)
+			return textContent, true
+		default:
+			return "", false
+		}
 
 	default:
 		return "", false

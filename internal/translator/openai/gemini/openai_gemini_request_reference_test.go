@@ -188,19 +188,42 @@ func convertGeminiRequestToOpenAIReference(modelName string, inputRawJSON []byte
 						contentPartsCount++
 					}
 
-					// Handle inline data (e.g., images)
-					if inlineData := part.Get("inlineData"); inlineData.Exists() {
+					// Handle inline data (images, PDFs, supported audio)
+					inlineData := part.Get("inlineData")
+					mimeKey := "mimeType"
+					if !inlineData.Exists() {
+						inlineData = part.Get("inline_data")
+						mimeKey = "mime_type"
+					}
+					if inlineData.Exists() {
 						onlyTextContent = false
 
-						mimeType := inlineData.Get("mimeType").String()
+						mimeType := inlineData.Get(mimeKey).String()
+						if mimeType == "" {
+							mimeType = inlineData.Get("mimeType").String()
+						}
+						if mimeType == "" {
+							mimeType = inlineData.Get("mime_type").String()
+						}
 						if mimeType == "" {
 							mimeType = "application/octet-stream"
 						}
 						data := inlineData.Get("data").String()
-						imageURL := fmt.Sprintf("data:%s;base64,%s", mimeType, data)
+						baseMime := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
 
-						contentPart := `{"type":"image_url","image_url":{"url":""}}`
-						contentPart, _ = sjson.Set(contentPart, "image_url.url", imageURL)
+						var contentPart string
+						if baseMime == "application/pdf" {
+							contentPart = `{"type":"file","file":{"filename":"document.pdf","file_data":""}}`
+							contentPart, _ = sjson.Set(contentPart, "file.file_data", translatorcommon.FormatDataURL(mimeType, data))
+						} else if audioFmt, ok := translatorcommon.OpenAIAudioFormatFromMime(baseMime); ok {
+							contentPart = `{"type":"input_audio","input_audio":{"data":"","format":""}}`
+							contentPart, _ = sjson.Set(contentPart, "input_audio.data", data)
+							contentPart, _ = sjson.Set(contentPart, "input_audio.format", audioFmt)
+						} else {
+							imageURL := fmt.Sprintf("data:%s;base64,%s", mimeType, data)
+							contentPart = `{"type":"image_url","image_url":{"url":""}}`
+							contentPart, _ = sjson.Set(contentPart, "image_url.url", imageURL)
+						}
 						contentWrapper, _ = sjson.SetRaw(contentWrapper, "arr.-1", contentPart)
 						contentPartsCount++
 					}

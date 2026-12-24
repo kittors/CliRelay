@@ -304,7 +304,8 @@ func ConvertClaudeRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 						}
 					} else if contentTypeResult.Type == gjson.String && contentTypeResult.String() == "image" {
 						sourceResult := contentResult.Get("source")
-						if sourceResult.Get("type").String() == "base64" {
+						switch sourceResult.Get("type").String() {
+						case "base64":
 							inlineDataJSON := `{}`
 							if mimeType := sourceResult.Get("media_type").String(); mimeType != "" {
 								inlineDataJSON, _ = sjson.Set(inlineDataJSON, "mimeType", mimeType)
@@ -316,6 +317,32 @@ func ConvertClaudeRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 							partJSON := `{}`
 							partJSON, _ = sjson.SetRaw(partJSON, "inlineData", inlineDataJSON)
 							clientContentJSON, _ = sjson.SetRaw(clientContentJSON, "parts.-1", partJSON)
+						case "url":
+							if imageURL := strings.TrimSpace(sourceResult.Get("url").String()); imageURL != "" {
+								partJSON := `{"fileData":{"mimeType":"","fileUri":""}}`
+								partJSON, _ = sjson.Set(partJSON, "fileData.mimeType", translatorcommon.ImageMimeFromURL(imageURL))
+								partJSON, _ = sjson.Set(partJSON, "fileData.fileUri", imageURL)
+								clientContentJSON, _ = sjson.SetRaw(clientContentJSON, "parts.-1", partJSON)
+							}
+						}
+					} else if contentTypeResult.Type == gjson.String && contentTypeResult.String() == "document" {
+						sourceResult := contentResult.Get("source")
+						switch sourceResult.Get("type").String() {
+						case "base64":
+							mimeType := strings.TrimSpace(sourceResult.Get("media_type").String())
+							data := strings.TrimSpace(sourceResult.Get("data").String())
+							if mimeType != "" && data != "" {
+								partJSON := `{"inlineData":{"mimeType":"","data":""}}`
+								partJSON, _ = sjson.Set(partJSON, "inlineData.mimeType", mimeType)
+								partJSON, _ = sjson.Set(partJSON, "inlineData.data", data)
+								clientContentJSON, _ = sjson.SetRaw(clientContentJSON, "parts.-1", partJSON)
+							}
+						case "text":
+							if text := sourceResult.Get("data").String(); text != "" {
+								partJSON := `{"text":""}`
+								partJSON, _ = sjson.Set(partJSON, "text", text)
+								clientContentJSON, _ = sjson.SetRaw(clientContentJSON, "parts.-1", partJSON)
+							}
 						}
 					}
 				}

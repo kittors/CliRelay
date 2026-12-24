@@ -393,8 +393,11 @@ func (e *AIStudioExecutor) newAIStudioExecutionContext(
 }
 
 func (e *AIStudioExecutor) translateRequest(execCtx *ExecutionContext) ([]byte, translatedPayload, error) {
-	payload, originalTranslated := execCtx.TranslateRequestPair(execCtx.Request.Payload)
-	payload, err := thinking.ApplyThinking(
+	payload, originalTranslated, err := execCtx.TranslateRequestPairChecked(execCtx.Request.Payload)
+	if err != nil {
+		return nil, translatedPayload{}, err
+	}
+	payload, err = thinking.ApplyThinking(
 		payload,
 		execCtx.Request.Model,
 		execCtx.SourceFormat.String(),

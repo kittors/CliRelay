@@ -129,10 +129,15 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 						case "file":
 							if role == "user" {
 								fileData := it.Get("file.file_data").String()
+								fileID := it.Get("file.file_id").String()
 								filename := it.Get("file.filename").String()
-								if fileData != "" {
+								if fileData != "" || fileID != "" {
 									startPart(&inputBuf, &partsFirst, "input_file")
-									writeStringMember(&inputBuf, "file_data", fileData)
+									if fileData != "" {
+										writeStringMember(&inputBuf, "file_data", fileData)
+									} else {
+										writeStringMember(&inputBuf, "file_id", fileID)
+									}
 									if filename != "" {
 										writeStringMember(&inputBuf, "filename", filename)
 									}

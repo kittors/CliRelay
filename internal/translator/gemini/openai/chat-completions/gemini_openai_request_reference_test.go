@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/misc"
 	translatorcommon "github.com/router-for-me/CLIProxyAPI/v6/internal/translator/common"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/translator/gemini/common"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
@@ -177,30 +176,31 @@ func convertOpenAIRequestToGeminiReference(modelName string, inputRawJSON []byte
 							p++
 						case "image_url":
 							imageURL := item.Get("image_url.url").String()
-							if len(imageURL) > 5 {
-								pieces := strings.SplitN(imageURL[5:], ";", 2)
-								if len(pieces) == 2 && len(pieces[1]) > 7 {
-									mime := pieces[0]
-									data := pieces[1][7:]
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mime_type", mime)
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".thoughtSignature", geminiFunctionThoughtSignature)
-									p++
-								}
+							if mime, data, ok := translatorcommon.ParseDataURL(imageURL); ok && mime != "" && data != "" {
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mime_type", mime)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".thoughtSignature", geminiFunctionThoughtSignature)
+								p++
+							} else if translatorcommon.IsRemoteImageURL(imageURL) {
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".fileData.mimeType", translatorcommon.ImageMimeFromURL(imageURL))
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".fileData.fileUri", imageURL)
+								p++
 							}
 						case "file":
 							filename := item.Get("file.filename").String()
 							fileData := item.Get("file.file_data").String()
-							ext := ""
-							if sp := strings.Split(filename, "."); len(sp) > 1 {
-								ext = sp[len(sp)-1]
-							}
-							if mimeType, ok := misc.MimeTypes[ext]; ok {
+							if mimeType, data, ok := translatorcommon.ResolveFileData(fileData, filename); ok {
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mime_type", mimeType)
-								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", fileData)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
 								p++
-							} else {
-								log.Warnf("Unknown file name extension '%s' in user message, skip", ext)
+							}
+						case "input_audio":
+							audio := item.Get("input_audio")
+							data := strings.TrimSpace(audio.Get("data").String())
+							if mimeType, ok := translatorcommon.AudioMimeFromFormat(audio.Get("format").String()); ok && data != "" {
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mime_type", mimeType)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
+								p++
 							}
 						}
 					}
@@ -224,18 +224,17 @@ func convertOpenAIRequestToGeminiReference(modelName string, inputRawJSON []byte
 							}
 							p++
 						case "image_url":
-							// If the assistant returned an inline data URL, preserve it for history fidelity.
+							// Preserve inline data URLs and remote http(s) URLs for history fidelity.
 							imageURL := item.Get("image_url.url").String()
-							if len(imageURL) > 5 { // expect data:...
-								pieces := strings.SplitN(imageURL[5:], ";", 2)
-								if len(pieces) == 2 && len(pieces[1]) > 7 {
-									mime := pieces[0]
-									data := pieces[1][7:]
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mime_type", mime)
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
-									node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".thoughtSignature", geminiFunctionThoughtSignature)
-									p++
-								}
+							if mime, data, ok := translatorcommon.ParseDataURL(imageURL); ok && mime != "" && data != "" {
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mime_type", mime)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".thoughtSignature", geminiFunctionThoughtSignature)
+								p++
+							} else if translatorcommon.IsRemoteImageURL(imageURL) {
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".fileData.mimeType", translatorcommon.ImageMimeFromURL(imageURL))
+								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".fileData.fileUri", imageURL)
+								p++
 							}
 						}
 					}

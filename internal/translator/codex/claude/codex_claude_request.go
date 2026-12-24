@@ -188,6 +188,12 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 					case "image":
 						sourceResult := messageContentResult.Get("source")
 						if sourceResult.Exists() {
+							if sourceResult.Get("type").String() == "url" {
+								if imageURL := strings.TrimSpace(sourceResult.Get("url").String()); imageURL != "" {
+									appendImageContent(imageURL)
+								}
+								break
+							}
 							data := sourceResult.Get("data").String()
 							if data == "" {
 								data = sourceResult.Get("base64").String()
@@ -202,6 +208,25 @@ func ConvertClaudeRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 								}
 								dataURL := fmt.Sprintf("data:%s;base64,%s", mediaType, data)
 								appendImageContent(dataURL)
+							}
+						}
+					case "document":
+						sourceResult := messageContentResult.Get("source")
+						switch sourceResult.Get("type").String() {
+						case "base64":
+							mediaType := strings.TrimSpace(sourceResult.Get("media_type").String())
+							data := strings.TrimSpace(sourceResult.Get("data").String())
+							if mediaType != "" && data != "" {
+								part := `{"type":"input_file","file_data":""}`
+								part, _ = sjson.Set(part, "file_data", common.FormatDataURL(mediaType, data))
+								if title := strings.TrimSpace(messageContentResult.Get("title").String()); title != "" {
+									part, _ = sjson.Set(part, "filename", title)
+								}
+								appendContentPart(part)
+							}
+						case "text":
+							if textRaw := sourceResult.Get("data").Raw; textRaw != "" && textRaw != `""` {
+								appendTextContentRaw(textRaw)
 							}
 						}
 					case "tool_use":

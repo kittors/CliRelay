@@ -117,7 +117,10 @@ func (e *BedrockExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, 
 	defer reporter.trackFailure(execCtx.Context, &err)
 
 	catalogModel := bedrockCatalogModel(mappedModel, baseModel)
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 	body, err = thinking.ApplyThinking(body, bedrockThinkingModel(req.Model, catalogModel), execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
@@ -186,7 +189,10 @@ func (e *BedrockExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.
 	defer reporter.trackFailure(execCtx.Context, &err)
 
 	catalogModel := bedrockCatalogModel(mappedModel, baseModel)
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, err
+	}
 	body, _ = sjson.SetBytes(body, "model", execCtx.BaseModel)
 	body, err = thinking.ApplyThinking(body, bedrockThinkingModel(req.Model, catalogModel), execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {

@@ -381,9 +381,11 @@ func (e *XAIExecutor) prepareResponsesRequest(ctx context.Context, auth *cliprox
 		TargetFormat:      sdktranslator.FromString("codex"),
 		TranslateAsStream: stream,
 	})
-	body, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 
-	var err error
 	body, err = thinking.ApplyThinking(body, req.Model, execCtx.SourceFormat.String(), e.Identifier(), e.Identifier())
 	if err != nil {
 		return nil, nil, nil, err

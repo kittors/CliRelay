@@ -36,8 +36,11 @@ func (e *GeminiVertexExecutor) buildVertexPayload(execCtx *ExecutionContext) ([]
 		return convertToImagenRequest(execCtx.Request.Payload)
 	}
 
-	body, originalTranslated := execCtx.TranslateRequestPair(execCtx.Request.Payload)
-	body, err := thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
+	body, originalTranslated, err := execCtx.TranslateRequestPairChecked(execCtx.Request.Payload)
+	if err != nil {
+		return nil, err
+	}
+	body, err = thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}
@@ -53,8 +56,11 @@ func (e *GeminiVertexExecutor) buildVertexCountTokensPayload(execCtx *ExecutionC
 		return nil, nil
 	}
 
-	body, _ := execCtx.TranslateRequestPair(execCtx.Request.Payload)
-	body, err := thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
+	body, _, err := execCtx.TranslateRequestPairChecked(execCtx.Request.Payload)
+	if err != nil {
+		return nil, err
+	}
+	body, err = thinking.ApplyThinking(body, execCtx.Request.Model, execCtx.SourceFormat.String(), execCtx.Execution.TargetFormat.String(), e.Identifier())
 	if err != nil {
 		return nil, err
 	}

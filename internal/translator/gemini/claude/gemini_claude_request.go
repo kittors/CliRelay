@@ -131,19 +131,46 @@ func ConvertClaudeRequestToGemini(modelName string, inputRawJSON []byte, _ bool)
 
 					case "image":
 						sourceResult := contentResult.Get("source")
-						if sourceResult.Get("type").String() != "base64" {
-							return true
+						switch sourceResult.Get("type").String() {
+						case "base64":
+							inlineData := `{}`
+							if mimeType := sourceResult.Get("media_type").String(); mimeType != "" {
+								inlineData, _ = sjson.Set(inlineData, "mimeType", mimeType)
+							}
+							if data := sourceResult.Get("data").String(); data != "" {
+								inlineData, _ = sjson.Set(inlineData, "data", data)
+							}
+							part := `{}`
+							part, _ = sjson.SetRaw(part, "inlineData", inlineData)
+							contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+						case "url":
+							if imageURL := strings.TrimSpace(sourceResult.Get("url").String()); imageURL != "" {
+								part := `{"fileData":{"mimeType":"","fileUri":""}}`
+								part, _ = sjson.Set(part, "fileData.mimeType", translatorcommon.ImageMimeFromURL(imageURL))
+								part, _ = sjson.Set(part, "fileData.fileUri", imageURL)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
 						}
-						inlineData := `{}`
-						if mimeType := sourceResult.Get("media_type").String(); mimeType != "" {
-							inlineData, _ = sjson.Set(inlineData, "mimeType", mimeType)
+
+					case "document":
+						sourceResult := contentResult.Get("source")
+						switch sourceResult.Get("type").String() {
+						case "base64":
+							mimeType := strings.TrimSpace(sourceResult.Get("media_type").String())
+							data := strings.TrimSpace(sourceResult.Get("data").String())
+							if mimeType != "" && data != "" {
+								part := `{"inlineData":{"mimeType":"","data":""}}`
+								part, _ = sjson.Set(part, "inlineData.mimeType", mimeType)
+								part, _ = sjson.Set(part, "inlineData.data", data)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
+						case "text":
+							if text := sourceResult.Get("data").String(); text != "" {
+								part := `{"text":""}`
+								part, _ = sjson.Set(part, "text", text)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
 						}
-						if data := sourceResult.Get("data").String(); data != "" {
-							inlineData, _ = sjson.Set(inlineData, "data", data)
-						}
-						part := `{}`
-						part, _ = sjson.SetRaw(part, "inlineData", inlineData)
-						contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
 					}
 					return true
 				})

@@ -135,13 +135,41 @@ func ConvertClaudeRequestToCLI(modelName string, inputRawJSON []byte, _ bool) []
 
 					case "image":
 						source := contentResult.Get("source")
-						if source.Get("type").String() == "base64" {
+						switch source.Get("type").String() {
+						case "base64":
 							mimeType := source.Get("media_type").String()
 							data := source.Get("data").String()
 							if mimeType != "" && data != "" {
 								part := `{"inlineData":{"mime_type":"","data":""}}`
 								part, _ = sjson.Set(part, "inlineData.mime_type", mimeType)
 								part, _ = sjson.Set(part, "inlineData.data", data)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
+						case "url":
+							if imageURL := strings.TrimSpace(source.Get("url").String()); imageURL != "" {
+								part := `{"fileData":{"mimeType":"","fileUri":""}}`
+								part, _ = sjson.Set(part, "fileData.mimeType", translatorcommon.ImageMimeFromURL(imageURL))
+								part, _ = sjson.Set(part, "fileData.fileUri", imageURL)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
+						}
+
+					case "document":
+						source := contentResult.Get("source")
+						switch source.Get("type").String() {
+						case "base64":
+							mimeType := strings.TrimSpace(source.Get("media_type").String())
+							data := strings.TrimSpace(source.Get("data").String())
+							if mimeType != "" && data != "" {
+								part := `{"inlineData":{"mime_type":"","data":""}}`
+								part, _ = sjson.Set(part, "inlineData.mime_type", mimeType)
+								part, _ = sjson.Set(part, "inlineData.data", data)
+								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
+							}
+						case "text":
+							if text := source.Get("data").String(); text != "" {
+								part := `{"text":""}`
+								part, _ = sjson.Set(part, "text", text)
 								contentJSON, _ = sjson.SetRaw(contentJSON, "parts.-1", part)
 							}
 						}

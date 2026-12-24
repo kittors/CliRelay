@@ -102,12 +102,24 @@ func convertGeminiRequestToCodexReference(modelName string, inputRawJSON []byte,
 				continue
 			}
 			parr := parts.Array()
+			var pendingMsg string
+			flushPendingMsg := func() {
+				if pendingMsg != "" {
+					out, _ = sjson.SetRaw(out, "input.-1", pendingMsg)
+					pendingMsg = ""
+				}
+			}
+			appendMsgPart := func(part string) {
+				if pendingMsg == "" {
+					pendingMsg = `{"type":"message","role":"","content":[]}`
+					pendingMsg, _ = sjson.Set(pendingMsg, "role", role)
+				}
+				pendingMsg, _ = sjson.SetRaw(pendingMsg, "content.-1", part)
+			}
 			for j := 0; j < len(parr); j++ {
 				p := parr[j]
 				// text part
 				if t := p.Get("text"); t.Exists() {
-					msg := `{"type":"message","role":"","content":[]}`
-					msg, _ = sjson.Set(msg, "role", role)
 					partType := "input_text"
 					if role == "assistant" {
 						partType = "output_text"
@@ -115,13 +127,67 @@ func convertGeminiRequestToCodexReference(modelName string, inputRawJSON []byte,
 					part := `{}`
 					part, _ = sjson.Set(part, "type", partType)
 					part, _ = sjson.Set(part, "text", t.String())
-					msg, _ = sjson.SetRaw(msg, "content.-1", part)
-					out, _ = sjson.SetRaw(out, "input.-1", msg)
+					appendMsgPart(part)
+					continue
+				}
+
+				// inline data (image / PDF)
+				inlineData := p.Get("inlineData")
+				mimeKey := "mimeType"
+				if !inlineData.Exists() {
+					inlineData = p.Get("inline_data")
+					mimeKey = "mime_type"
+				}
+				if inlineData.Exists() {
+					mimeType := inlineData.Get(mimeKey).String()
+					if mimeType == "" {
+						mimeType = inlineData.Get("mimeType").String()
+					}
+					if mimeType == "" {
+						mimeType = inlineData.Get("mime_type").String()
+					}
+					data := strings.TrimSpace(inlineData.Get("data").String())
+					baseMime := strings.ToLower(strings.TrimSpace(strings.SplitN(mimeType, ";", 2)[0]))
+					if data != "" {
+						if baseMime == "application/pdf" {
+							part := `{"type":"input_file","file_data":""}`
+							part, _ = sjson.Set(part, "file_data", translatorcommon.FormatDataURL(mimeType, data))
+							appendMsgPart(part)
+						} else if baseMime == "" || strings.HasPrefix(baseMime, "image/") {
+							if mimeType == "" {
+								mimeType = "application/octet-stream"
+							}
+							part := `{"type":"input_image","image_url":""}`
+							part, _ = sjson.Set(part, "image_url", translatorcommon.FormatDataURL(mimeType, data))
+							appendMsgPart(part)
+						}
+					}
+					continue
+				}
+
+				// file data (remote image URL)
+				fileData := p.Get("fileData")
+				fileURIKey := "fileUri"
+				fileMimeKey := "mimeType"
+				if !fileData.Exists() {
+					fileData = p.Get("file_data")
+					fileURIKey = "file_uri"
+					fileMimeKey = "mime_type"
+				}
+				if fileData.Exists() {
+					fileURI := strings.TrimSpace(fileData.Get(fileURIKey).String())
+					baseMime := strings.ToLower(strings.TrimSpace(fileData.Get(fileMimeKey).String()))
+					if fileURI != "" && (baseMime == "" || strings.HasPrefix(baseMime, "image/")) {
+						part := `{"type":"input_image","image_url":""}`
+						part, _ = sjson.Set(part, "image_url", fileURI)
+						appendMsgPart(part)
+					}
 					continue
 				}
 
 				// function call from model
 				if fc := p.Get("functionCall"); fc.Exists() {
+					flushPendingMsg()
 					fn := `{"type":"function_call"}`
 					if name := fc.Get("name"); name.Exists() {
 						n := name.String()
@@ -147,6 +213,7 @@ func convertGeminiRequestToCodexReference(modelName string, inputRawJSON []byte,
 
 				// function response from user
 				if fr := p.Get("functionResponse"); fr.Exists() {
+					flushPendingMsg()
 					fno := `{"type":"function_call_output"}`
 					parsed := translatorcommon.ParseGeminiFunctionResponse(fr)
 					if parsed.HasImage() {
@@ -172,6 +239,7 @@ func convertGeminiRequestToCodexReference(modelName string, inputRawJSON []byte,
 					continue
 				}
 			}
+			flushPendingMsg()
 		}
 	}
 

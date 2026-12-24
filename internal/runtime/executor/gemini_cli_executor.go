@@ -144,7 +144,10 @@ func (e *GeminiCLIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth
 	defer reporter.trackFailure(execCtx.Context, &err)
 
 	to := execCtx.Execution.TargetFormat
-	basePayload, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	basePayload, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return resp, err
+	}
 	basePayload, err = thinking.ApplyThinking(basePayload, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return resp, err
@@ -280,7 +283,10 @@ func (e *GeminiCLIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyaut
 	defer reporter.trackFailure(execCtx.Context, &err)
 
 	to := execCtx.Execution.TargetFormat
-	basePayload, originalTranslated := execCtx.TranslateRequestPair(req.Payload)
+	basePayload, originalTranslated, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return nil, err
+	}
 	basePayload, err = thinking.ApplyThinking(basePayload, req.Model, execCtx.SourceFormat.String(), to.String(), e.Identifier())
 	if err != nil {
 		return nil, err
@@ -451,7 +457,10 @@ func (e *GeminiCLIExecutor) CountTokens(ctx context.Context, auth *cliproxyauth.
 	}
 
 	to := execCtx.Execution.TargetFormat
-	basePayload, _ := execCtx.TranslateRequestPair(req.Payload)
+	basePayload, _, err := execCtx.TranslateRequestPairChecked(req.Payload)
+	if err != nil {
+		return cliproxyexecutor.Response{}, err
+	}
 
 	models := cliPreviewFallbackOrder(execCtx.BaseModel)
 	if len(models) == 0 || models[0] != execCtx.BaseModel {
