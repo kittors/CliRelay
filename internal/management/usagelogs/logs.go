@@ -155,34 +155,20 @@ func (s *Service) ClearRequestLogs(options usage.ClearRequestLogsOptions) (int, 
 
 func (s *Service) PublicUsageLogs(input PublicLogQueryInput) (map[string]any, error) {
 	maps := s.buildNameMaps()
-	authSubjectIDs, authIndexes, channelNames, authIndexChannelNames := channelFilterSelectors(
-		input.Channels,
-		maps.channelNameMap,
-		maps.authIndexChannelMap,
-		maps.ambiguousAuthIndexChannelMap,
-		maps.authMetaByIndex,
-		maps.authIndexGroup,
-		maps.authSubjectByIndex,
-		maps.authIndexesBySubject,
-		maps.authMetaBySubject,
-	)
+	// Ignore channel filters on public lookup so callers cannot probe internal
+	// channel names or account labels via filter counts.
 	params := usage.LogQueryParams{
-		TenantID:              s.tenantID,
-		EndUserID:             strings.TrimSpace(input.EndUserID),
-		Page:                  input.Page,
-		Size:                  input.Size,
-		Days:                  input.Days,
-		Models:                input.Models,
-		Statuses:              input.Statuses,
-		ClientNames:           input.ClientNames,
-		MatchNoModels:         input.MatchNoModels,
-		MatchNoChannels:       input.MatchNoChannels,
-		MatchNoStatuses:       input.MatchNoStatuses,
-		MatchNoClientNames:    input.MatchNoClientNames,
-		AuthSubjectIDs:        authSubjectIDs,
-		AuthIndexes:           authIndexes,
-		ChannelNames:          channelNames,
-		AuthIndexChannelNames: authIndexChannelNames,
+		TenantID:           s.tenantID,
+		EndUserID:          strings.TrimSpace(input.EndUserID),
+		Page:               input.Page,
+		Size:               input.Size,
+		Days:               input.Days,
+		Models:             input.Models,
+		Statuses:           input.Statuses,
+		ClientNames:        input.ClientNames,
+		MatchNoModels:      input.MatchNoModels,
+		MatchNoStatuses:    input.MatchNoStatuses,
+		MatchNoClientNames: input.MatchNoClientNames,
 	}
 	if params.EndUserID == "" {
 		params.TenantID = usage.ResolveAPIKeyTenant(input.APIKey)
@@ -246,9 +232,6 @@ func (s *Service) PublicUsageLogs(input PublicLogQueryInput) (map[string]any, er
 		channelName := displayChannelNameForLog(result.Items[i], maps.channelNameMap, maps.authIndexChannelMap, maps.ambiguousAuthIndexChannelMap)
 		// APIKeyMasked was set with the row's display key; the secret itself is not
 		// part of a public row.
-		result.Items[i].Source = ""
-		result.Items[i].AuthIndex = ""
-		result.Items[i].AuthSubjectID = ""
 		result.Items[i].ChannelName = channelName
 		result.Items[i].APIKey = ""
 		result.Items[i].APIKeyID = ""
@@ -258,28 +241,18 @@ func (s *Service) PublicUsageLogs(input PublicLogQueryInput) (map[string]any, er
 		result.Items[i].APIKeyName = userName
 		result.Items[i].EndUserDisplayName = userName
 		result.Items[i].APIKeyOwnName = keyOwnName
-		// Keep provider/auth_type for public UI badges, but strip identity keys above.
+		// Infer provider/auth_type before stripping channel identity and labels
+		// (which may contain internal channel names or account emails).
 		enrichLogRowChannelMeta(&result.Items[i], maps.authMetaByIndex, maps.authMetaBySubject)
+		result.Items[i].ChannelName = ""
+		result.Items[i].Source = ""
 		result.Items[i].AuthIndex = ""
 		result.Items[i].AuthSubjectID = ""
 	}
 
-	filters.ChannelOptions = enrichChannelFilterOptions(
-		filters.ChannelOptions,
-		maps.channelNameMap,
-		maps.authIndexChannelMap,
-		maps.authMetaByIndex,
-		maps.authIndexGroup,
-		maps.authSubjectByIndex,
-		maps.authMetaBySubject,
-	)
-	// Public responses keep opaque filter values so same-email multi-provider
-	// accounts stay selectable, but strip explicit identity fields.
-	for i := range filters.ChannelOptions {
-		filters.ChannelOptions[i].AuthIndex = ""
-		filters.ChannelOptions[i].AuthSubjectID = ""
-	}
-	filters.Channels = channelLabelsFromOptions(filters.ChannelOptions)
+	// Never return internal channel names or channel filter options on public logs.
+	filters.Channels = make([]string, 0)
+	filters.ChannelOptions = make([]usage.ChannelFilterOption, 0)
 	if result.Items == nil {
 		result.Items = make([]usage.LogRow, 0)
 	}
