@@ -181,8 +181,12 @@ func (e *OllamaCloudExecutor) executeDirectStream(ctx context.Context, auth *cli
 	reporter := execCtx.Reporter()
 	defer reporter.trackFailure(execCtx.Context, &err)
 
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
+	reqExecCtx := *execCtx
+	reqExecCtx.Context = streamCtx
 	//nolint:bodyclose // success body is consumed and closed by the stream goroutine below.
-	httpResp, err := e.doJSON(execCtx, auth, endpoint, body, true)
+	httpResp, err := e.doJSON(&reqExecCtx, auth, endpoint, body, true)
 	if err != nil {
 		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), err.Error())
 		return nil, err
@@ -200,6 +204,7 @@ func (e *OllamaCloudExecutor) executeDirectStream(ctx context.Context, auth *cli
 		return nil, err
 	}
 
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	out := make(chan cliproxyexecutor.StreamChunk)
 	reporter.setInputContent(string(req.Payload))
 	go func() {

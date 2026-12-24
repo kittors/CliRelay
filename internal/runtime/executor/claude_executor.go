@@ -294,7 +294,11 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 	applyClaudeHeaders(httpReq, auth, apiKey, true, extraBetas, e.cfg, claudeFP, claudeFPEnabled, claudeFPSessionID)
 	recorder := execCtx.Recorder()
 
-	sent, err := e.sendClaudeMessages(execCtx, httpReq, body, toUpstream, plan)
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
+	reqExecCtx := *execCtx
+	reqExecCtx.Context = streamCtx
+	sent, err := e.sendClaudeMessages(&reqExecCtx, httpReq, body, toUpstream, plan)
 	if err != nil {
 		reporter.publishFailureWithContent(execCtx.Context, string(req.Payload), err.Error())
 		return nil, err
@@ -308,6 +312,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.A
 		err = statusErr{code: httpResp.StatusCode, msg: string(b), headers: httpResp.Header.Clone()}
 		return nil, err
 	}
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	decodedBody, err := decodeResponseBody(httpResp.Body, httpResp.Header.Get("Content-Encoding"))
 	if err != nil {
 		recorder.RecordResponseError(err)

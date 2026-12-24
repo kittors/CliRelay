@@ -363,8 +363,10 @@ func (e *QwenExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 	translated, _ = sjson.SetBytes(translated, "stream_options.include_usage", true)
 	translated = execCtx.ApplyPayloadConfig(translated, originalTranslated)
 
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
 	url := strings.TrimSuffix(baseURL, "/") + "/chat/completions"
-	httpReq, err := http.NewRequestWithContext(execCtx.Context, http.MethodPost, url, bytes.NewReader(translated))
+	httpReq, err := http.NewRequestWithContext(streamCtx, http.MethodPost, url, bytes.NewReader(translated))
 	if err != nil {
 		return nil, err
 	}
@@ -394,6 +396,7 @@ func (e *QwenExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 		err = statusErr{code: errCode, msg: string(b), retryAfter: retryAfter}
 		return nil, err
 	}
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	out := make(chan cliproxyexecutor.StreamChunk)
 	reporter.setInputContent(string(req.Payload))
 	go func() {
@@ -427,20 +430,23 @@ func (e *QwenExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Aut
 				out <- cliproxyexecutor.StreamChunk{Payload: []byte(chunks[i])}
 			}
 		}
-		doneChunks := sdktranslator.TranslateStream(
-			execCtx.Context,
-			execCtx.Execution.TargetFormat,
-			execCtx.SourceFormat,
-			req.Model,
-			opts.OriginalRequest,
-			translated,
-			[]byte("[DONE]"),
-			&param,
-		)
-		for i := range doneChunks {
-			out <- cliproxyexecutor.StreamChunk{Payload: []byte(doneChunks[i])}
+		errScan := scanner.Err()
+		if !isUpstreamStreamIdleTimeout(errScan) {
+			doneChunks := sdktranslator.TranslateStream(
+				execCtx.Context,
+				execCtx.Execution.TargetFormat,
+				execCtx.SourceFormat,
+				req.Model,
+				opts.OriginalRequest,
+				translated,
+				[]byte("[DONE]"),
+				&param,
+			)
+			for i := range doneChunks {
+				out <- cliproxyexecutor.StreamChunk{Payload: []byte(doneChunks[i])}
+			}
 		}
-		if errScan := scanner.Err(); errScan != nil {
+		if errScan != nil {
 			recorder.RecordResponseError(errScan)
 			reporter.publishFailure(execCtx.Context)
 			out <- cliproxyexecutor.StreamChunk{Err: errScan}

@@ -328,8 +328,10 @@ func (e *GeminiCLIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyaut
 			url = url + fmt.Sprintf("?$alt=%s", opts.Alt)
 		}
 
-		reqHTTP, errReq := http.NewRequestWithContext(execCtx.Context, http.MethodPost, url, bytes.NewReader(payload))
+		streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+		reqHTTP, errReq := http.NewRequestWithContext(streamCtx, http.MethodPost, url, bytes.NewReader(payload))
 		if errReq != nil {
+			idle.Release()
 			err = errReq
 			return nil, err
 		}
@@ -341,12 +343,14 @@ func (e *GeminiCLIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyaut
 
 		httpResp, errDo := httpClient.Do(reqHTTP)
 		if errDo != nil {
+			idle.Release()
 			recorder.RecordResponseError(errDo)
 			err = errDo
 			return nil, err
 		}
 		recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
 		if httpResp.StatusCode < 200 || httpResp.StatusCode >= 300 {
+			idle.Release()
 			data, errRead := readUpstreamResponseBody(e.Identifier(), httpResp.Body)
 			if errClose := httpResp.Body.Close(); errClose != nil {
 				log.Errorf("gemini cli executor: close response body error: %v", errClose)
@@ -373,6 +377,7 @@ func (e *GeminiCLIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyaut
 			return nil, err
 		}
 
+		httpResp.Body = idle.Wrap(httpResp.Body)
 		out := make(chan cliproxyexecutor.StreamChunk)
 		go func(resp *http.Response, reqBody []byte, attemptModel string) {
 			defer close(out)
@@ -399,11 +404,14 @@ func (e *GeminiCLIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyaut
 					}
 				}
 
-				segments := sdktranslator.TranslateStream(respCtx, to, execCtx.SourceFormat, attemptModel, opts.OriginalRequest, reqBody, []byte("[DONE]"), &param)
-				for i := range segments {
-					out <- cliproxyexecutor.StreamChunk{Payload: []byte(segments[i])}
+				errScan := scanner.Err()
+				if !isUpstreamStreamIdleTimeout(errScan) {
+					segments := sdktranslator.TranslateStream(respCtx, to, execCtx.SourceFormat, attemptModel, opts.OriginalRequest, reqBody, []byte("[DONE]"), &param)
+					for i := range segments {
+						out <- cliproxyexecutor.StreamChunk{Payload: []byte(segments[i])}
+					}
 				}
-				if errScan := scanner.Err(); errScan != nil {
+				if errScan != nil {
 					recorder.RecordResponseError(errScan)
 					reporter.publishFailure(execCtx.Context)
 					out <- cliproxyexecutor.StreamChunk{Err: errScan}

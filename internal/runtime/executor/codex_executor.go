@@ -405,8 +405,10 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 	body = applyCodexConvergenceClientMetadata(body, convergedIDs)
 	body = applyCodexServiceTierPolicy(body, execCtx.Request.Payload, auth)
 
+	streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+	defer idle.Release()
 	url := strings.TrimSuffix(baseURL, "/") + "/responses"
-	httpReq, sentBody, err := e.cacheRequest(execCtx.Context, auth, execCtx.SourceFormat, url, req, body, execCtx.Options)
+	httpReq, sentBody, err := e.cacheRequest(streamCtx, auth, execCtx.SourceFormat, url, req, body, execCtx.Options)
 	if err != nil {
 		return nil, err
 	}
@@ -444,6 +446,7 @@ func (e *CodexExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Au
 		err = newCodexStatusErr(httpResp.StatusCode, data, httpResp.Header)
 		return nil, err
 	}
+	httpResp.Body = idle.Wrap(httpResp.Body)
 	out := make(chan cliproxyexecutor.StreamChunk)
 	reporter.setInputContentBytes(req.Payload)
 	streaming = true

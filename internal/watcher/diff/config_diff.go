@@ -125,6 +125,9 @@ func BuildConfigChangeDetails(oldCfg, newCfg *config.Config) []string {
 	if formatPositiveOrDefault(oldCfg.Streaming.BusyWaitMaxWaiters) != formatPositiveOrDefault(newCfg.Streaming.BusyWaitMaxWaiters) {
 		changes = append(changes, fmt.Sprintf("streaming.busy-wait-max-waiters: %s -> %s", formatPositiveOrDefault(oldCfg.Streaming.BusyWaitMaxWaiters), formatPositiveOrDefault(newCfg.Streaming.BusyWaitMaxWaiters)))
 	}
+	if formatOptionalInt(oldCfg.Streaming.IdleTimeoutSeconds) != formatOptionalInt(newCfg.Streaming.IdleTimeoutSeconds) {
+		changes = append(changes, fmt.Sprintf("streaming.idle-timeout-seconds: %s -> %s", formatOptionalInt(oldCfg.Streaming.IdleTimeoutSeconds), formatOptionalInt(newCfg.Streaming.IdleTimeoutSeconds)))
+	}
 
 	// Quota-exceeded behavior
 	if oldCfg.QuotaExceeded.SwitchProject != newCfg.QuotaExceeded.SwitchProject {

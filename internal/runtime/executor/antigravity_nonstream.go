@@ -64,8 +64,10 @@ attemptLoop:
 		var lastErr error
 
 		for idx, baseURL := range baseURLs {
-			httpReq, requestBody, errReq := e.buildRequest(execCtx.Context, auth, token, execCtx.BaseModel, translated, true, opts.Alt, baseURL, sessionGeneration)
+			streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+			httpReq, requestBody, errReq := e.buildRequest(streamCtx, auth, token, execCtx.BaseModel, translated, true, opts.Alt, baseURL, sessionGeneration)
 			if errReq != nil {
+				idle.Release()
 				err = errReq
 				return resp, err
 			}
@@ -73,6 +75,7 @@ attemptLoop:
 
 			httpResp, errDo := httpClient.Do(httpReq)
 			if errDo != nil {
+				idle.Release()
 				recorder.RecordResponseError(errDo)
 				if errors.Is(errDo, context.Canceled) || errors.Is(errDo, context.DeadlineExceeded) {
 					return resp, errDo
@@ -89,6 +92,7 @@ attemptLoop:
 			}
 			recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
 			if httpResp.StatusCode < http.StatusOK || httpResp.StatusCode >= http.StatusMultipleChoices {
+				idle.Release()
 				bodyBytes, errRead := func() ([]byte, error) {
 					return readUpstreamErrorBody(e.Identifier(), httpResp.Body), nil
 				}()
@@ -191,10 +195,12 @@ attemptLoop:
 				return resp, err
 			}
 
+			httpResp.Body = idle.Wrap(httpResp.Body)
 			reporter.setInputContent(string(req.Payload))
 			reopener := antigravityReopener{
 				executor:          e,
 				ctx:               execCtx.Context,
+				cfg:               e.cfg,
 				auth:              auth,
 				token:             token,
 				model:             execCtx.BaseModel,

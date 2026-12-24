@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -103,6 +104,7 @@ func geminiTerminalOnly(payload []byte) []byte {
 type antigravityReopener struct {
 	executor *AntigravityExecutor
 	ctx      context.Context
+	cfg      *config.Config
 	auth     *cliproxyauth.Auth
 	token    string
 	model    string
@@ -120,13 +122,16 @@ type antigravityReopener struct {
 func (r antigravityReopener) open() (*http.Response, error) {
 	var lastErr error
 	for _, baseURL := range r.baseURLs {
-		httpReq, requestBody, errReq := r.executor.buildRequest(r.ctx, r.auth, r.token, r.model, r.payload, true, r.alt, baseURL, r.sessionGeneration)
+		streamCtx, idle := newStreamIdleAttempt(r.ctx, r.cfg)
+		httpReq, requestBody, errReq := r.executor.buildRequest(streamCtx, r.auth, r.token, r.model, r.payload, true, r.alt, baseURL, r.sessionGeneration)
 		if errReq != nil {
+			idle.Release()
 			return nil, errReq
 		}
 		r.recorder.RecordRequest(httpReq.URL.String(), httpReq.Method, httpReq.Header.Clone(), requestBody)
 		httpResp, errDo := r.client.Do(httpReq)
 		if errDo != nil {
+			idle.Release()
 			r.recorder.RecordResponseError(errDo)
 			if errors.Is(errDo, context.Canceled) || errors.Is(errDo, context.DeadlineExceeded) {
 				return nil, errDo
@@ -136,12 +141,14 @@ func (r antigravityReopener) open() (*http.Response, error) {
 		}
 		r.recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
 		if httpResp.StatusCode < http.StatusOK || httpResp.StatusCode >= http.StatusMultipleChoices {
+			idle.Release()
 			body := readUpstreamErrorBody(r.executor.Identifier(), httpResp.Body)
 			_ = httpResp.Body.Close()
 			r.recorder.AppendResponseChunk(body)
 			lastErr = statusErr{code: httpResp.StatusCode, msg: string(body)}
 			continue
 		}
+		httpResp.Body = idle.Wrap(httpResp.Body)
 		return httpResp, nil
 	}
 	if lastErr == nil {

@@ -175,14 +175,17 @@ attemptLoop:
 		var lastErr error
 
 		for idx, baseURL := range baseURLs {
-			httpReq, requestBody, errReq := e.buildRequest(execCtx.Context, auth, token, execCtx.BaseModel, translated, true, opts.Alt, baseURL, sessionGeneration)
+			streamCtx, idle := newStreamIdleAttempt(execCtx.Context, e.cfg)
+			httpReq, requestBody, errReq := e.buildRequest(streamCtx, auth, token, execCtx.BaseModel, translated, true, opts.Alt, baseURL, sessionGeneration)
 			if errReq != nil {
+				idle.Release()
 				err = errReq
 				return nil, err
 			}
 			recorder.RecordRequest(httpReq.URL.String(), httpReq.Method, httpReq.Header.Clone(), requestBody)
 			httpResp, errDo := httpClient.Do(httpReq)
 			if errDo != nil {
+				idle.Release()
 				recorder.RecordResponseError(errDo)
 				if errors.Is(errDo, context.Canceled) || errors.Is(errDo, context.DeadlineExceeded) {
 					return nil, errDo
@@ -199,6 +202,7 @@ attemptLoop:
 			}
 			recorder.RecordResponseMetadata(httpResp.StatusCode, httpResp.Header.Clone())
 			if httpResp.StatusCode < http.StatusOK || httpResp.StatusCode >= http.StatusMultipleChoices {
+				idle.Release()
 				bodyBytes, errRead := func() ([]byte, error) {
 					return readUpstreamErrorBody(e.Identifier(), httpResp.Body), nil
 				}()
@@ -305,11 +309,13 @@ attemptLoop:
 				return nil, err
 			}
 
+			httpResp.Body = idle.Wrap(httpResp.Body)
 			out := make(chan cliproxyexecutor.StreamChunk)
 			reporter.setInputContent(string(req.Payload))
 			reopener := antigravityReopener{
 				executor:          e,
 				ctx:               execCtx.Context,
+				cfg:               e.cfg,
 				auth:              auth,
 				token:             token,
 				model:             execCtx.BaseModel,
@@ -381,7 +387,9 @@ attemptLoop:
 						translate(geminiTerminalOnly(heldTerminal))
 					}
 
-					translate([]byte("[DONE]"))
+					if !isUpstreamStreamIdleTimeout(errScan) {
+						translate([]byte("[DONE]"))
+					}
 					if errScan != nil {
 						recorder.RecordResponseError(errScan)
 						reporter.publishFailure(execCtx.Context)
