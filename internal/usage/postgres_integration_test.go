@@ -89,8 +89,7 @@ func TestPostgresRuntimeDataStackIntegration(t *testing.T) {
 			proxy_pool,
 			routing_config,
 			runtime_settings,
-			identity_fingerprints,
-			ccswitch_import_configs
+			identity_fingerprints
 		RESTART IDENTITY CASCADE
 	`)
 
@@ -246,13 +245,6 @@ func TestPostgresRuntimeDataStackConcurrencyConstraintsAndHotPaths(t *testing.T)
 	if _, err := db.Exec(`INSERT INTO api_keys (key, id, name) VALUES (?, ?, ?)`, "sk-dup-b", "dup-id", "B"); err == nil {
 		t.Fatal("duplicate api_keys.id insert succeeded, want unique constraint failure")
 	}
-	if err := ReplaceAllCcSwitchImportConfigs([]CcSwitchImportConfigRow{
-		{ID: "cc-dup-a", ClientType: "claude", RoutePath: "/cc/dup", EndpointPath: "/v1/messages"},
-		{ID: "cc-dup-b", ClientType: "claude", RoutePath: "/cc/dup", EndpointPath: "/v1/messages"},
-	}); err == nil {
-		t.Fatal("ReplaceAllCcSwitchImportConfigs duplicate route_path succeeded, want constraint/validation failure")
-	}
-
 	firstID := logs.Items[0].ID
 	if deleted, err := DeleteLogsByAPIKey("sk-hotpath"); err != nil || deleted != int64(workers*perWorker) {
 		t.Fatalf("DeleteLogsByAPIKey deleted=%d err=%v", deleted, err)
@@ -325,8 +317,7 @@ func truncatePostgresRuntimeTables(t *testing.T, db *sql.DB) {
 			proxy_pool,
 			routing_config,
 			runtime_settings,
-			identity_fingerprints,
-			ccswitch_import_configs
+			identity_fingerprints
 		RESTART IDENTITY CASCADE
 	`); err != nil {
 		t.Fatalf("truncate runtime tables: %v", err)
@@ -464,24 +455,6 @@ func assertPostgresConfigCRUD(t *testing.T) {
 	}
 	if len(cfg.ClineKey) != 1 || cfg.ClineKey[0].Models[0].Alias != "qwen3.7-max" {
 		t.Fatalf("ClineKey after postgres runtime apply = %#v", cfg.ClineKey)
-	}
-
-	imports := []CcSwitchImportConfigRow{{
-		ID:                   "cc-postgres-test",
-		ClientType:           "claude",
-		ProviderName:         "postgres",
-		DefaultModel:         "claude-sonnet",
-		ModelMappings:        []CcSwitchModelMappingRow{{RequestModel: "sonnet", TargetModel: "claude-sonnet"}},
-		AllowedChannelGroups: []string{"codex-group"},
-		RoutePath:            "/cc/pg",
-		EndpointPath:         "/v1/messages",
-		APIKeyField:          "ANTHROPIC_API_KEY",
-	}}
-	if err := ReplaceAllCcSwitchImportConfigs(imports); err != nil {
-		t.Fatalf("ReplaceAllCcSwitchImportConfigs() error = %v", err)
-	}
-	if got, ok := FindCcSwitchImportConfigByRoutePath("/cc/pg"); !ok || got.ID != imports[0].ID {
-		t.Fatalf("FindCcSwitchImportConfigByRoutePath() = %#v ok=%v", got, ok)
 	}
 }
 

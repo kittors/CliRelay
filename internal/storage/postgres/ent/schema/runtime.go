@@ -407,33 +407,6 @@ func (IdentityFingerprintAccountPolicy) Indexes() []ent.Index {
 	return []ent.Index{index.Fields("tenant_id", "provider", "account_key").Unique()}
 }
 
-type CcSwitchImportConfig struct{ ent.Schema }
-
-func (CcSwitchImportConfig) Annotations() []schema.Annotation {
-	return table("ccswitch_import_configs")
-}
-func (CcSwitchImportConfig) Fields() []ent.Field {
-	return []ent.Field{
-		field.String("tenant_id").Default("00000000-0000-0000-0000-000000000001"),
-		field.String("id"),
-		field.String("client_type"),
-		field.String("provider_name").Default(""),
-		field.String("note").Default(""),
-		field.String("default_model").Default(""),
-		field.String("model_mappings").Default("[]"),
-		field.String("allowed_channel_groups").Default("[]"),
-		field.String("route_path").Default(""),
-		field.String("endpoint_path").Default(""),
-		field.Int("usage_auto_interval").Default(30),
-		field.String("api_key_field").Default(""),
-		field.String("created_at").Default(""),
-		field.String("updated_at").Default(""),
-	}
-}
-func (CcSwitchImportConfig) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("tenant_id", "id").Unique(), index.Fields("tenant_id", "route_path").Unique()}
-}
-
 type Tenant struct{ ent.Schema }
 
 func (Tenant) Annotations() []schema.Annotation { return table("tenants") }

@@ -10,10 +10,17 @@ import (
 const (
 	MenuManagementCode        = "system.menus"
 	ContentModerationMenuCode = "runtime.content-moderation"
-	// retiredAppearanceMenuCode was seeded by CliRelay#1134 and removed again: the panel's
-	// appearance settings live in a drawer opened from the header, not on a sidebar page.
-	retiredAppearanceMenuCode = "system.appearance"
 )
+
+// retiredMenuCodes are menus earlier builds seeded and this one no longer has.
+// seedMenus deletes their rows.
+var retiredMenuCodes = []string{
+	// Seeded by CliRelay#1134 and removed again: the panel's appearance settings
+	// live in a drawer opened from the header, not on a sidebar page.
+	"system.appearance",
+	// The CC Switch import settings page, removed with the feature.
+	"access.ccswitch",
+}
 
 type Menu struct {
 	Code            string `json:"code"`
@@ -110,9 +117,6 @@ var MenuCatalog = []MenuSeed{
 	{Code: "system.api-key-permissions", ParentCode: "group.access", Type: "menu", Path: "/access/api-key-permissions", Component: "api-key-permissions", LabelKey: "shell.nav_api_key_permissions", Icon: "shield-check", PermissionCode: "api_key_profiles.read", SortOrder: 40},
 	// Stable code kept for existing menu references; content moderation belongs with access credentials.
 	{Code: ContentModerationMenuCode, ParentCode: "group.access", Type: "menu", Path: "/access/content-moderation", Component: "content-moderation", LabelKey: "shell.nav_content_moderation", Icon: "shield-alert", PermissionCode: "content_moderation.read", SortOrder: 45},
-	// Tenant-scoped: matches /ccswitch-import-configs API auth (routing.read/write).
-	// Must not use platform system.config.read, or ordinary tenants never see this menu.
-	{Code: "access.ccswitch", ParentCode: "group.access", Type: "menu", Path: "/access/ccswitch-import-settings", Component: "ccswitch-import-settings", LabelKey: "shell.nav_ccswitch_import_settings", Icon: "arrow-down-to-line", PermissionCode: "routing.read", SortOrder: 50},
 	// Models & routing
 	// Tenant-visible available models (same permission as former System Info model list).
 	{Code: "models.plaza", ParentCode: "group.models", Type: "menu", Path: "/models/plaza", Component: "model-plaza", LabelKey: "shell.nav_model_plaza", Icon: "store", PermissionCode: "system.status.read", SortOrder: 5},
@@ -167,15 +171,17 @@ func seedMenus(ctx context.Context, tx *sql.Tx) error {
 	`); err != nil {
 		return fmt.Errorf("identity: hide access.api-keys menu: %w", err)
 	}
-	// Targeted product migration: drop the appearance page row an earlier build seeded (catalog
-	// entries are only upserted, so removing one from MenuCatalog leaves its row behind). A row
-	// an admin has hung child menus under is left alone: parent_code is ON DELETE RESTRICT and
-	// a failed delete would abort startup.
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM menus WHERE code = ?
-		  AND NOT EXISTS (SELECT 1 FROM menus child WHERE child.parent_code = ?)
-	`, retiredAppearanceMenuCode, retiredAppearanceMenuCode); err != nil {
-		return fmt.Errorf("identity: retire %s menu: %w", retiredAppearanceMenuCode, err)
+	// Targeted product migration: drop the rows of retired menus (catalog entries are only
+	// upserted, so removing one from MenuCatalog leaves its row behind). A row an admin has hung
+	// child menus under is left alone: parent_code is ON DELETE RESTRICT and a failed delete
+	// would abort startup.
+	for _, code := range retiredMenuCodes {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM menus WHERE code = ?
+			  AND NOT EXISTS (SELECT 1 FROM menus child WHERE child.parent_code = ?)
+		`, code, code); err != nil {
+			return fmt.Errorf("identity: retire %s menu: %w", code, err)
+		}
 	}
 	return nil
 }

@@ -52,7 +52,7 @@ func newBurst(t *testing.T, keys map[string]map[string]string) *burst {
 		c.Next()
 	})
 	b.router.Use(QuotaMiddleware())
-	b.router.Use(ModelPolicyMiddleware(func(_ *gin.Context, model string) string { return model }))
+	b.router.Use(ModelPolicyMiddleware())
 	b.router.POST("/v1/responses", func(c *gin.Context) {
 		if value, ok := b.held.Load(c.GetHeader("X-Hold")); ok {
 			h := value.(*heldRequest)
@@ -313,7 +313,7 @@ func websocketGates(t *testing.T, key string, metadata map[string]string) (handl
 		c.Next()
 	})
 	router.Use(QuotaMiddleware())
-	router.Use(ModelPolicyMiddleware(nil))
+	router.Use(ModelPolicyMiddleware())
 	router.GET("/v1/responses", func(c *gin.Context) {
 		quotaGate, policyGate = handlers.QuotaGateFromGin(c), handlers.ModelPolicyGateFromGin(c)
 		requestID = logging.GetRequestID(c.Request.Context())

@@ -9,9 +9,9 @@ package postgres
 //
 // config_versions holds one counter per (tenant, domain) for collections the
 // management API replaces as a whole (api keys, permission profiles, proxy
-// pool, model owner presets, cc-switch import configs). Every write to such a
-// collection bumps its counter first, which both serialises concurrent full
-// replacements and lets a client that read version N detect a later write.
+// pool, model owner presets). Every write to such a collection bumps its
+// counter first, which both serialises concurrent full replacements and lets a
+// client that read version N detect a later write.
 //
 // Additive only: older binaries keep writing these tables without touching
 // the new columns, which merely makes their writes invisible to the checks

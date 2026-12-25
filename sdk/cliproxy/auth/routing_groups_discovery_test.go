@@ -7,7 +7,7 @@ import (
 	sdkrouting "github.com/router-for-me/CLIProxyAPI/v6/sdk/routing"
 )
 
-// The groups are the ones of the 2026-10-28 report: a CC Switch preset routed to
+// The groups are the ones of the 2026-10-28 report: a client path routed to
 // "deepseekv4flash+chatgpt", whose allow list stopped at gpt-6.1-sol, refused
 // gpt-6.1-terra while the root path served it from discovery.
 func TestChannelGroupsFollowModelsTheUpstreamAddsLaterOnlyWhenSetTo(t *testing.T) {

@@ -24,13 +24,8 @@ import (
 // If User-Agent starts with "claude-cli", it routes to Claude handler,
 // otherwise it routes to OpenAI handler.
 // It also filters the returned models based on the API key's allowed-models restriction.
-type scopedModelEntry struct {
-	model    map[string]interface{}
-	sourceID string
-}
-
 type scopedModelResolution struct {
-	entries                  []scopedModelEntry
+	models                   []map[string]interface{}
 	object                   string
 	tenantID                 string
 	allowedChannels          map[string]struct{}
@@ -50,16 +45,12 @@ func (s *Server) unifiedModelsHandler(openaiHandler *openai.OpenAIAPIHandler, cl
 			_, _ = c.Writer.Write(res.rawBody)
 			return
 		}
-		data := make([]map[string]interface{}, 0, len(res.entries))
-		for _, entry := range res.entries {
-			data = append(data, entry.model)
-		}
 		resp := struct {
 			Object string                   `json:"object"`
 			Data   []map[string]interface{} `json:"data"`
 		}{
 			Object: res.object,
-			Data:   data,
+			Data:   res.models,
 		}
 		filteredJSON, err := json.Marshal(resp)
 		if err != nil {
@@ -80,10 +71,9 @@ func (s *Server) resolveScopedModels(c *gin.Context, openaiHandler *openai.OpenA
 	var allowedChannelsRaw string
 	var allowedChannelGroupsRaw string
 	allowedChannelGroups := allowedChannelGroupsFromAccessMetadata(c)
-	routeCtx := pathRouteContextFromGin(c)
 	routeGroup := ""
-	if routeCtx != nil {
-		routeGroup = routeCtx.Group
+	if route := pathRouteContextFromGin(c); route != nil {
+		routeGroup = route.Group
 	}
 	if metadataVal, exists := c.Get("accessMetadata"); exists {
 		if metadata, ok := metadataVal.(map[string]string); ok {
@@ -127,7 +117,7 @@ func (s *Server) resolveScopedModels(c *gin.Context, openaiHandler *openai.OpenA
 	// The pi CLIProxyAPI provider registers every id this endpoint returns into
 	// pi's /model picker, so pi has to see the operator-curated catalog rather
 	// than the raw static registry — otherwise the stale Claude snapshot ids the
-	// management model plaza (and ccswitch) already hide reappear as usable pi
+	// management model plaza already hides reappear as usable pi
 	// models. pi asks with client_version=pi, the documented contract for this
 	// endpoint, and the catalog stays live: toggling a model in the panel changes
 	// what the next pi refresh registers, with no rebuild and no id list to
@@ -198,7 +188,7 @@ func (s *Server) resolveScopedModels(c *gin.Context, openaiHandler *openai.OpenA
 					}
 				}
 				if allowedModels != nil {
-					if !modelInSet(id, allowedModels) && !ccSwitchRequestModelAllowedForTarget(id, routeCtx, allowedModels) {
+					if !modelInSet(id, allowedModels) {
 						continue
 					}
 				}
@@ -233,11 +223,6 @@ func (s *Server) resolveScopedModels(c *gin.Context, openaiHandler *openai.OpenA
 		}))
 	}
 
-	sourceIDs := make(map[string]string, len(resp.Data))
-	if needsScopeFilter && routeCtx != nil && routeCtx.CcSwitch != nil {
-		resp.Data, sourceIDs = filterModelsForCcSwitchRouteWithSources(resp.Data, routeCtx)
-	}
-
 	// Models switched off in the catalog leave the listing for every caller,
 	// not just the scoped ones — the scope filter above is conditional, and an
 	// operator disabling a model means it is gone regardless of who asks.
@@ -248,17 +233,8 @@ func (s *Server) resolveScopedModels(c *gin.Context, openaiHandler *openai.OpenA
 	enrichOpenAIModelsWithCatalog(tenantID, resp.Data)
 	enrichOpenAIModelsWithStaticCapabilities(resp.Data)
 
-	entries := make([]scopedModelEntry, 0, len(resp.Data))
-	for _, model := range resp.Data {
-		id, _ := model["id"].(string)
-		sourceID := id
-		if mapped, ok := sourceIDs[strings.ToLower(strings.TrimSpace(id))]; ok && mapped != "" {
-			sourceID = mapped
-		}
-		entries = append(entries, scopedModelEntry{model: model, sourceID: sourceID})
-	}
 	return scopedModelResolution{
-		entries:                  entries,
+		models:                   resp.Data,
 		object:                   resp.Object,
 		tenantID:                 tenantID,
 		allowedChannels:          allowedChannels,
@@ -458,121 +434,6 @@ func staticReasoningLevels(info *registry.ModelInfo) []string {
 		return levels
 	}
 	return append(levels, "low", "medium", "high")
-}
-
-func ccSwitchRequestModelAllowedForTarget(id string, route *internalrouting.PathRouteContext, allowedModels map[string]struct{}) bool {
-	id = strings.TrimSpace(id)
-	if id == "" || route == nil || route.CcSwitch == nil || len(allowedModels) == 0 {
-		return false
-	}
-	for _, mapping := range route.CcSwitch.ModelMappings {
-		target := strings.TrimSpace(mapping.TargetModel)
-		request := strings.TrimSpace(mapping.RequestModel)
-		if target == "" || request == "" || !strings.EqualFold(target, id) {
-			continue
-		}
-		if modelInSet(request, allowedModels) {
-			return true
-		}
-	}
-	return false
-}
-
-// filterModelsForCcSwitchRoute shapes the listing of a CC Switch preset route.
-// A preset's mappings rename models; they do not narrow the list. The route
-// serves what its channel group serves, and the scope filter before this one
-// already applied the group, so a model the upstream adds later is listed here
-// as soon as the group admits it, the same way the request gate treats it.
-func filterModelsForCcSwitchRoute(models []map[string]interface{}, route *internalrouting.PathRouteContext) []map[string]interface{} {
-	listed, _ := filterModelsForCcSwitchRouteWithSources(models, route)
-	return listed
-}
-
-func filterModelsForCcSwitchRouteWithSources(models []map[string]interface{}, route *internalrouting.PathRouteContext) ([]map[string]interface{}, map[string]string) {
-	if route == nil || route.CcSwitch == nil {
-		return models, nil
-	}
-	// OpenAI-protocol apps send the request names and the route rewrites them
-	// (ccSwitchOpenAIModelMapping), so a mapped model is offered under those.
-	// Other apps send real ids, which nothing rewrites, so they get the list as is.
-	if usage.CcSwitchClientUsesOpenAIProtocol(route.CcSwitch.ClientType) {
-		return renameMappedModelsForCcSwitchRoute(models, route.CcSwitch)
-	}
-	return models, nil
-}
-
-func renameMappedModelsForCcSwitchRoute(models []map[string]interface{}, ccSwitch *internalrouting.CcSwitchRouteContext) ([]map[string]interface{}, map[string]string) {
-	targetToRequests := make(map[string][]string)
-	requestNames := make(map[string]struct{})
-	for _, mapping := range ccSwitch.ModelMappings {
-		request := strings.TrimSpace(mapping.RequestModel)
-		target := strings.TrimSpace(mapping.TargetModel)
-		if request == "" || target == "" {
-			continue
-		}
-		key := strings.ToLower(target)
-		targetToRequests[key] = appendUniqueModel(targetToRequests[key], request)
-		requestNames[strings.ToLower(request)] = struct{}{}
-	}
-	if len(targetToRequests) == 0 {
-		return models, nil
-	}
-
-	listed := make([]map[string]interface{}, 0, len(models))
-	sources := make(map[string]string, len(models))
-	seen := make(map[string]struct{})
-	for _, model := range models {
-		id, ok := model["id"].(string)
-		if !ok {
-			continue
-		}
-		key := strings.ToLower(strings.TrimSpace(id))
-		if requests := targetToRequests[key]; len(requests) > 0 {
-			for _, request := range requests {
-				if appendModelClone(&listed, seen, model, request) {
-					sources[strings.ToLower(strings.TrimSpace(request))] = id
-				}
-			}
-			continue
-		}
-		// A mapping sends this name to another model, so on this route the name
-		// reaches the mapping's target; listing this model under it would lie.
-		if _, shadowed := requestNames[key]; shadowed {
-			continue
-		}
-		if appendModelClone(&listed, seen, model, id) {
-			sources[key] = id
-		}
-	}
-	return listed, sources
-}
-
-func appendUniqueModel(models []string, model string) []string {
-	for _, existing := range models {
-		if strings.EqualFold(existing, model) {
-			return models
-		}
-	}
-	return append(models, model)
-}
-
-func appendModelClone(models *[]map[string]interface{}, seen map[string]struct{}, model map[string]interface{}, id string) bool {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return false
-	}
-	key := strings.ToLower(id)
-	if _, exists := seen[key]; exists {
-		return false
-	}
-	seen[key] = struct{}{}
-	clone := make(map[string]interface{}, len(model))
-	for k, v := range model {
-		clone[k] = v
-	}
-	clone["id"] = id
-	*models = append(*models, clone)
-	return true
 }
 
 // responseRecorder captures the response body for post-processing.

@@ -25,9 +25,8 @@ import (
 //
 // Responses WebSocket 的升级请求不带模型，这里只发布逐轮使用的 gate。
 
-// ModelPolicyMiddleware 返回模型策略中间件。effectiveModel 把客户端请求的模型映射成
-// 网关实际路由用的模型（CC Switch 预设的模型映射），策略按映射后的模型判定。
-func ModelPolicyMiddleware(effectiveModel func(*gin.Context, string) string) gin.HandlerFunc {
+// ModelPolicyMiddleware 返回模型策略中间件。
+func ModelPolicyMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		apiKey, _, ok := quotaCredentials(c)
 		if !ok {
@@ -70,19 +69,13 @@ func ModelPolicyMiddleware(effectiveModel func(*gin.Context, string) string) gin
 			c.Next()
 			return
 		}
-		effective := requested
-		if effectiveModel != nil {
-			if mapped := strings.TrimSpace(effectiveModel(c, requested)); mapped != "" {
-				effective = mapped
-			}
-		}
 		reservation := reservationFromContext(c)
-		decision, verdict := resolveModelPolicy(access, reservation, effective)
+		decision, verdict := resolveModelPolicy(access, reservation, requested)
 		if verdict != nil {
 			verdict.abort(c)
 			return
 		}
-		if decision.FinalModel != effective {
+		if decision.FinalModel != requested {
 			if err := rewriteRequestModel(c, source, decision.FinalModel); err != nil {
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": gin.H{
 					"code": "invalid_request_body", "message": "request body could not be rewritten for the routed model",

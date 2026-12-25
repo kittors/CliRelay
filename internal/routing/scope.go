@@ -9,8 +9,6 @@ import (
 const GinPathRouteContextKey = sdkrouting.GinPathRouteContextKey
 
 type PathRouteContext = sdkrouting.PathRouteContext
-type CcSwitchRouteContext = sdkrouting.CcSwitchRouteContext
-type CcSwitchModelMapping = sdkrouting.CcSwitchModelMapping
 
 func WithPathRouteContext(ctx context.Context, route *PathRouteContext) context.Context {
 	return sdkrouting.WithPathRouteContext(ctx, route)
@@ -18,10 +16,6 @@ func WithPathRouteContext(ctx context.Context, route *PathRouteContext) context.
 
 func PathRouteContextFromContext(ctx context.Context) *PathRouteContext {
 	return sdkrouting.PathRouteContextFromContext(ctx)
-}
-
-func IsCcSwitchMappedTargetModel(route *PathRouteContext, modelName string) bool {
-	return sdkrouting.IsCcSwitchMappedTargetModel(route, modelName)
 }
 
 func NormalizeGroupName(value string) string {

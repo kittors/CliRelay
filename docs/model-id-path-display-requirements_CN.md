@@ -147,7 +147,6 @@ AMP 路径还会受到 AMP model mapping 与 fallback 逻辑影响，不能简�
 | --- | --- |
 | `manage/ai-providers` | 配置 provider 的 `models[].name`、`models[].alias`、`prefix`、`excludedModels`、OpenAI compatibility models、AMP model mappings 等。 |
 | `manage/auth-files` | 配置 OAuth excluded models、OAuth model alias；模型 owner group 映射目前是前端本地展示辅助，不应被当成后端路由事实。 |
-| `manage/ccswitch-import-settings` | 配置导出的客户端 `request-model`、`target-model`、`route-path`、`endpoint-path`、默认模型；影响客户端实际请求的模型 ID 和 base URL。 |
 | `manage/image-generation` | 当前硬编码围绕 `gpt-image-2` 展示和测试；会影响用户对生图模型与 `/v1/images/*` 路径的理解。 |
 | `manage/channel-groups` | 配置 channel group、`allowed-models`、`path-routes`，并会按 selected channels/groups 获取模型候选；后续还需要展示系统默认根路径，并校验自定义路径唯一性。 |
 | `manage/api-keys` | 配置 API Key 的 `allowed-models`、`allowed-channels`、`allowed-channel-groups`；导入客户端配置时会拼接 route path。 |
@@ -165,8 +164,6 @@ AMP 路径还会受到 AMP model mapping 与 fallback 逻辑影响，不能简�
 | Channel group `path-routes` | 管理端配置的路径前缀，是自定义调用地址的来源。 |
 | `manage/channel-groups` | 用户编辑 route path，也会把完整访问 URL 规范化为保存用 path；新增/编辑时必须校验不能和系统默认根路径或已有路径重复。 |
 | `manage/api-keys` 的 `appendRoutePath` | 导入客户端配置时把 base API URL 与 route path 拼成客户端 base URL。 |
-| `manage/ccswitch-import-settings` | `endpoint-path` 决定 Claude/Codex/Gemini 客户端实际 endpoint；`route-path` 决定是否使用自定义路径入口。 |
-| `ccswitchImport.ts` 的 `joinCcSwitchEndpoint` | 生成导出配置中的 endpoint，避免重复拼接同一个 endpoint path。 |
 | OpenAI compatibility provider 的 models fetch URL | 前端用 provider base URL 拼 `/models` 拉取上游模型，用于生成 provider models。 |
 | `manage/image-generation` | 生图说明和测试固定使用当前服务 base URL + `/v1/images/generations` 或 `/v1/images/edits`。 |
 | 路径作用域 `/models` | `GET /v1/models`、`GET /{group}/v1/models`、`GET /{custom/path}/v1/models` 会按当前路径、API Key、channel group 和权限返回不同模型集合，是判断某条路径可用模型的重要来源。 |
@@ -221,7 +218,7 @@ AMP 路径还会受到 AMP model mapping 与 fallback 逻辑影响，不能简�
 2. 不展示 `/{group}/v1/models`、`/{custom/path}/v1/models` 或 AMP provider alias 路径下才出现的模型。
 3. 不展示 `/v1beta/models` 的 Gemini 原生列表，除非后续单独增加 v1beta 区块。
 4. 不把 `manage/models` 的完整聚合结果当作 `manage/system` 的展示来源。
-5. 不把 ccswitch 的 `request-model`、AMP mapping 的 `from` 等客户端侧映射混入这个列表，除非它本身已经出现在默认根路径 `GET /v1/models` 返回中。
+5. 不把 AMP mapping 的 `from` 等客户端侧映射混入这个列表，除非它本身已经出现在默认根路径 `GET /v1/models` 返回中。
 
 页面提示需要非常明确，建议使用带感叹号图标的紧凑提示条，放在模型列表标题附近：
 
@@ -343,8 +340,7 @@ AMP 路径还会受到 AMP model mapping 与 fallback 逻辑影响，不能简�
 7. chat/completions/responses/messages/v1beta 等路径族不会互相覆盖。
 8. channel group path-routes 下的模型能显示对应自定义路径。
 9. API Key/channel group 限制不会被误展示成全局默认路径可用。
-10. ccswitch 导出配置中的 `request-model` 与后端模型 alias 不再混为一谈。
-11. 对每个配置了 path-routes 的路径，`GET {path}/v1/models` 返回的模型能够在 `manage/models` 对应路径列中体现。
+10. 对每个配置了 path-routes 的路径，`GET {path}/v1/models` 返回的模型能够在 `manage/models` 对应路径列中体现。
 12. `manage/channel-groups` 能看到只读的系统默认根路径 `/`。
 13. 新增或编辑 channel group 路径时，不能保存与系统默认根路径、已有自定义路径或保留系统入口冲突的 path。
 14. `manage/channel-groups` 不展示模型数量列，改为展示路径可用能力标签，并通过 tooltip 展示完整接口路径。

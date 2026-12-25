@@ -106,13 +106,6 @@ func (s *Server) buildModelGates(c *gin.Context) (handlers.ModelGate, handlers.V
 	}
 	allowedGroups := allowedChannelGroupsFromAccessMetadata(c)
 
-	// A CC Switch import preset adds no allow list of its own. Its mappings only
-	// rename models (mapCcSwitchRequestModelForRestriction); what the route may
-	// serve is the preset's channel group, checked below like any group path.
-	// Reading the mappings as an allow list froze every preset at the models
-	// picked when it was saved, so a model the upstream added later was refused
-	// on the preset route while the group itself served it.
-
 	tenantID := requestTenantID(c)
 	routing := s.routingConfigForTenant(tenantID)
 	hasScopedRestriction := !scopedRoutingModelGateFor(routing, tenantID, routeGroup, allowedGroups).unrestricted
@@ -142,14 +135,10 @@ func (s *Server) buildModelGates(c *gin.Context) (handlers.ModelGate, handlers.V
 		if requestedModel == "" {
 			return nil
 		}
-		routingModel := mapCcSwitchRequestModelForRestriction(requestedModel, route)
-
-		// Check the model actually routed to as well, so a CC Switch mapping cannot
-		// reach a disabled target through an enabled request alias.
-		if modelconfigsettings.IsDisabled(requestedModel, disabledModels) || modelconfigsettings.IsDisabled(routingModel, disabledModels) {
+		if modelconfigsettings.IsDisabled(requestedModel, disabledModels) {
 			return modelDisabledError(requestedModel)
 		}
-		if len(allowedModels) > 0 && !modelInSet(requestedModel, allowedModels) && !modelInSet(routingModel, allowedModels) {
+		if len(allowedModels) > 0 && !modelInSet(requestedModel, allowedModels) {
 			return modelNotAllowedError(requestedModel)
 		}
 		// Read per call rather than once per gate: a WebSocket connection keeps
@@ -158,11 +147,11 @@ func (s *Server) buildModelGates(c *gin.Context) (handlers.ModelGate, handlers.V
 		// The key's allowed-models decide who may ask for a virtual model by its
 		// name; the channel groups are checked for each member instead
 		// (virtualModelMemberRefusal), since those are what it runs on.
-		if plan := s.planVirtualModel(scope, routing, routingModel); plan != nil {
+		if plan := s.planVirtualModel(scope, routing, requestedModel); plan != nil {
 			return virtualModelUnavailable(plan)
 		}
-		if denial := scopedRoutingModelGateFor(routing, tenantID, routeGroup, allowedGroups).denial(routingModel); denial != nil {
-			return modelNotAllowedByChannelGroupError(tenantID, requestedModel, routingModel, denial)
+		if denial := scopedRoutingModelGateFor(routing, tenantID, routeGroup, allowedGroups).denial(requestedModel); denial != nil {
+			return modelNotAllowedByChannelGroupError(tenantID, requestedModel, denial)
 		}
 		return nil
 	}, planner
@@ -194,17 +183,13 @@ func modelNotAllowedError(model string) *interfaces.ErrorMessage {
 // modelNotAllowedByChannelGroupError rejects a model the request's channel
 // groups do not serve. It used to share modelNotAllowedError's "not allowed for
 // this API key", which sent operators to a key that had no model list at all
-// while the refusal came from the group a path or preset routes to. The wording
+// while the refusal came from the group a path routes to. The wording
 // and code match the credential selector's diagnosis of the same refusal.
-func modelNotAllowedByChannelGroupError(tenantID, requested, routed string, denial *modelGroupDenial) *interfaces.ErrorMessage {
+func modelNotAllowedByChannelGroupError(tenantID, model string, denial *modelGroupDenial) *interfaces.ErrorMessage {
 	message := internalrouting.ChannelGroupModelDenialMessage(
-		routed, denial.excludedBy, denial.notAllowedBy,
-		internalrouting.DiscoveredModel(tenantID, routed),
+		model, denial.excludedBy, denial.notAllowedBy,
+		internalrouting.DiscoveredModel(tenantID, model),
 	)
-	if !strings.EqualFold(requested, routed) {
-		// A CC Switch preset renamed the model; the client only knows its own name.
-		message = fmt.Sprintf("%s (requested as %q)", message, requested)
-	}
 	return &interfaces.ErrorMessage{
 		StatusCode: http.StatusForbidden,
 		Error: &modelGateError{
@@ -251,28 +236,6 @@ func modelInSet(model string, allowed map[string]struct{}) bool {
 	}
 	_, ok := allowed[model]
 	return ok
-}
-
-// modelPolicyEffectiveModel 给模型策略中间件用：账号/Key 的路由与按模型额度按
-// CC Switch 预设映射之后的模型判定，与模型门控看待模型的方式一致。
-func (s *Server) modelPolicyEffectiveModel(c *gin.Context, requested string) string {
-	return mapCcSwitchRequestModelForRestriction(requested, pathRouteContextFromGin(c))
-}
-
-func mapCcSwitchRequestModelForRestriction(model string, route *internalrouting.PathRouteContext) string {
-	model = strings.TrimSpace(model)
-	if model == "" || route == nil || route.CcSwitch == nil {
-		return model
-	}
-	for _, mapping := range route.CcSwitch.ModelMappings {
-		if strings.EqualFold(strings.TrimSpace(mapping.RequestModel), model) {
-			target := strings.TrimSpace(mapping.TargetModel)
-			if target != "" {
-				return target
-			}
-		}
-	}
-	return model
 }
 
 func (s *Server) hasScopedRoutingModelRestriction(routeGroup string, allowedGroups map[string]struct{}) bool {

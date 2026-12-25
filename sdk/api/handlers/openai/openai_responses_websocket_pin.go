@@ -11,7 +11,6 @@ import (
 	sdkrequestctx "github.com/router-for-me/CLIProxyAPI/v6/sdk/requestctx"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 // errResponsesWebsocketPinReleased ends a forwarded turn that failed on the
@@ -44,10 +43,6 @@ func (h *OpenAIResponsesAPIHandler) pinnedAuthForTurn(c *gin.Context, pinnedAuth
 	}
 	if modelName == "" {
 		return pinnedAuthID
-	}
-	modelOnly, _ := sjson.SetBytes([]byte(`{}`), "model", modelName)
-	if _, mapped, _ := rewriteCcSwitchOpenAIRequestModel(modelOnly, c); mapped != "" {
-		modelName = mapped
 	}
 	if h.releasePinnedAuth(c, pinnedAuthID, modelName, sessionID, "") {
 		return ""

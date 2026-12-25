@@ -154,11 +154,6 @@ func TestMenuCatalogReferencesExistingParents(t *testing.T) {
 	if _, ok := seen[MenuManagementCode]; !ok {
 		t.Fatal("menu management entry is missing")
 	}
-	// CC Switch import configs are tenant-scoped (routing.* API auth). Ordinary tenant
-	// admins have routing.read but not platform system.config.read.
-	if got := seen["access.ccswitch"].PermissionCode; got != "routing.read" {
-		t.Fatalf("access.ccswitch permission = %q, want routing.read so tenant admins can see it", got)
-	}
 	// System info is a top-level leaf (not under 运行观测), pinned after all groups.
 	systemInfo, ok := seen["runtime.system"]
 	if !ok {
@@ -201,11 +196,11 @@ func TestMenuCatalogReferencesExistingParents(t *testing.T) {
 	if moderation.PermissionCode != "content_moderation.read" {
 		t.Fatalf("%s permission = %q, want content_moderation.read", ContentModerationMenuCode, moderation.PermissionCode)
 	}
-	// Appearance settings open in a drawer from the panel's header; the sidebar page that
-	// CliRelay#1134 added is retired (seedMenus deletes its row).
-	for _, menu := range MenuCatalog {
-		if menu.Code == retiredAppearanceMenuCode || menu.Component == "appearance" {
-			t.Fatalf("appearance must not be a sidebar menu: %+v", menu)
+	// seedMenus deletes the rows of retired menus; one still in the catalog would be seeded
+	// and deleted on every start.
+	for _, code := range retiredMenuCodes {
+		if menu, ok := seen[code]; ok {
+			t.Fatalf("retired menu is still in the catalog: %+v", menu)
 		}
 	}
 }

@@ -315,7 +315,7 @@ func MatchingRules(rules []ModelRule, model string) []ModelRule {
 }
 
 // ColumnLayout 描述某类对象的总额度矩阵中哪些格子落在既有的固定列上。
-// 固定列早于访问策略存在，被重置、门户、CC Switch 用量卡片等大量路径直接读取；
+// 固定列早于访问策略存在，被重置、门户等大量路径直接读取；
 // 它们继续作为那些格子的唯一真源，策略只承载其余格子。
 type ColumnLayout struct {
 	cells map[Metric]map[Period]bool
