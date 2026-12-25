@@ -15,9 +15,8 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/diagnostics"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers"
-	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers/claude"
-	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers/openai"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	"github.com/tidwall/gjson"
 )
 
 // Routing simulation.
@@ -66,10 +65,10 @@ func (s *Server) newRoutingSimulation() *routingSimulation {
 		}
 	}
 	engine.POST(routingSimulationPaths[managementHandlers.RoutingSimulationEndpointChat], func(c *gin.Context) {
-		s.simulateHandlerRouting(c, openai.ChatCompletionsModel, handlers.ErrorFormatOpenAI)
+		s.simulateHandlerRouting(c, handlers.ErrorFormatOpenAI)
 	})
 	engine.POST(routingSimulationPaths[managementHandlers.RoutingSimulationEndpointMessages], func(c *gin.Context) {
-		s.simulateHandlerRouting(c, claude.MessagesModel, handlers.ErrorFormatClaude)
+		s.simulateHandlerRouting(c, handlers.ErrorFormatClaude)
 	})
 	return &routingSimulation{engine: engine, stages: stages}
 }
@@ -132,7 +131,7 @@ func trackRoutingSimulationStage(name string, handler gin.HandlerFunc) gin.Handl
 // and the model the handler would run it with, then asks for the selection the
 // handler's execution would make. Errors are written the way the handler
 // writes them.
-func (s *Server) simulateHandlerRouting(c *gin.Context, modelOf func(*gin.Context, []byte) string, format handlers.ErrorFormat) {
+func (s *Server) simulateHandlerRouting(c *gin.Context, format handlers.ErrorFormat) {
 	outcome := routingSimulationOutcomeOf(c)
 	if outcome == nil {
 		c.AbortWithStatus(http.StatusNotFound)
@@ -144,7 +143,7 @@ func (s *Server) simulateHandlerRouting(c *gin.Context, modelOf func(*gin.Contex
 		outcome.rejectedBy = stageHandler
 		return
 	}
-	outcome.model = modelOf(c, rawJSON)
+	outcome.model = gjson.GetBytes(rawJSON, "model").String()
 	// The handlers pass the request context with the gin context attached;
 	// SimulateRouting reads the route and the key's scope from it.
 	ctx := context.WithValue(c.Request.Context(), util.ContextKeyGin, c)

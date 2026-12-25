@@ -43,7 +43,7 @@ type usageLimitsBody struct {
 }
 
 // GetPublicUsageSummary returns today's call count and quota cost for an API key.
-// This is a lightweight endpoint designed for CC Switch Provider card polling.
+// It is lightweight enough to be polled.
 // `found` reflects API Key existence (not disabled), not whether it was used today.
 // When the key has daily/total/spending limits, `limits` includes only those fields.
 func (h *Handler) GetPublicUsageSummary(c *gin.Context) {

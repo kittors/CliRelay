@@ -17,9 +17,7 @@ import (
 // and why, without sending it. The API server runs the simulation (it owns the
 // inference middleware); this file is the management endpoint around it.
 
-// Endpoints a simulated request can be sent to. They differ in which CC Switch
-// preset mappings apply: a preset renames models only for the protocol its
-// client speaks.
+// Endpoints a simulated request can be sent to.
 const (
 	RoutingSimulationEndpointChat     = "chat-completions"
 	RoutingSimulationEndpointMessages = "messages"
@@ -68,7 +66,7 @@ type RoutingSimulationResult struct {
 	// ModelPolicy is set when the key's model policy rewrote the model.
 	ModelPolicy *diagnostics.ModelPolicySnapshot
 	// Model is the model the handler selects credentials for: the requested
-	// one after the model policy and the route's CC Switch mapping.
+	// one after the model policy.
 	Model string
 	// Selection is how the conductor would place the request; nil when a stage
 	// rejected it first.

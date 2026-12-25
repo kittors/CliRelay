@@ -13,24 +13,17 @@
         "max_lines": 965
       },
       {
-        "path": "internal/storage/sqlstore/modelconfig/store.go",
-        "max_lines": 891
-      },
-      {
         "path": "internal/usage/ai_account_subject_store.go",
         "max_lines": 901
       },
       {
         "path": "sdk/api/handlers/handlers.go",
-        "max_lines": 941
+        "max_lines": 921
       }
     ]
   },
   "sdk_internal_imports": {
     "allow": {
-      "sdk/api/handlers/claude/ccswitch_model_mapping.go": [
-        "github.com/router-for-me/CLIProxyAPI/v6/internal/routing"
-      ],
       "sdk/api/handlers/claude/code_handlers.go": [
         "github.com/router-for-me/CLIProxyAPI/v6/internal/constant",
         "github.com/router-for-me/CLIProxyAPI/v6/internal/interfaces",

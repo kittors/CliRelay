@@ -93,18 +93,6 @@ func (f AuthSubjectQuotaCycleFunc) Mutate(ctx context.Context, m ent.Mutation) (
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AuthSubjectQuotaCycleMutation", m)
 }
 
-// The CcSwitchImportConfigFunc type is an adapter to allow the use of ordinary
-// function as CcSwitchImportConfig mutator.
-type CcSwitchImportConfigFunc func(context.Context, *ent.CcSwitchImportConfigMutation) (ent.Value, error)
-
-// Mutate calls f(ctx, m).
-func (f CcSwitchImportConfigFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
-	if mv, ok := m.(*ent.CcSwitchImportConfigMutation); ok {
-		return f(ctx, mv)
-	}
-	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.CcSwitchImportConfigMutation", m)
-}
-
 // The IdentityFingerprintFunc type is an adapter to allow the use of ordinary
 // function as IdentityFingerprint mutator.
 type IdentityFingerprintFunc func(context.Context, *ent.IdentityFingerprintMutation) (ent.Value, error)

@@ -9,15 +9,14 @@ import (
 // Stage names. The routing simulator reports them and the panel keys its
 // wording on them: add new ones, never rename.
 const (
-	stageAuth            = "auth"
-	stageRoute           = "route"
-	stageChannelGroup    = "channel-group"
-	stageRequestBody     = "request-body"
-	stageQuota           = "quota"
-	stageModelPolicy     = "model-policy"
-	stageModelGate       = "model-gate"
-	stageCcSwitchMapping = "ccswitch-mapping"
-	stageSystemPrompt    = "system-prompt"
+	stageAuth         = "auth"
+	stageRoute        = "route"
+	stageChannelGroup = "channel-group"
+	stageRequestBody  = "request-body"
+	stageQuota        = "quota"
+	stageModelPolicy  = "model-policy"
+	stageModelGate    = "model-gate"
+	stageSystemPrompt = "system-prompt"
 )
 
 // requestStage is one middleware in front of the inference handlers.
@@ -42,17 +41,16 @@ func (s *Server) requestStages(route gin.HandlerFunc) []requestStage {
 		// Before any stage that reads the body (see requestBodyMiddleware).
 		{name: stageRequestBody, handler: requestBodyMiddleware()},
 		{name: stageQuota, handler: middleware.QuotaMiddleware(), writesState: true},
-		{name: stageModelPolicy, handler: middleware.ModelPolicyMiddleware(s.modelPolicyEffectiveModel)},
+		{name: stageModelPolicy, handler: middleware.ModelPolicyMiddleware()},
 		{name: stageModelGate, handler: s.modelRestrictionMiddleware()},
 	}
 }
 
-// v1RequestStages is requestStages plus the stages of the routes under /v1,
+// v1RequestStages is requestStages plus the stage of the routes under /v1,
 // /:group/v1 and /backend-api/codex. The routing simulator runs this list, so
 // a stage added here is simulated too.
 func (s *Server) v1RequestStages(route gin.HandlerFunc) []requestStage {
 	return append(s.requestStages(route),
-		requestStage{name: stageCcSwitchMapping, handler: ccSwitchOpenAIModelMappingMiddleware()},
 		requestStage{name: stageSystemPrompt, handler: SystemPromptMiddleware()},
 	)
 }

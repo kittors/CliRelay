@@ -28,7 +28,7 @@ const (
 
 type codexTierMetadata struct {
 	additional      []string
-	service         []usage.CcSwitchCodexServiceTier
+	service         []usage.CodexServiceTier
 	display         string
 	desc            string
 	contextLen      int
@@ -53,53 +53,48 @@ func (s *Server) codexModelCatalogHandler(openaiHandler *openai.OpenAIAPIHandler
 
 		disabledModels := modelconfigsettings.DisabledModelIDsForTenant(res.tenantID)
 		discoveryByID := codexDiscoveryIndexForTenant(res.tenantID)
-		specs := make([]usage.CodexModelCatalogSpec, 0, len(res.entries))
-		for _, entry := range res.entries {
-			id := strings.TrimSpace(stringValue(entry.model["id"]))
+		specs := make([]usage.CodexModelCatalogSpec, 0, len(res.models))
+		for _, model := range res.models {
+			id := strings.TrimSpace(stringValue(model["id"]))
 			if id == "" {
 				continue
 			}
-			sourceID := strings.TrimSpace(entry.sourceID)
-			if sourceID == "" {
-				sourceID = id
-			}
-			if modelconfigsettings.IsDisabled(sourceID, disabledModels) {
+			if modelconfigsettings.IsDisabled(id, disabledModels) {
 				continue
 			}
-			tierMeta := lookupCodexTierMetadata(res.tenantID, sourceID, discoveryByID)
+			tierMeta := lookupCodexTierMetadata(res.tenantID, id, discoveryByID)
 			allowFast := false
 			if len(tierMeta.additional) > 0 || len(tierMeta.service) > 0 {
-				allowFast = s.canServeCodexFastModel(res, sourceID)
+				allowFast = s.canServeCodexFastModel(res, id)
 			}
-			displayName := strings.TrimSpace(stringValue(entry.model["display_name"]))
+			displayName := strings.TrimSpace(stringValue(model["display_name"]))
 			if displayName == "" {
 				displayName = tierMeta.display
 			}
-			description := strings.TrimSpace(stringValue(entry.model["description"]))
+			description := strings.TrimSpace(stringValue(model["description"]))
 			if description == "" {
 				description = tierMeta.desc
 			}
-			contextWindow := intValue(entry.model["context_window"])
+			contextWindow := intValue(model["context_window"])
 			if contextWindow <= 0 {
 				contextWindow = tierMeta.contextLen
 			}
-			maxContextWindow := intValue(entry.model["max_context_window"])
+			maxContextWindow := intValue(model["max_context_window"])
 			if maxContextWindow <= 0 {
 				maxContextWindow = contextWindow
 			}
-			reasoningLevels := stringSliceValue(entry.model["supported_reasoning_levels"])
+			reasoningLevels := stringSliceValue(model["supported_reasoning_levels"])
 			if len(reasoningLevels) == 0 {
 				reasoningLevels = tierMeta.reasoningLevels
 			}
 			specs = append(specs, usage.CodexModelCatalogSpec{
 				Model:                id,
-				TargetModel:          sourceID,
 				DisplayName:          displayName,
 				Description:          description,
 				ContextWindow:        contextWindow,
 				MaxContextWindow:     maxContextWindow,
 				ReasoningLevels:      reasoningLevels,
-				InputModalities:      stringSliceValue(entry.model["input_modalities"]),
+				InputModalities:      stringSliceValue(model["input_modalities"]),
 				AdditionalSpeedTiers: tierMeta.additional,
 				ServiceTiers:         tierMeta.service,
 				AllowFast:            allowFast,
@@ -117,7 +112,7 @@ func (s *Server) codexModelCatalogHandler(openaiHandler *openai.OpenAIAPIHandler
 
 		catalog := usage.BuildCodexModelCatalog(specs)
 		if catalog == nil {
-			catalog = &usage.CcSwitchCodexModelCatalog{Models: []usage.CcSwitchCodexModelCatalogEntry{}}
+			catalog = &usage.CodexModelCatalog{Models: []usage.CodexModelCatalogEntry{}}
 		}
 		payload, err := json.Marshal(catalog)
 		if err != nil {
@@ -159,8 +154,8 @@ func codexDiscoveryIndexForTenant(tenantID string) map[string]*sdkmodelcatalog.M
 	return index
 }
 
-func lookupCodexTierMetadata(tenantID, sourceID string, discoveryByID map[string]*sdkmodelcatalog.ModelInfo) codexTierMetadata {
-	key := strings.ToLower(strings.TrimSpace(sourceID))
+func lookupCodexTierMetadata(tenantID, modelID string, discoveryByID map[string]*sdkmodelcatalog.ModelInfo) codexTierMetadata {
+	key := strings.ToLower(strings.TrimSpace(modelID))
 	if discoveryByID != nil {
 		if info := discoveryByID[key]; info != nil {
 			var levels []string
@@ -182,7 +177,7 @@ func lookupCodexTierMetadata(tenantID, sourceID string, discoveryByID map[string
 	if tenantID != identity.SystemTenantID {
 		return codexTierMetadata{}
 	}
-	if info := registry.LookupModelInfo(sourceID, "codex"); info != nil {
+	if info := registry.LookupModelInfo(modelID, "codex"); info != nil {
 		var levels []string
 		if info.Thinking != nil && len(info.Thinking.Levels) > 0 {
 			levels = append([]string(nil), info.Thinking.Levels...)
@@ -199,13 +194,13 @@ func lookupCodexTierMetadata(tenantID, sourceID string, discoveryByID map[string
 	return codexTierMetadata{}
 }
 
-func convertCodexServiceTiers(tiers []sdkmodelcatalog.CodexServiceTier) []usage.CcSwitchCodexServiceTier {
+func convertCodexServiceTiers(tiers []sdkmodelcatalog.CodexServiceTier) []usage.CodexServiceTier {
 	if len(tiers) == 0 {
 		return nil
 	}
-	out := make([]usage.CcSwitchCodexServiceTier, 0, len(tiers))
+	out := make([]usage.CodexServiceTier, 0, len(tiers))
 	for _, tier := range tiers {
-		out = append(out, usage.CcSwitchCodexServiceTier{
+		out = append(out, usage.CodexServiceTier{
 			ID:          tier.ID,
 			Name:        tier.Name,
 			Description: tier.Description,

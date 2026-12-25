@@ -599,7 +599,6 @@ func isTenantScopedManagementPath(path string) bool {
 		relative == "/pricing-resync-jobs":
 		return true
 	case relative == "/channel-groups",
-		relative == "/ccswitch-import-configs",
 		relative == "/routing-config",
 		relative == "/proxy-pool",
 		strings.HasPrefix(relative, "/proxy-pool/"):

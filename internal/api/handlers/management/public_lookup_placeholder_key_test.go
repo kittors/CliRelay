@@ -47,12 +47,6 @@ func setupPlaceholderLookupDB(t *testing.T) int64 {
 			`{"messages":[{"role":"user","content":"private prompt"}]}`, `{"choices":[]}`, "",
 		)
 	}
-	if err := usage.ReplaceAllCcSwitchImportConfigs([]usage.CcSwitchImportConfigRow{{
-		ID: "codex-1", ClientType: "codex", ProviderName: "Codex", DefaultModel: "gpt-test", EndpointPath: "/openai",
-	}}); err != nil {
-		t.Fatalf("ReplaceAllCcSwitchImportConfigs: %v", err)
-	}
-
 	result, err := usage.QueryLogs(usage.LogQueryParams{Page: 1, Size: 10, Days: 1, APIKeys: []string{"your-api-key-1"}})
 	if err != nil || len(result.Items) != 1 {
 		t.Fatalf("QueryLogs(example key) = %d items, err %v; want 1", len(result.Items), err)
@@ -102,33 +96,5 @@ func TestPublicUsageLookupsRejectPlaceholderAPIKeys(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil || len(payload.Items) != 1 {
 		t.Fatalf("logs with a real key: %d items (err %v), want its own entry; body=%s", len(payload.Items), err, rec.Body.String())
-	}
-}
-
-// CC Switch presets answer an unknown or disabled key with an empty list; an
-// example key is neither a credential nor evidence of access, so it gets the same.
-func TestPublicCcSwitchImportConfigsTreatPlaceholderKeysAsUnknown(t *testing.T) {
-	setupPlaceholderLookupDB(t)
-	h := NewHandler(&config.Config{}, "", nil)
-
-	var got struct {
-		Items []usage.CcSwitchImportConfigRow `json:"items"`
-		Found bool                            `json:"found"`
-	}
-	rec := callPublicLookup(t, h.GetPublicCcSwitchImportConfigs, "your-api-key-1", nil)
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal: %v; body=%s", err, rec.Body.String())
-	}
-	if rec.Code != http.StatusOK || got.Found || len(got.Items) != 0 {
-		t.Fatalf("example key: status = %d found=%v items=%d, want 200 with nothing found", rec.Code, got.Found, len(got.Items))
-	}
-
-	rec = callPublicLookup(t, h.GetPublicCcSwitchImportConfigs, "sk-lookup-real", nil)
-	got.Items, got.Found = nil, false
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-		t.Fatalf("unmarshal: %v; body=%s", err, rec.Body.String())
-	}
-	if rec.Code != http.StatusOK || !got.Found || len(got.Items) != 1 {
-		t.Fatalf("real key: status = %d found=%v items=%d, want its preset", rec.Code, got.Found, len(got.Items))
 	}
 }

@@ -17,23 +17,6 @@ type PathRouteContext struct {
 	RoutePath string
 	Group     string
 	Fallback  string
-	CcSwitch  *CcSwitchRouteContext
-}
-
-type CcSwitchRouteContext struct {
-	ConfigID             string
-	ClientType           string
-	DefaultModel         string
-	RoutePath            string
-	EndpointPath         string
-	AllowedChannelGroups []string
-	ModelMappings        []CcSwitchModelMapping
-}
-
-type CcSwitchModelMapping struct {
-	Role         string
-	RequestModel string
-	TargetModel  string
 }
 
 type pathRouteContextKey struct{}
@@ -62,34 +45,11 @@ func PathRouteContextFromContext(ctx context.Context) *PathRouteContext {
 	return clonePathRouteContext(route)
 }
 
-func IsCcSwitchMappedTargetModel(route *PathRouteContext, modelName string) bool {
-	modelName = strings.TrimSpace(modelName)
-	if route == nil || route.CcSwitch == nil || modelName == "" {
-		return false
-	}
-	for _, mapping := range route.CcSwitch.ModelMappings {
-		if strings.TrimSpace(mapping.TargetModel) == modelName {
-			return true
-		}
-	}
-	return false
-}
-
 func clonePathRouteContext(route *PathRouteContext) *PathRouteContext {
 	if route == nil {
 		return nil
 	}
 	cloned := *route
-	if route.CcSwitch != nil {
-		ccSwitch := *route.CcSwitch
-		if route.CcSwitch.AllowedChannelGroups != nil {
-			ccSwitch.AllowedChannelGroups = append([]string(nil), route.CcSwitch.AllowedChannelGroups...)
-		}
-		if route.CcSwitch.ModelMappings != nil {
-			ccSwitch.ModelMappings = append([]CcSwitchModelMapping(nil), route.CcSwitch.ModelMappings...)
-		}
-		cloned.CcSwitch = &ccSwitch
-	}
 	return &cloned
 }
 

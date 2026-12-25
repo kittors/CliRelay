@@ -3,7 +3,7 @@ package quota
 import "math"
 
 // ColumnValues 是账号、Key、模板表上既有的固定额度列。它们早于访问策略存在，
-// 被重置、门户、CC Switch 用量卡片等大量路径直接读取，所以继续作为对应格子的
+// 被重置、门户等大量路径直接读取，所以继续作为对应格子的
 // 唯一真源；新格子放在 access_policy 里。各类对象用自己的 ColumnLayout 决定
 // 哪些列真正属于它（例如账号下的 Key 只有美元四周期列）。
 type ColumnValues struct {

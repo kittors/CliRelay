@@ -18,8 +18,7 @@ type routingSimulationResponse struct {
 	Rejection      *routingSimulationErrorDTO  `json:"rejection,omitempty"`
 	Route          *routingSimulationRouteDTO  `json:"route,omitempty"`
 	ModelPolicy    *routingSimulationPolicyDTO `json:"model-policy,omitempty"`
-	// Model is the model credentials are selected for, after the model
-	// policy and the route's CC Switch mapping.
+	// Model is the model credentials are selected for, after the model policy.
 	Model     string                         `json:"model,omitempty"`
 	Selection *routingSimulationSelectionDTO `json:"selection,omitempty"`
 }
@@ -50,9 +49,6 @@ type routingSimulationRouteDTO struct {
 	RoutePath string `json:"route-path,omitempty"`
 	Group     string `json:"group,omitempty"`
 	Fallback  string `json:"fallback,omitempty"`
-	// CcSwitchClient is the client type of the CC Switch preset the route
-	// belongs to, when it belongs to one.
-	CcSwitchClient string `json:"ccswitch-client,omitempty"`
 }
 
 type routingSimulationPolicyDTO struct {
@@ -161,9 +157,6 @@ func newRoutingSimulationResponse(key routingSimulationKey, endpoint, requestedM
 	}
 	if route := result.Route; route != nil {
 		out.Route = &routingSimulationRouteDTO{RoutePath: route.RoutePath, Group: route.Group, Fallback: route.Fallback}
-		if route.CcSwitch != nil {
-			out.Route.CcSwitchClient = route.CcSwitch.ClientType
-		}
 	}
 	if policy := result.ModelPolicy; policy != nil {
 		out.ModelPolicy = &routingSimulationPolicyDTO{

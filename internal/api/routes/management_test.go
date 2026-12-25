@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 442; got != want {
+	if got, want := len(routes), 438; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -503,7 +503,6 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/auto-update/channel",
 		"GET /v0/management/auto-update/enabled",
 		"GET /v0/management/bedrock-api-key",
-		"GET /v0/management/ccswitch-import-configs",
 		"GET /v0/management/channel-groups",
 		"GET /v0/management/claude-api-key",
 		"GET /v0/management/cline-api-key",
@@ -575,7 +574,6 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/proxy-pool",
 		"GET /v0/management/proxy-pool/egress-status",
 		"GET /v0/management/proxy-url",
-		"GET /v0/management/public/ccswitch-import-configs",
 		"GET /v0/management/public/ping",
 		"GET /v0/management/public/usage",
 		"GET /v0/management/public/usage/chart-data",
@@ -695,7 +693,6 @@ func expectedManagementRoutes() []string {
 		"POST /v0/management/opencode-go-api-key/usage",
 		"POST /v0/management/proxy-pool/check",
 		"POST /v0/management/proxy-pool/:id/adopt",
-		"POST /v0/management/public/ccswitch-import-configs",
 		"POST /v0/management/public/usage",
 		"POST /v0/management/public/usage/chart-data",
 		"POST /v0/management/public/usage/logs",
@@ -722,7 +719,6 @@ func expectedManagementRoutes() []string {
 		"PUT /v0/management/auto-update/channel",
 		"PUT /v0/management/auto-update/enabled",
 		"PUT /v0/management/bedrock-api-key",
-		"PUT /v0/management/ccswitch-import-configs",
 		"PUT /v0/management/claude-api-key",
 		"PUT /v0/management/cline-api-key",
 		"PUT /v0/management/codex-api-key",

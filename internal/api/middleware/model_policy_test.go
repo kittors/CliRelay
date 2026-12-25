@@ -52,7 +52,7 @@ func policyRouter() *gin.Engine {
 		c.Next()
 	})
 	router.Use(QuotaMiddleware())
-	router.Use(ModelPolicyMiddleware(func(_ *gin.Context, model string) string { return model }))
+	router.Use(ModelPolicyMiddleware())
 	echo := func(c *gin.Context) {
 		var body struct {
 			Model string `json:"model"`

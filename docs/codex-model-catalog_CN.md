@@ -48,7 +48,3 @@ model_catalog_url = "https://relay.example.com/my-group/v1/codex/model-catalog"
 - 响应返回强 `ETag`、`Cache-Control: private, max-age=0, must-revalidate` 以及 `Vary: Authorization, X-Api-Key, X-Goog-Api-Key`，避免不同 API Key 之间串缓存。
 - 请求携带匹配的 `If-None-Match`（支持精确值、`W/` 弱前缀、多值列表和 `*`）时返回 `304 Not Modified`。
 - 在 CliRelay 上架、下架、停用模型或调整 Codex 账号 `codex_service_tier` 后，响应内容与 `ETag` 会随之更新；Codex 重新加载目录即可看到最新模型列表与档位。
-
-## 与 CC Switch 静态导出的关系
-
-`BuildCcSwitchCodexModelCatalog` 与本接口复用同一个 `BuildCodexModelCatalog` 生成器，保证目录字段结构一致。本版本未更改 CC Switch 静态导出的默认行为（静态导出仍保留原有空速度档位语义）。

@@ -21,7 +21,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/authfilequotasnapshotpoint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/authgroupmodelownermapping"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/authsubjectquotacycle"
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/ccswitchimportconfig"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/identityfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/identityfingerprintaccountpolicy"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/modelconfig"
@@ -61,8 +60,6 @@ type Client struct {
 	AuthGroupModelOwnerMapping *AuthGroupModelOwnerMappingClient
 	// AuthSubjectQuotaCycle is the client for interacting with the AuthSubjectQuotaCycle builders.
 	AuthSubjectQuotaCycle *AuthSubjectQuotaCycleClient
-	// CcSwitchImportConfig is the client for interacting with the CcSwitchImportConfig builders.
-	CcSwitchImportConfig *CcSwitchImportConfigClient
 	// IdentityFingerprint is the client for interacting with the IdentityFingerprint builders.
 	IdentityFingerprint *IdentityFingerprintClient
 	// IdentityFingerprintAccountPolicy is the client for interacting with the IdentityFingerprintAccountPolicy builders.
@@ -117,7 +114,6 @@ func (c *Client) init() {
 	c.AuthFileQuotaSnapshotPoint = NewAuthFileQuotaSnapshotPointClient(c.config)
 	c.AuthGroupModelOwnerMapping = NewAuthGroupModelOwnerMappingClient(c.config)
 	c.AuthSubjectQuotaCycle = NewAuthSubjectQuotaCycleClient(c.config)
-	c.CcSwitchImportConfig = NewCcSwitchImportConfigClient(c.config)
 	c.IdentityFingerprint = NewIdentityFingerprintClient(c.config)
 	c.IdentityFingerprintAccountPolicy = NewIdentityFingerprintAccountPolicyClient(c.config)
 	c.ModelConfig = NewModelConfigClient(c.config)
@@ -235,7 +231,6 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		AuthFileQuotaSnapshotPoint:       NewAuthFileQuotaSnapshotPointClient(cfg),
 		AuthGroupModelOwnerMapping:       NewAuthGroupModelOwnerMappingClient(cfg),
 		AuthSubjectQuotaCycle:            NewAuthSubjectQuotaCycleClient(cfg),
-		CcSwitchImportConfig:             NewCcSwitchImportConfigClient(cfg),
 		IdentityFingerprint:              NewIdentityFingerprintClient(cfg),
 		IdentityFingerprintAccountPolicy: NewIdentityFingerprintAccountPolicyClient(cfg),
 		ModelConfig:                      NewModelConfigClient(cfg),
@@ -280,7 +275,6 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		AuthFileQuotaSnapshotPoint:       NewAuthFileQuotaSnapshotPointClient(cfg),
 		AuthGroupModelOwnerMapping:       NewAuthGroupModelOwnerMappingClient(cfg),
 		AuthSubjectQuotaCycle:            NewAuthSubjectQuotaCycleClient(cfg),
-		CcSwitchImportConfig:             NewCcSwitchImportConfigClient(cfg),
 		IdentityFingerprint:              NewIdentityFingerprintClient(cfg),
 		IdentityFingerprintAccountPolicy: NewIdentityFingerprintAccountPolicyClient(cfg),
 		ModelConfig:                      NewModelConfigClient(cfg),
@@ -330,7 +324,7 @@ func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.APIKey, c.APIKeyPermissionProfile, c.AuditLog, c.AuthFileQuotaSnapshot,
 		c.AuthFileQuotaSnapshotPoint, c.AuthGroupModelOwnerMapping,
-		c.AuthSubjectQuotaCycle, c.CcSwitchImportConfig, c.IdentityFingerprint,
+		c.AuthSubjectQuotaCycle, c.IdentityFingerprint,
 		c.IdentityFingerprintAccountPolicy, c.ModelConfig, c.ModelOpenrouterSyncState,
 		c.ModelOwnerPreset, c.ModelPricing, c.Permission, c.ProxyPool, c.RequestLog,
 		c.RequestLogContent, c.Role, c.RolePermission, c.RoutingConfig,
@@ -346,7 +340,7 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.APIKey, c.APIKeyPermissionProfile, c.AuditLog, c.AuthFileQuotaSnapshot,
 		c.AuthFileQuotaSnapshotPoint, c.AuthGroupModelOwnerMapping,
-		c.AuthSubjectQuotaCycle, c.CcSwitchImportConfig, c.IdentityFingerprint,
+		c.AuthSubjectQuotaCycle, c.IdentityFingerprint,
 		c.IdentityFingerprintAccountPolicy, c.ModelConfig, c.ModelOpenrouterSyncState,
 		c.ModelOwnerPreset, c.ModelPricing, c.Permission, c.ProxyPool, c.RequestLog,
 		c.RequestLogContent, c.Role, c.RolePermission, c.RoutingConfig,
@@ -373,8 +367,6 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.AuthGroupModelOwnerMapping.mutate(ctx, m)
 	case *AuthSubjectQuotaCycleMutation:
 		return c.AuthSubjectQuotaCycle.mutate(ctx, m)
-	case *CcSwitchImportConfigMutation:
-		return c.CcSwitchImportConfig.mutate(ctx, m)
 	case *IdentityFingerprintMutation:
 		return c.IdentityFingerprint.mutate(ctx, m)
 	case *IdentityFingerprintAccountPolicyMutation:
@@ -1344,139 +1336,6 @@ func (c *AuthSubjectQuotaCycleClient) mutate(ctx context.Context, m *AuthSubject
 		return (&AuthSubjectQuotaCycleDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown AuthSubjectQuotaCycle mutation op: %q", m.Op())
-	}
-}
-
-// CcSwitchImportConfigClient is a client for the CcSwitchImportConfig schema.
-type CcSwitchImportConfigClient struct {
-	config
-}
-
-// NewCcSwitchImportConfigClient returns a client for the CcSwitchImportConfig from the given config.
-func NewCcSwitchImportConfigClient(c config) *CcSwitchImportConfigClient {
-	return &CcSwitchImportConfigClient{config: c}
-}
-
-// Use adds a list of mutation hooks to the hooks stack.
-// A call to `Use(f, g, h)` equals to `ccswitchimportconfig.Hooks(f(g(h())))`.
-func (c *CcSwitchImportConfigClient) Use(hooks ...Hook) {
-	c.hooks.CcSwitchImportConfig = append(c.hooks.CcSwitchImportConfig, hooks...)
-}
-
-// Intercept adds a list of query interceptors to the interceptors stack.
-// A call to `Intercept(f, g, h)` equals to `ccswitchimportconfig.Intercept(f(g(h())))`.
-func (c *CcSwitchImportConfigClient) Intercept(interceptors ...Interceptor) {
-	c.inters.CcSwitchImportConfig = append(c.inters.CcSwitchImportConfig, interceptors...)
-}
-
-// Create returns a builder for creating a CcSwitchImportConfig entity.
-func (c *CcSwitchImportConfigClient) Create() *CcSwitchImportConfigCreate {
-	mutation := newCcSwitchImportConfigMutation(c.config, OpCreate)
-	return &CcSwitchImportConfigCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
-}
-
-// CreateBulk returns a builder for creating a bulk of CcSwitchImportConfig entities.
-func (c *CcSwitchImportConfigClient) CreateBulk(builders ...*CcSwitchImportConfigCreate) *CcSwitchImportConfigCreateBulk {
-	return &CcSwitchImportConfigCreateBulk{config: c.config, builders: builders}
-}
-
-// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
-// a builder and applies setFunc on it.
-func (c *CcSwitchImportConfigClient) MapCreateBulk(slice any, setFunc func(*CcSwitchImportConfigCreate, int)) *CcSwitchImportConfigCreateBulk {
-	rv := reflect.ValueOf(slice)
-	if rv.Kind() != reflect.Slice {
-		return &CcSwitchImportConfigCreateBulk{err: fmt.Errorf("calling to CcSwitchImportConfigClient.MapCreateBulk with wrong type %T, need slice", slice)}
-	}
-	builders := make([]*CcSwitchImportConfigCreate, rv.Len())
-	for i := 0; i < rv.Len(); i++ {
-		builders[i] = c.Create()
-		setFunc(builders[i], i)
-	}
-	return &CcSwitchImportConfigCreateBulk{config: c.config, builders: builders}
-}
-
-// Update returns an update builder for CcSwitchImportConfig.
-func (c *CcSwitchImportConfigClient) Update() *CcSwitchImportConfigUpdate {
-	mutation := newCcSwitchImportConfigMutation(c.config, OpUpdate)
-	return &CcSwitchImportConfigUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
-}
-
-// UpdateOne returns an update builder for the given entity.
-func (c *CcSwitchImportConfigClient) UpdateOne(_m *CcSwitchImportConfig) *CcSwitchImportConfigUpdateOne {
-	mutation := newCcSwitchImportConfigMutation(c.config, OpUpdateOne, withCcSwitchImportConfig(_m))
-	return &CcSwitchImportConfigUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
-}
-
-// UpdateOneID returns an update builder for the given id.
-func (c *CcSwitchImportConfigClient) UpdateOneID(id string) *CcSwitchImportConfigUpdateOne {
-	mutation := newCcSwitchImportConfigMutation(c.config, OpUpdateOne, withCcSwitchImportConfigID(id))
-	return &CcSwitchImportConfigUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
-}
-
-// Delete returns a delete builder for CcSwitchImportConfig.
-func (c *CcSwitchImportConfigClient) Delete() *CcSwitchImportConfigDelete {
-	mutation := newCcSwitchImportConfigMutation(c.config, OpDelete)
-	return &CcSwitchImportConfigDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
-}
-
-// DeleteOne returns a builder for deleting the given entity.
-func (c *CcSwitchImportConfigClient) DeleteOne(_m *CcSwitchImportConfig) *CcSwitchImportConfigDeleteOne {
-	return c.DeleteOneID(_m.ID)
-}
-
-// DeleteOneID returns a builder for deleting the given entity by its id.
-func (c *CcSwitchImportConfigClient) DeleteOneID(id string) *CcSwitchImportConfigDeleteOne {
-	builder := c.Delete().Where(ccswitchimportconfig.ID(id))
-	builder.mutation.id = &id
-	builder.mutation.op = OpDeleteOne
-	return &CcSwitchImportConfigDeleteOne{builder}
-}
-
-// Query returns a query builder for CcSwitchImportConfig.
-func (c *CcSwitchImportConfigClient) Query() *CcSwitchImportConfigQuery {
-	return &CcSwitchImportConfigQuery{
-		config: c.config,
-		ctx:    &QueryContext{Type: TypeCcSwitchImportConfig},
-		inters: c.Interceptors(),
-	}
-}
-
-// Get returns a CcSwitchImportConfig entity by its id.
-func (c *CcSwitchImportConfigClient) Get(ctx context.Context, id string) (*CcSwitchImportConfig, error) {
-	return c.Query().Where(ccswitchimportconfig.ID(id)).Only(ctx)
-}
-
-// GetX is like Get, but panics if an error occurs.
-func (c *CcSwitchImportConfigClient) GetX(ctx context.Context, id string) *CcSwitchImportConfig {
-	obj, err := c.Get(ctx, id)
-	if err != nil {
-		panic(err)
-	}
-	return obj
-}
-
-// Hooks returns the client hooks.
-func (c *CcSwitchImportConfigClient) Hooks() []Hook {
-	return c.hooks.CcSwitchImportConfig
-}
-
-// Interceptors returns the client interceptors.
-func (c *CcSwitchImportConfigClient) Interceptors() []Interceptor {
-	return c.inters.CcSwitchImportConfig
-}
-
-func (c *CcSwitchImportConfigClient) mutate(ctx context.Context, m *CcSwitchImportConfigMutation) (Value, error) {
-	switch m.Op() {
-	case OpCreate:
-		return (&CcSwitchImportConfigCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
-	case OpUpdate:
-		return (&CcSwitchImportConfigUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
-	case OpUpdateOne:
-		return (&CcSwitchImportConfigUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
-	case OpDelete, OpDeleteOne:
-		return (&CcSwitchImportConfigDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
-	default:
-		return nil, fmt.Errorf("ent: unknown CcSwitchImportConfig mutation op: %q", m.Op())
 	}
 }
 
@@ -3879,18 +3738,17 @@ type (
 	hooks struct {
 		APIKey, APIKeyPermissionProfile, AuditLog, AuthFileQuotaSnapshot,
 		AuthFileQuotaSnapshotPoint, AuthGroupModelOwnerMapping, AuthSubjectQuotaCycle,
-		CcSwitchImportConfig, IdentityFingerprint, IdentityFingerprintAccountPolicy,
-		ModelConfig, ModelOpenrouterSyncState, ModelOwnerPreset, ModelPricing,
-		Permission, ProxyPool, RequestLog, RequestLogContent, Role, RolePermission,
-		RoutingConfig, RuntimeSetting, Tenant, User, UserRole, UserSession []ent.Hook
+		IdentityFingerprint, IdentityFingerprintAccountPolicy, ModelConfig,
+		ModelOpenrouterSyncState, ModelOwnerPreset, ModelPricing, Permission,
+		ProxyPool, RequestLog, RequestLogContent, Role, RolePermission, RoutingConfig,
+		RuntimeSetting, Tenant, User, UserRole, UserSession []ent.Hook
 	}
 	inters struct {
 		APIKey, APIKeyPermissionProfile, AuditLog, AuthFileQuotaSnapshot,
 		AuthFileQuotaSnapshotPoint, AuthGroupModelOwnerMapping, AuthSubjectQuotaCycle,
-		CcSwitchImportConfig, IdentityFingerprint, IdentityFingerprintAccountPolicy,
-		ModelConfig, ModelOpenrouterSyncState, ModelOwnerPreset, ModelPricing,
-		Permission, ProxyPool, RequestLog, RequestLogContent, Role, RolePermission,
-		RoutingConfig, RuntimeSetting, Tenant, User, UserRole,
-		UserSession []ent.Interceptor
+		IdentityFingerprint, IdentityFingerprintAccountPolicy, ModelConfig,
+		ModelOpenrouterSyncState, ModelOwnerPreset, ModelPricing, Permission,
+		ProxyPool, RequestLog, RequestLogContent, Role, RolePermission, RoutingConfig,
+		RuntimeSetting, Tenant, User, UserRole, UserSession []ent.Interceptor
 	}
 )

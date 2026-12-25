@@ -122,18 +122,6 @@ func TestManagementAPIPostgresDataStackRegression(t *testing.T) {
 	client.expectStatus(t, http.MethodPut, "/v0/management/codex-oauth-admission", `{"allowed_clients":["claude_code"]}`, http.StatusOK)
 	client.expectBodyContains(t, http.MethodGet, "/v0/management/codex-oauth-admission", "", http.StatusOK, "claude_code")
 
-	client.expectStatus(t, http.MethodPut, "/v0/management/ccswitch-import-configs", `{"items":[{
-		"id":"cc-route-test",
-		"client-type":"codex",
-		"provider-name":"route-provider",
-		"default-model":"gpt-route-test",
-		"route-path":"/route-test",
-		"endpoint-path":"/v1/responses",
-		"api-key-field":"apiKey"
-	}]}`, http.StatusOK)
-	client.expectBodyContains(t, http.MethodGet, "/v0/management/ccswitch-import-configs", "", http.StatusOK, "cc-route-test")
-	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/ccswitch-import-configs", `{"api_key":"sk-test-postgres-route"}`, http.StatusOK, "cc-route-test")
-
 	insertPostgresManagementUsageFixture(t)
 	logID := client.expectUsageLog(t)
 	client.expectBodyContains(t, http.MethodGet, fmt.Sprintf("/v0/management/usage/logs/%d/content", logID), "", http.StatusOK, "route-input")
@@ -296,8 +284,7 @@ func truncatePostgresManagementTables(t *testing.T, dsn string) {
 			routing_config,
 			runtime_settings,
 			identity_fingerprint_account_policies,
-			identity_fingerprints,
-			ccswitch_import_configs
+			identity_fingerprints
 		RESTART IDENTITY CASCADE
 	`); err != nil {
 		t.Fatalf("truncate postgres management tables: %v", err)
@@ -374,7 +361,7 @@ func postgresSmokeBody(method, routePath string) string {
 	if method == http.MethodGet || method == http.MethodDelete {
 		return ""
 	}
-	if strings.Contains(routePath, "/public/usage") || strings.Contains(routePath, "/public/ccswitch-import-configs") {
+	if strings.Contains(routePath, "/public/usage") {
 		return `{"api_key":"sk-test-postgres-route"}`
 	}
 	if routePath == "/v0/management/usage/import" {

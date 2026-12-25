@@ -219,7 +219,6 @@ curl -sS "$TEST_BASE_URL/<path>/v1beta/models" \
 需要确认这些既有能力没有被破坏：
 
 - API Key 创建、编辑、权限模板选择。
-- ccswitch 导出配置中的 route path 拼接。
 - image-generation 测试入口仍然指向 `/v1/images/generations` 或 `/v1/images/edits`。
 - OpenAI compatibility provider 拉取 `/models` 不受管理端路径展示逻辑影响。
 - `manage/system` 版本信息、API Base、管理端 endpoint 等原有信息正常。

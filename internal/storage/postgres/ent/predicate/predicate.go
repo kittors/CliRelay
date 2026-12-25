@@ -27,9 +27,6 @@ type AuthGroupModelOwnerMapping func(*sql.Selector)
 // AuthSubjectQuotaCycle is the predicate function for authsubjectquotacycle builders.
 type AuthSubjectQuotaCycle func(*sql.Selector)
 
-// CcSwitchImportConfig is the predicate function for ccswitchimportconfig builders.
-type CcSwitchImportConfig func(*sql.Selector)
-
 // IdentityFingerprint is the predicate function for identityfingerprint builders.
 type IdentityFingerprint func(*sql.Selector)
 

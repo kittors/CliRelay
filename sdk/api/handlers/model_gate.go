@@ -9,11 +9,11 @@ import (
 // It returns nil to allow, or the error the caller must surface to the client.
 //
 // The HTTP model-restriction middleware evaluates the same rules (catalog
-// disable toggle, API-key allowed-models, channel-group scope, CC Switch
-// mapping) against the JSON body of a POST. A WebSocket upgrade carries no
-// body: every turn's model arrives later, inside a frame, after the middleware
-// has already run. The middleware therefore publishes its verdict function on
-// the gin context, and frame-driven handlers apply it per turn.
+// disable toggle, API-key allowed-models, channel-group scope) against the JSON
+// body of a POST. A WebSocket upgrade carries no body: every turn's model
+// arrives later, inside a frame, after the middleware has already run. The
+// middleware therefore publishes its verdict function on the gin context, and
+// frame-driven handlers apply it per turn.
 type ModelGate func(model string) *interfaces.ErrorMessage
 
 // ModelGateContextKey is the gin context key the middleware stores a ModelGate under.

@@ -39,7 +39,7 @@ func TestPostgresBootstrapFreshAdminRequiresPassword(t *testing.T) {
 	}
 }
 
-func TestPostgresBootstrapRetiresAppearanceMenu(t *testing.T) {
+func TestPostgresBootstrapRetiresRemovedMenus(t *testing.T) {
 	dsn := os.Getenv("CLIRELAY_POSTGRES_TEST_DSN")
 	if dsn == "" {
 		t.Skip("CLIRELAY_POSTGRES_TEST_DSN is not set")
@@ -58,20 +58,21 @@ func TestPostgresBootstrapRetiresAppearanceMenu(t *testing.T) {
 	if err = service.Bootstrap(ctx, "Bootstrap-Password-123!"); err != nil {
 		t.Fatal(err)
 	}
-	// The row CliRelay#1134 seeded: a deployment that ran that build still has it.
+	// The rows earlier builds seeded: a deployment that ran one still has them.
 	seedRetired := func() {
 		t.Helper()
 		if _, err := db.Exec(`
 			INSERT INTO menus (code,parent_code,menu_type,path,component,label_key,icon,sort_order,system_protected)
-			VALUES ('system.appearance','group.system','menu','/system/appearance','appearance','shell.nav_appearance','palette',30,true)
+			VALUES ('system.appearance','group.system','menu','/system/appearance','appearance','shell.nav_appearance','palette',30,true),
+			       ('access.ccswitch','group.access','menu','/access/ccswitch-import-settings','ccswitch-import-settings','shell.nav_ccswitch_import_settings','arrow-down-to-line',50,true)
 		`); err != nil {
-			t.Fatalf("seed retired appearance menu: %v", err)
+			t.Fatalf("seed retired menus: %v", err)
 		}
 	}
-	appearanceRows := func() int {
+	retiredRows := func() int {
 		t.Helper()
 		var count int
-		if err := db.QueryRow(`SELECT count(*) FROM menus WHERE code = 'system.appearance'`).Scan(&count); err != nil {
+		if err := db.QueryRow(`SELECT count(*) FROM menus WHERE code IN ('system.appearance','access.ccswitch')`).Scan(&count); err != nil {
 			t.Fatal(err)
 		}
 		return count
@@ -79,14 +80,14 @@ func TestPostgresBootstrapRetiresAppearanceMenu(t *testing.T) {
 
 	seedRetired()
 	if err = service.Bootstrap(ctx, ""); err != nil {
-		t.Fatalf("bootstrap over the retired appearance menu: %v", err)
+		t.Fatalf("bootstrap over the retired menus: %v", err)
 	}
-	if got := appearanceRows(); got != 0 {
-		t.Fatalf("system.appearance rows after bootstrap = %d, want 0", got)
+	if got := retiredRows(); got != 0 {
+		t.Fatalf("retired menu rows after bootstrap = %d, want 0", got)
 	}
 
-	// An admin hung a menu under it: deleting would violate the parent_code RESTRICT, and a failed
-	// seed aborts startup, so the row stays and bootstrap still succeeds.
+	// An admin hung a menu under one: deleting would violate the parent_code RESTRICT, and a failed
+	// seed aborts startup, so that row stays and bootstrap still succeeds.
 	seedRetired()
 	if _, err = db.Exec(`
 		INSERT INTO menus (code,parent_code,menu_type,path,component,label_key,sort_order,system_protected)
@@ -97,8 +98,8 @@ func TestPostgresBootstrapRetiresAppearanceMenu(t *testing.T) {
 	if err = service.Bootstrap(ctx, ""); err != nil {
 		t.Fatalf("bootstrap with a child under the retired menu: %v", err)
 	}
-	if got := appearanceRows(); got != 1 {
-		t.Fatalf("system.appearance rows with a child = %d, want 1 (kept)", got)
+	if got := retiredRows(); got != 1 {
+		t.Fatalf("retired menu rows with a child under one = %d, want 1 (kept)", got)
 	}
 	if _, err = db.Exec(`DELETE FROM menus WHERE code IN ('custom.theme-notes','system.appearance')`); err != nil {
 		t.Fatal(err)

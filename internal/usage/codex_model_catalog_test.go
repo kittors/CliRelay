@@ -2,19 +2,13 @@ package usage
 
 import "testing"
 
-func TestBuildCcSwitchCodexModelCatalogUsesRequestModels(t *testing.T) {
-	row := CcSwitchImportConfigRow{
-		ClientType:   "codex",
-		DefaultModel: "gpt-5.5",
-		ModelMappings: []CcSwitchModelMappingRow{
-			{RequestModel: "gpt-5.5", TargetModel: "gpt-5.5", ContextWindow: 272000},
-			{RequestModel: "deepseek-v4-flash", TargetModel: "deepseek-chat"},
-			{RequestModel: "DeepSeek-V4-Flash", TargetModel: "deepseek-chat"},
-			{RequestModel: "deepseek-v4-pro", TargetModel: "deepseek-reasoner"},
-		},
-	}
-
-	catalog := BuildCcSwitchCodexModelCatalog(row)
+func TestBuildCodexModelCatalogDeduplicatesModelsAndFillsDefaults(t *testing.T) {
+	catalog := BuildCodexModelCatalog([]CodexModelCatalogSpec{
+		{Model: "gpt-5.5", ContextWindow: 272000},
+		{Model: "deepseek-v4-flash"},
+		{Model: "DeepSeek-V4-Flash"},
+		{Model: "deepseek-v4-pro"},
+	})
 	if catalog == nil {
 		t.Fatal("catalog = nil, want generated catalog")
 	}
@@ -45,11 +39,11 @@ func TestBuildCcSwitchCodexModelCatalogUsesRequestModels(t *testing.T) {
 	if deepseek.Model != deepseek.Slug {
 		t.Fatalf("model = %q, want same as slug %q", deepseek.Model, deepseek.Slug)
 	}
-	if deepseek.ContextWindow != ccSwitchCodexDefaultContextWindow {
-		t.Fatalf("context_window = %d, want %d", deepseek.ContextWindow, ccSwitchCodexDefaultContextWindow)
+	if deepseek.ContextWindow != codexCatalogDefaultContextWindow {
+		t.Fatalf("context_window = %d, want %d", deepseek.ContextWindow, codexCatalogDefaultContextWindow)
 	}
-	if deepseek.ModelMessages.ContextWindow != ccSwitchCodexDefaultContextWindow {
-		t.Fatalf("model_messages.context_window = %d, want %d", deepseek.ModelMessages.ContextWindow, ccSwitchCodexDefaultContextWindow)
+	if deepseek.ModelMessages.ContextWindow != codexCatalogDefaultContextWindow {
+		t.Fatalf("model_messages.context_window = %d, want %d", deepseek.ModelMessages.ContextWindow, codexCatalogDefaultContextWindow)
 	}
 	if !deepseek.SupportedInAPI || deepseek.Visibility != "list" {
 		t.Fatalf("catalog entry missing visible API flags: %#v", deepseek)
@@ -75,45 +69,27 @@ func TestBuildCcSwitchCodexModelCatalogUsesRequestModels(t *testing.T) {
 	}
 }
 
-func TestBuildCcSwitchCodexModelCatalogSkipsNonCodex(t *testing.T) {
-	row := CcSwitchImportConfigRow{
-		ClientType:   "claude",
-		DefaultModel: "claude-sonnet-4-5",
+func TestBuildCodexModelCatalogUsesGPT56Capabilities(t *testing.T) {
+	catalog := BuildCodexModelCatalog([]CodexModelCatalogSpec{
+		{Model: "gpt-5.6-sol"},
+		{Model: "gpt-5.6-terra", ContextWindow: 400000},
+		{Model: "gpt-5.6-luna", ContextWindow: 2000000},
+		{Model: "gpt-5.6-ultra"},
+	})
+	if catalog == nil || len(catalog.Models) != 4 {
+		t.Fatalf("catalog = %#v, want four GPT-5.6 entries", catalog)
 	}
-
-	if catalog := BuildCcSwitchCodexModelCatalog(row); catalog != nil {
-		t.Fatalf("catalog = %#v, want nil", catalog)
-	}
-}
-
-func TestBuildCcSwitchCodexModelCatalogUsesGPT56Capabilities(t *testing.T) {
-	row := CcSwitchImportConfigRow{
-		ClientType:   "codex",
-		DefaultModel: "gpt-5.6-sol",
-		ModelMappings: []CcSwitchModelMappingRow{
-			{RequestModel: "gpt-5.6-sol", TargetModel: "gpt-5.6-sol"},
-			{RequestModel: "gpt-5.6-terra", TargetModel: "gpt-5.6-terra", ContextWindow: 400000},
-			{RequestModel: "gpt-5.6-luna", TargetModel: "gpt-5.6-luna", ContextWindow: 2000000},
-			{RequestModel: "legacy-sol", TargetModel: "gpt-5.6-sol"},
-			{RequestModel: "gpt-5.6-ultra", TargetModel: "gpt-5.6-sol"},
-		},
-	}
-
-	catalog := BuildCcSwitchCodexModelCatalog(row)
-	if catalog == nil || len(catalog.Models) != 5 {
-		t.Fatalf("catalog = %#v, want five GPT-5.6 entries", catalog)
-	}
-	bySlug := make(map[string]CcSwitchCodexModelCatalogEntry, len(catalog.Models))
+	bySlug := make(map[string]CodexModelCatalogEntry, len(catalog.Models))
 	for _, model := range catalog.Models {
 		bySlug[model.Slug] = model
 	}
 
-	for _, slug := range []string{"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "legacy-sol"} {
+	for _, slug := range []string{"gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"} {
 		entry := bySlug[slug]
 		if entry.MaxContextWindow != 1050000 || entry.ModelMessages.MaxContextWindow != 1050000 {
 			t.Fatalf("%s max context = (%d, %d), want 1050000", slug, entry.MaxContextWindow, entry.ModelMessages.MaxContextWindow)
 		}
-		assertCcSwitchReasoningEfforts(t, slug, entry.SupportedReasoningLevels, []string{"low", "medium", "high", "xhigh", "max", "ultra"})
+		assertReasoningEfforts(t, slug, entry.SupportedReasoningLevels, []string{"low", "medium", "high", "xhigh", "max", "ultra"})
 	}
 	if got := bySlug["gpt-5.6-sol"].ContextWindow; got != 1050000 {
 		t.Fatalf("sol context = %d, want 1050000", got)
@@ -124,15 +100,12 @@ func TestBuildCcSwitchCodexModelCatalogUsesGPT56Capabilities(t *testing.T) {
 	if got := bySlug["gpt-5.6-luna"].ContextWindow; got != 1050000 {
 		t.Fatalf("luna clamped context = %d, want 1050000", got)
 	}
-	if got := bySlug["legacy-sol"].ContextWindow; got != 1050000 {
-		t.Fatalf("target-derived legacy alias context = %d, want 1050000", got)
-	}
 	if got := bySlug["gpt-5.6-ultra"].DefaultReasoningLevel; got != "ultra" {
 		t.Fatalf("ultra alias default reasoning = %q, want ultra", got)
 	}
 }
 
-func assertCcSwitchReasoningEfforts(t *testing.T, label string, got []CcSwitchCodexReasoningLevel, want []string) {
+func assertReasoningEfforts(t *testing.T, label string, got []CodexReasoningLevel, want []string) {
 	t.Helper()
 	if len(got) != len(want) {
 		t.Fatalf("%s reasoning len = %d, want %d: %#v", label, len(got), len(want), got)
@@ -149,7 +122,7 @@ func TestBuildCodexModelCatalogSpeedTiersAndFastGate(t *testing.T) {
 		{
 			Model:                "gpt-upstream-both",
 			AdditionalSpeedTiers: []string{"fast"},
-			ServiceTiers: []CcSwitchCodexServiceTier{
+			ServiceTiers: []CodexServiceTier{
 				{ID: "default", Name: "Standard", Description: "Standard"},
 				{ID: "priority", Name: "Fast", Description: "Fast"},
 			},
@@ -162,7 +135,7 @@ func TestBuildCodexModelCatalogSpeedTiersAndFastGate(t *testing.T) {
 		},
 		{
 			Model: "gpt-upstream-service-only",
-			ServiceTiers: []CcSwitchCodexServiceTier{
+			ServiceTiers: []CodexServiceTier{
 				{ID: "default", Name: "Standard", Description: "Standard"},
 				{ID: "priority", Name: "Fast", Description: "Fast"},
 			},
@@ -171,7 +144,7 @@ func TestBuildCodexModelCatalogSpeedTiersAndFastGate(t *testing.T) {
 		{
 			Model:                "gpt-fast-blocked-no-pass",
 			AdditionalSpeedTiers: []string{"fast"},
-			ServiceTiers: []CcSwitchCodexServiceTier{
+			ServiceTiers: []CodexServiceTier{
 				{ID: "default", Name: "Standard", Description: "Standard"},
 				{ID: "priority", Name: "Fast", Description: "Fast"},
 			},
@@ -185,7 +158,7 @@ func TestBuildCodexModelCatalogSpeedTiersAndFastGate(t *testing.T) {
 	if catalog == nil || len(catalog.Models) != 5 {
 		t.Fatalf("catalog = %#v, want 5 models", catalog)
 	}
-	bySlug := make(map[string]CcSwitchCodexModelCatalogEntry, len(catalog.Models))
+	bySlug := make(map[string]CodexModelCatalogEntry, len(catalog.Models))
 	for _, entry := range catalog.Models {
 		bySlug[entry.Slug] = entry
 	}
@@ -214,18 +187,6 @@ func TestBuildCodexModelCatalogSpeedTiersAndFastGate(t *testing.T) {
 	if len(noTiers.AdditionalSpeedTiers) != 0 || len(noTiers.ServiceTiers) != 0 {
 		t.Fatalf("gpt-no-upstream-tiers tiers = %#v / %#v, want empty", noTiers.AdditionalSpeedTiers, noTiers.ServiceTiers)
 	}
-
-	// Static CC Switch export stays unchanged with empty speed tiers.
-	exported := BuildCcSwitchCodexModelCatalog(CcSwitchImportConfigRow{
-		ClientType:   "codex",
-		DefaultModel: "gpt-upstream-both",
-	})
-	if exported == nil || len(exported.Models) != 1 {
-		t.Fatalf("exported = %#v, want 1 entry", exported)
-	}
-	if len(exported.Models[0].AdditionalSpeedTiers) != 0 || len(exported.Models[0].ServiceTiers) != 0 {
-		t.Fatalf("static export tiers = %#v / %#v, want empty", exported.Models[0].AdditionalSpeedTiers, exported.Models[0].ServiceTiers)
-	}
 }
 
 func TestBuildCodexModelCatalogFiltersInputModalities(t *testing.T) {
@@ -237,7 +198,7 @@ func TestBuildCodexModelCatalogFiltersInputModalities(t *testing.T) {
 	if catalog == nil || len(catalog.Models) != 3 {
 		t.Fatalf("catalog = %#v, want 3 models", catalog)
 	}
-	bySlug := make(map[string]CcSwitchCodexModelCatalogEntry, len(catalog.Models))
+	bySlug := make(map[string]CodexModelCatalogEntry, len(catalog.Models))
 	for _, entry := range catalog.Models {
 		bySlug[entry.Slug] = entry
 	}

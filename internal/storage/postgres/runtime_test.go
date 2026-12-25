@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 56 {
-		t.Fatalf("RuntimeMigrations len = %d, want 56", len(migrations))
+	if len(migrations) != 57 {
+		t.Fatalf("RuntimeMigrations len = %d, want 57", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -224,6 +224,14 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 				t.Fatalf("portal billing migration missing %q", table)
 			}
 		}
+	}
+	// Addresses of the removed CC Switch presets: only routing_config is written,
+	// the presets' own table stays as it was.
+	if got := migrations[56]; got.Version != "202612250001_ccswitch_routes_to_path_routes" ||
+		!strings.Contains(got.SQL, "UPDATE routing_config") {
+		t.Fatalf("ccswitch routes migration = %q: %q", got.Version, got.SQL)
+	} else if strings.Contains(got.SQL, "DROP") || strings.Contains(got.SQL, "DELETE") {
+		t.Fatalf("ccswitch routes migration must not remove anything: %q", got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

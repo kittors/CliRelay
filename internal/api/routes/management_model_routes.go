@@ -28,8 +28,6 @@ func registerManagementModelRoutes(group *gin.RouterGroup, h *managementhandlers
 	group.PUT("/model-openrouter-sync", models.PutOpenRouterModelSync)
 	group.POST("/model-openrouter-sync/run", models.PostOpenRouterModelSyncRun)
 	group.GET("/channel-groups", h.GetChannelGroups)
-	group.GET("/ccswitch-import-configs", h.GetCcSwitchImportConfigs)
-	group.PUT("/ccswitch-import-configs", h.PutCcSwitchImportConfigs)
 	group.GET("/routing-config", h.GetRoutingConfig)
 	group.PUT("/routing-config", h.PutRoutingConfig)
 	group.GET("/routing-config/virtual-models", h.GetRoutingVirtualModels)
