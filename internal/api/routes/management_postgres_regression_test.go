@@ -374,7 +374,7 @@ func postgresSmokeBody(method, routePath string) string {
 	if method == http.MethodGet || method == http.MethodDelete {
 		return ""
 	}
-	if strings.Contains(routePath, "/public/usage") || strings.Contains(routePath, "/public/ccswitch-import-configs") {
+	if strings.Contains(routePath, "/public/usage") || strings.Contains(routePath, "/public/ccswitch-import-configs") || routePath == "/v0/management/public/agentconfig" {
 		return `{"api_key":"sk-test-postgres-route"}`
 	}
 	if routePath == "/v0/management/usage/import" {

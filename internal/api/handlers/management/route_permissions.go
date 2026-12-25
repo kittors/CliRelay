@@ -245,6 +245,11 @@ func permissionForManagementRequest(method, path string) string {
 			return "api_key_profiles.write"
 		}
 		return "api_key_profiles.read"
+	case relative == "/agentconfig":
+		if write {
+			return "api_keys.write"
+		}
+		return "api_keys.read"
 	case strings.HasPrefix(relative, "/api-keys"), strings.HasPrefix(relative, "/api-key-entries"):
 		if write {
 			return "api_keys.write"

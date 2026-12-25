@@ -220,7 +220,7 @@ var zhStrings = map[string]string{
 
 	// ── API Keys ──
 	"keys_title":                    "🔐 API 密钥",
-	"keys_help":                     " [↑↓/jk] 导航 • [a] 添加 • [e] 编辑 • [d] 删除 • [c] 复制 • [r] 刷新",
+	"keys_help":                     " [↑↓/jk] 导航 • [a] 添加 • [e] 编辑 • [d] 删除 • [c] 复制 • [g] AgentConfig • [r] 刷新",
 	"no_keys":                       "  无 API Key，按 [a] 添加",
 	"access_keys":                   "访问 API 密钥",
 	"confirm_delete_key":            "⚠ 确认删除 %s? [y/n]",
@@ -229,6 +229,8 @@ var zhStrings = map[string]string{
 	"key_deleted":                   "已删除 API Key",
 	"copied":                        "✓ 已复制到剪贴板",
 	"copy_failed":                   "✗ 复制失败",
+	"agentconfig_copied":            "✓ 已复制 AgentConfig 链接",
+	"agentconfig_copy_failed":       "✗ 复制 AgentConfig 链接失败",
 	"new_key_prompt":                "  新 API Key: ",
 	"edit_key_prompt":               "  编辑 API Key: ",
 	"enter_add":                     "    Enter: 添加 • Esc: 取消",
@@ -416,7 +418,7 @@ var enStrings = map[string]string{
 
 	// ── API Keys ──
 	"keys_title":                    "🔐 API Keys",
-	"keys_help":                     " [↑↓/jk] Navigate • [a] Add • [e] Edit • [d] Delete • [c] Copy • [r] Refresh",
+	"keys_help":                     " [↑↓/jk] Navigate • [a] Add • [e] Edit • [d] Delete • [c] Copy • [g] AgentConfig • [r] Refresh",
 	"no_keys":                       "  No API Keys. Press [a] to add",
 	"access_keys":                   "Access API Keys",
 	"confirm_delete_key":            "⚠ Delete %s? [y/n]",
@@ -425,6 +427,8 @@ var enStrings = map[string]string{
 	"key_deleted":                   "API Key deleted",
 	"copied":                        "✓ Copied to clipboard",
 	"copy_failed":                   "✗ Copy failed",
+	"agentconfig_copied":            "✓ Copied AgentConfig link",
+	"agentconfig_copy_failed":       "✗ Copy AgentConfig link failed",
 	"new_key_prompt":                "  New Key: ",
 	"edit_key_prompt":               "  Edit Key: ",
 	"enter_add":                     "    Enter: Add • Esc: Cancel",
