@@ -26,8 +26,6 @@ type Tx struct {
 	AuthGroupModelOwnerMapping *AuthGroupModelOwnerMappingClient
 	// AuthSubjectQuotaCycle is the client for interacting with the AuthSubjectQuotaCycle builders.
 	AuthSubjectQuotaCycle *AuthSubjectQuotaCycleClient
-	// CcSwitchImportConfig is the client for interacting with the CcSwitchImportConfig builders.
-	CcSwitchImportConfig *CcSwitchImportConfigClient
 	// IdentityFingerprint is the client for interacting with the IdentityFingerprint builders.
 	IdentityFingerprint *IdentityFingerprintClient
 	// IdentityFingerprintAccountPolicy is the client for interacting with the IdentityFingerprintAccountPolicy builders.
@@ -202,7 +200,6 @@ func (tx *Tx) init() {
 	tx.AuthFileQuotaSnapshotPoint = NewAuthFileQuotaSnapshotPointClient(tx.config)
 	tx.AuthGroupModelOwnerMapping = NewAuthGroupModelOwnerMappingClient(tx.config)
 	tx.AuthSubjectQuotaCycle = NewAuthSubjectQuotaCycleClient(tx.config)
-	tx.CcSwitchImportConfig = NewCcSwitchImportConfigClient(tx.config)
 	tx.IdentityFingerprint = NewIdentityFingerprintClient(tx.config)
 	tx.IdentityFingerprintAccountPolicy = NewIdentityFingerprintAccountPolicyClient(tx.config)
 	tx.ModelConfig = NewModelConfigClient(tx.config)

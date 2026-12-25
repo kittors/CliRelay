@@ -37,21 +37,6 @@ func resolvePathRouteContext(cfg *config.Config, authManager *cliproxyauth.Manag
 	if tenantID == "" {
 		tenantID = identity.SystemTenantID
 	}
-	if row, ok := usage.FindCcSwitchImportConfigByRoutePathForTenant(tenantID, routePath); ok {
-		group := ""
-		if len(row.AllowedChannelGroups) > 0 {
-			group = internalrouting.NormalizeGroupName(row.AllowedChannelGroups[0])
-		}
-		if group == "" {
-			return nil, false
-		}
-		return &internalrouting.PathRouteContext{
-			RoutePath: row.RoutePath,
-			Group:     group,
-			Fallback:  "none",
-			CcSwitch:  ccSwitchRouteContextFromImportConfig(row),
-		}, true
-	}
 	routingConfig := usage.GetRoutingConfigForTenant(tenantID)
 	if routingConfig == nil && tenantID == identity.SystemTenantID && cfg != nil {
 		routingConfig = &cfg.Routing
@@ -78,26 +63,6 @@ func resolvePathRouteContext(cfg *config.Config, authManager *cliproxyauth.Manag
 		}
 	}
 	return nil, false
-}
-
-func ccSwitchRouteContextFromImportConfig(row usage.CcSwitchImportConfigRow) *internalrouting.CcSwitchRouteContext {
-	mappings := make([]internalrouting.CcSwitchModelMapping, 0, len(row.ModelMappings))
-	for _, mapping := range row.ModelMappings {
-		mappings = append(mappings, internalrouting.CcSwitchModelMapping{
-			Role:         strings.TrimSpace(mapping.Role),
-			RequestModel: strings.TrimSpace(mapping.RequestModel),
-			TargetModel:  strings.TrimSpace(mapping.TargetModel),
-		})
-	}
-	return &internalrouting.CcSwitchRouteContext{
-		ConfigID:             strings.TrimSpace(row.ID),
-		ClientType:           strings.ToLower(strings.TrimSpace(row.ClientType)),
-		DefaultModel:         strings.TrimSpace(row.DefaultModel),
-		RoutePath:            row.RoutePath,
-		EndpointPath:         row.EndpointPath,
-		AllowedChannelGroups: append([]string(nil), row.AllowedChannelGroups...),
-		ModelMappings:        mappings,
-	}
 }
 
 type pathRouteResolver func(string, string) (*internalrouting.PathRouteContext, bool)

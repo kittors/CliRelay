@@ -225,7 +225,6 @@ func (h *OpenAIResponsesAPIHandler) ResponsesWebsocket(c *gin.Context) {
 		// request once the connection moves to another credential (classify).
 		transcript.partial = allowIncrementalInputWithPreviousResponseID && gjson.GetBytes(updatedLastRequest, "previous_response_id").Exists()
 		transcript.observeWindow(payload)
-		requestJSON, _, _ = rewriteCcSwitchOpenAIRequestModel(requestJSON, c)
 
 		if prewarmPayloads, ok := responsesWebsocketPrewarmPayloads(requestJSON); ok {
 			for _, prewarmPayload := range prewarmPayloads {

@@ -15,7 +15,6 @@ import (
 	modelconfigsettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/modelconfig"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/modeldiscovery"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
-	internalrouting "github.com/router-for-me/CLIProxyAPI/v6/internal/routing"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers/openai"
@@ -25,15 +24,15 @@ import (
 )
 
 type codexCatalogTestResponse struct {
-	Models []usage.CcSwitchCodexModelCatalogEntry `json:"models"`
+	Models []usage.CodexModelCatalogEntry `json:"models"`
 }
 
 func (s *Server) newTestOpenAIHandler() *openai.OpenAIAPIHandler {
 	return openai.NewOpenAIAPIHandler(s.handlers)
 }
 
-func codexCatalogBySlug(entries []usage.CcSwitchCodexModelCatalogEntry) map[string]usage.CcSwitchCodexModelCatalogEntry {
-	out := make(map[string]usage.CcSwitchCodexModelCatalogEntry, len(entries))
+func codexCatalogBySlug(entries []usage.CodexModelCatalogEntry) map[string]usage.CodexModelCatalogEntry {
+	out := make(map[string]usage.CodexModelCatalogEntry, len(entries))
 	for _, entry := range entries {
 		out[entry.Slug] = entry
 	}
@@ -616,19 +615,16 @@ func TestCodexModelCatalogSanitizesInputModalities(t *testing.T) {
 	}
 }
 
-func TestCodexModelCatalogHidesDisabledPlainAndMappedTargets(t *testing.T) {
+func TestCodexModelCatalogHidesDisabledModels(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	initDisabledModelTestDB(t)
 	modeldiscovery.ResetForTest()
 	t.Cleanup(modeldiscovery.ResetForTest)
 
 	const (
-		authID       = "codex-disabled-auth"
-		modelPlain   = "gpt-codex-plain-disable"
-		modelTarget  = "gpt-codex-mapped-target"
-		modelAlias   = "gpt-codex-mapped-alias"
-		modelKeep    = "gpt-codex-mapped-keep"
-		channelGroup = "team-ccswitch"
+		authID     = "codex-disabled-auth"
+		modelPlain = "gpt-codex-plain-disable"
+		modelKeep  = "gpt-codex-plain-keep"
 	)
 
 	cfg := &proxyconfig.Config{
@@ -636,12 +632,6 @@ func TestCodexModelCatalogHidesDisabledPlainAndMappedTargets(t *testing.T) {
 		AuthDir:   t.TempDir(),
 	}
 	cfg.Routing.IncludeDefaultGroup = true
-	cfg.Routing.ChannelGroups = []proxyconfig.RoutingChannelGroup{
-		{
-			Name:  channelGroup,
-			Match: proxyconfig.ChannelGroupMatch{Channels: []string{"Disable Channel"}},
-		},
-	}
 	cfg.SanitizeRouting()
 
 	manager := auth.NewManager(nil, nil, nil)
@@ -658,15 +648,13 @@ func TestCodexModelCatalogHidesDisabledPlainAndMappedTargets(t *testing.T) {
 	reg := registry.GetGlobalRegistry()
 	reg.RegisterClient(authID, "codex", []*registry.ModelInfo{
 		{ID: modelPlain, Object: "model", OwnedBy: "openai", Type: "codex"},
-		{ID: modelTarget, Object: "model", OwnedBy: "openai", Type: "codex"},
 		{ID: modelKeep, Object: "model", OwnedBy: "openai", Type: "codex"},
 	})
 	t.Cleanup(func() { reg.UnregisterClient(authID) })
 
 	server := NewServer(cfg, manager, sdkaccess.NewManager(), filepath.Join(t.TempDir(), "config.yaml"), WithRequestLoggerFactory(nil))
-	openaiHandler := server.newTestOpenAIHandler()
 
-	// 1. Plain model disabled in panel config disappears and rotates ETag.
+	// A model disabled in panel config disappears and rotates ETag.
 	fetchRoot := func(ifNoneMatch string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/v1/codex/model-catalog", nil)
@@ -706,54 +694,7 @@ func TestCodexModelCatalogHidesDisabledPlainAndMappedTargets(t *testing.T) {
 	if _, ok := codexCatalogBySlug(afterPlainResp.Models)[modelPlain]; ok {
 		t.Fatalf("disabled model %s still present in catalog", modelPlain)
 	}
-
-	// 2. CcSwitch Codex route renaming target -> alias hides alias when target is disabled,
-	// and restores alias when target is re-enabled.
-	routeCtx := &internalrouting.PathRouteContext{
-		RoutePath: "/" + channelGroup,
-		Group:     channelGroup,
-		Fallback:  "none",
-		CcSwitch: &internalrouting.CcSwitchRouteContext{
-			ClientType:   "codex",
-			DefaultModel: modelTarget,
-			ModelMappings: []internalrouting.CcSwitchModelMapping{
-				{RequestModel: modelAlias, TargetModel: modelTarget},
-			},
-		},
-	}
-	ccRouter := gin.New()
-	ccRouter.GET("/v1/codex/model-catalog", func(c *gin.Context) {
-		c.Set("tenantID", identity.SystemTenantID)
-		c.Set(internalrouting.GinPathRouteContextKey, routeCtx)
-		server.codexModelCatalogHandler(openaiHandler)(c)
-	})
-	fetchCC := func() codexCatalogTestResponse {
-		t.Helper()
-		rec := httptest.NewRecorder()
-		ccRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/codex/model-catalog", nil))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("ccswitch catalog status=%d body=%s", rec.Code, rec.Body.String())
-		}
-		var resp codexCatalogTestResponse
-		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-			t.Fatalf("unmarshal ccswitch catalog: %v", err)
-		}
-		return resp
-	}
-
-	if _, ok := codexCatalogBySlug(fetchCC().Models)[modelAlias]; !ok {
-		t.Fatalf("expected alias %s before disabling target", modelAlias)
-	}
-	seedModelConfig(t, modelTarget, false)
-	disabledBySlug := codexCatalogBySlug(fetchCC().Models)
-	if _, ok := disabledBySlug[modelAlias]; ok {
-		t.Fatalf("alias %s remained visible after target %s was disabled", modelAlias, modelTarget)
-	}
-	if _, ok := disabledBySlug[modelKeep]; !ok {
+	if _, ok := codexCatalogBySlug(afterPlainResp.Models)[modelKeep]; !ok {
 		t.Fatalf("enabled model %s disappeared unexpectedly", modelKeep)
-	}
-	seedModelConfig(t, modelTarget, true)
-	if _, ok := codexCatalogBySlug(fetchCC().Models)[modelAlias]; !ok {
-		t.Fatalf("alias %s did not return after target %s was re-enabled", modelAlias, modelTarget)
 	}
 }

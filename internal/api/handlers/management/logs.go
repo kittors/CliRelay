@@ -434,9 +434,6 @@ func errorLogSummaryFromDiagnostic(snapshot diagnostics.Snapshot) errorLogSummar
 	if snapshot.Route != nil {
 		summary.RouteGroup = snapshot.Route.Group
 		summary.RoutePath = snapshot.Route.RoutePath
-		if snapshot.Route.CcSwitch != nil {
-			summary.Model = snapshot.Route.CcSwitch.DefaultModel
-		}
 	}
 	if snapshot.Auth != nil {
 		summary.Provider = snapshot.Auth.Provider

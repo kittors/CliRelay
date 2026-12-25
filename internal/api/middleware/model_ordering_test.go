@@ -181,7 +181,7 @@ func TestModelStageRefreshesSnapshotAfterTotalAdmission(t *testing.T) {
 	})
 	router.Use(QuotaMiddleware())
 	router.Use(func(c *gin.Context) { committed = true; quotaLedger.Settle("between-stages", true, 1, 1); c.Next() })
-	router.Use(ModelPolicyMiddleware(nil))
+	router.Use(ModelPolicyMiddleware())
 	router.POST("/v1/chat/completions", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	rec := postModel(router, "/v1/chat/completions", "claude-opus-4-7")
 	assertRefused(t, rec, "1", "model_quota_exceeded")

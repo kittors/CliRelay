@@ -292,7 +292,7 @@ func permissionForManagementRequest(method, path string) string {
 			return "image_generation.write"
 		}
 		return "image_generation.read"
-	case strings.HasPrefix(relative, "/channel-groups"), strings.HasPrefix(relative, "/routing"), strings.HasPrefix(relative, "/ccswitch"):
+	case strings.HasPrefix(relative, "/channel-groups"), strings.HasPrefix(relative, "/routing"):
 		if write {
 			return "routing.write"
 		}

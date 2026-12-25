@@ -12,7 +12,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/authfilequotasnapshotpoint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/authgroupmodelownermapping"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/authsubjectquotacycle"
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/ccswitchimportconfig"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/identityfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/identityfingerprintaccountpolicy"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/modelconfig"
@@ -240,56 +239,6 @@ func init() {
 	authsubjectquotacycleDescWindowSeconds := authsubjectquotacycleFields[7].Descriptor()
 	// authsubjectquotacycle.DefaultWindowSeconds holds the default value on creation for the window_seconds field.
 	authsubjectquotacycle.DefaultWindowSeconds = authsubjectquotacycleDescWindowSeconds.Default.(int64)
-	ccswitchimportconfigFields := schema.CcSwitchImportConfig{}.Fields()
-	_ = ccswitchimportconfigFields
-	// ccswitchimportconfigDescTenantID is the schema descriptor for tenant_id field.
-	ccswitchimportconfigDescTenantID := ccswitchimportconfigFields[0].Descriptor()
-	// ccswitchimportconfig.DefaultTenantID holds the default value on creation for the tenant_id field.
-	ccswitchimportconfig.DefaultTenantID = ccswitchimportconfigDescTenantID.Default.(string)
-	// ccswitchimportconfigDescProviderName is the schema descriptor for provider_name field.
-	ccswitchimportconfigDescProviderName := ccswitchimportconfigFields[3].Descriptor()
-	// ccswitchimportconfig.DefaultProviderName holds the default value on creation for the provider_name field.
-	ccswitchimportconfig.DefaultProviderName = ccswitchimportconfigDescProviderName.Default.(string)
-	// ccswitchimportconfigDescNote is the schema descriptor for note field.
-	ccswitchimportconfigDescNote := ccswitchimportconfigFields[4].Descriptor()
-	// ccswitchimportconfig.DefaultNote holds the default value on creation for the note field.
-	ccswitchimportconfig.DefaultNote = ccswitchimportconfigDescNote.Default.(string)
-	// ccswitchimportconfigDescDefaultModel is the schema descriptor for default_model field.
-	ccswitchimportconfigDescDefaultModel := ccswitchimportconfigFields[5].Descriptor()
-	// ccswitchimportconfig.DefaultDefaultModel holds the default value on creation for the default_model field.
-	ccswitchimportconfig.DefaultDefaultModel = ccswitchimportconfigDescDefaultModel.Default.(string)
-	// ccswitchimportconfigDescModelMappings is the schema descriptor for model_mappings field.
-	ccswitchimportconfigDescModelMappings := ccswitchimportconfigFields[6].Descriptor()
-	// ccswitchimportconfig.DefaultModelMappings holds the default value on creation for the model_mappings field.
-	ccswitchimportconfig.DefaultModelMappings = ccswitchimportconfigDescModelMappings.Default.(string)
-	// ccswitchimportconfigDescAllowedChannelGroups is the schema descriptor for allowed_channel_groups field.
-	ccswitchimportconfigDescAllowedChannelGroups := ccswitchimportconfigFields[7].Descriptor()
-	// ccswitchimportconfig.DefaultAllowedChannelGroups holds the default value on creation for the allowed_channel_groups field.
-	ccswitchimportconfig.DefaultAllowedChannelGroups = ccswitchimportconfigDescAllowedChannelGroups.Default.(string)
-	// ccswitchimportconfigDescRoutePath is the schema descriptor for route_path field.
-	ccswitchimportconfigDescRoutePath := ccswitchimportconfigFields[8].Descriptor()
-	// ccswitchimportconfig.DefaultRoutePath holds the default value on creation for the route_path field.
-	ccswitchimportconfig.DefaultRoutePath = ccswitchimportconfigDescRoutePath.Default.(string)
-	// ccswitchimportconfigDescEndpointPath is the schema descriptor for endpoint_path field.
-	ccswitchimportconfigDescEndpointPath := ccswitchimportconfigFields[9].Descriptor()
-	// ccswitchimportconfig.DefaultEndpointPath holds the default value on creation for the endpoint_path field.
-	ccswitchimportconfig.DefaultEndpointPath = ccswitchimportconfigDescEndpointPath.Default.(string)
-	// ccswitchimportconfigDescUsageAutoInterval is the schema descriptor for usage_auto_interval field.
-	ccswitchimportconfigDescUsageAutoInterval := ccswitchimportconfigFields[10].Descriptor()
-	// ccswitchimportconfig.DefaultUsageAutoInterval holds the default value on creation for the usage_auto_interval field.
-	ccswitchimportconfig.DefaultUsageAutoInterval = ccswitchimportconfigDescUsageAutoInterval.Default.(int)
-	// ccswitchimportconfigDescAPIKeyField is the schema descriptor for api_key_field field.
-	ccswitchimportconfigDescAPIKeyField := ccswitchimportconfigFields[11].Descriptor()
-	// ccswitchimportconfig.DefaultAPIKeyField holds the default value on creation for the api_key_field field.
-	ccswitchimportconfig.DefaultAPIKeyField = ccswitchimportconfigDescAPIKeyField.Default.(string)
-	// ccswitchimportconfigDescCreatedAt is the schema descriptor for created_at field.
-	ccswitchimportconfigDescCreatedAt := ccswitchimportconfigFields[12].Descriptor()
-	// ccswitchimportconfig.DefaultCreatedAt holds the default value on creation for the created_at field.
-	ccswitchimportconfig.DefaultCreatedAt = ccswitchimportconfigDescCreatedAt.Default.(string)
-	// ccswitchimportconfigDescUpdatedAt is the schema descriptor for updated_at field.
-	ccswitchimportconfigDescUpdatedAt := ccswitchimportconfigFields[13].Descriptor()
-	// ccswitchimportconfig.DefaultUpdatedAt holds the default value on creation for the updated_at field.
-	ccswitchimportconfig.DefaultUpdatedAt = ccswitchimportconfigDescUpdatedAt.Default.(string)
 	identityfingerprintFields := schema.IdentityFingerprint{}.Fields()
 	_ = identityfingerprintFields
 	// identityfingerprintDescTenantID is the schema descriptor for tenant_id field.

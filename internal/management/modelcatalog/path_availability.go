@@ -68,7 +68,7 @@ func (s *Service) PathAvailability(opts ...AvailabilityFilterOptions) map[string
 		},
 	}
 
-	for _, route := range configuredPathRoutes(s.tenantID, routingConfig) {
+	for _, route := range configuredPathRoutes(routingConfig) {
 		capabilities := append(append([]modelPathCapabilityResponse{}, openAIV1Capabilities(route.Path)...), geminiV1BetaCapabilities(route.Path)...)
 		routes = append(routes, modelPathRouteResponse{
 			Label:        route.Label,
@@ -146,10 +146,10 @@ func tenantRoutingConfig(tenantID string, cfg *config.Config) *config.RoutingCon
 	return &config.RoutingConfig{}
 }
 
-func configuredPathRoutes(tenantID string, routingConfig *config.RoutingConfig) []configuredModelPathRoute {
+func configuredPathRoutes(routingConfig *config.RoutingConfig) []configuredModelPathRoute {
 	seen := make(map[string]struct{})
 	out := []configuredModelPathRoute{}
-	appendRoute := func(label, path, group string) {
+	appendRoute := func(path, group string) {
 		path = internalrouting.NormalizeNamespacePath(path)
 		group = internalrouting.NormalizeGroupName(group)
 		if path == "" || group == "" {
@@ -160,11 +160,8 @@ func configuredPathRoutes(tenantID string, routingConfig *config.RoutingConfig) 
 			return
 		}
 		seen[key] = struct{}{}
-		if strings.TrimSpace(label) == "" {
-			label = path
-		}
 		out = append(out, configuredModelPathRoute{
-			Label: strings.TrimSpace(label),
+			Label: path,
 			Path:  path,
 			Group: group,
 		})
@@ -176,13 +173,7 @@ func configuredPathRoutes(tenantID string, routingConfig *config.RoutingConfig) 
 	cfg := &config.Config{Routing: *routingConfig}
 	cfg.SanitizeRouting()
 	for _, route := range cfg.Routing.PathRoutes {
-		appendRoute(route.Path, route.Path, route.Group)
-	}
-	for _, row := range usage.ListCcSwitchImportConfigsForTenant(tenantID) {
-		if row.RoutePath == "" || len(row.AllowedChannelGroups) == 0 {
-			continue
-		}
-		appendRoute(row.ProviderName, row.RoutePath, row.AllowedChannelGroups[0])
+		appendRoute(route.Path, route.Group)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Path < out[j].Path

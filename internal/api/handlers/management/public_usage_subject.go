@@ -27,7 +27,7 @@ func (s publicUsageSubject) logQueryParams(days int) usage.LogQueryParams {
 }
 
 // resolvePublicUsageSubject binds portal requests to the authenticated end user.
-// Raw-secret callers remain supported for CC Switch and legacy public lookup.
+// Raw-secret callers remain supported for public lookup by API key.
 func (h *Handler) resolvePublicUsageSubject(c *gin.Context, apiKey string) (publicUsageSubject, bool) {
 	if token := bearerToken(c); strings.HasPrefix(token, "cpt_") {
 		user, _, ok := h.authenticatePortal(c)

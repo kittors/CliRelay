@@ -3,7 +3,6 @@ package usage
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"math"
 	"os"
 	"strings"
@@ -171,24 +170,4 @@ func normalizeStringSlice(values []string) []string {
 		return []string{}
 	}
 	return result
-}
-
-func decodeJSONStringList(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return []string{}
-	}
-	var values []string
-	if err := json.Unmarshal([]byte(raw), &values); err != nil {
-		return []string{}
-	}
-	return normalizeStringSlice(values)
-}
-
-func mustJSONStringList(values []string) string {
-	normalized := normalizeStringSlice(values)
-	data, err := json.Marshal(normalized)
-	if err != nil {
-		return "[]"
-	}
-	return string(data)
 }

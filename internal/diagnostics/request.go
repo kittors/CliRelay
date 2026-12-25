@@ -82,19 +82,9 @@ type Snapshot struct {
 }
 
 type RouteSnapshot struct {
-	RoutePath string            `json:"route_path,omitempty"`
-	Group     string            `json:"group,omitempty"`
-	Fallback  string            `json:"fallback,omitempty"`
-	CcSwitch  *CcSwitchSnapshot `json:"ccswitch,omitempty"`
-}
-
-type CcSwitchSnapshot struct {
-	ConfigID             string   `json:"config_id,omitempty"`
-	ClientType           string   `json:"client_type,omitempty"`
-	DefaultModel         string   `json:"default_model,omitempty"`
-	RoutePath            string   `json:"route_path,omitempty"`
-	EndpointPath         string   `json:"endpoint_path,omitempty"`
-	AllowedChannelGroups []string `json:"allowed_channel_groups,omitempty"`
+	RoutePath string `json:"route_path,omitempty"`
+	Group     string `json:"group,omitempty"`
+	Fallback  string `json:"fallback,omitempty"`
 }
 
 type AuthSnapshot struct {
@@ -290,16 +280,6 @@ func SetRoute(c *gin.Context, route *internalrouting.PathRouteContext) {
 		RoutePath: strings.TrimSpace(route.RoutePath),
 		Group:     strings.TrimSpace(route.Group),
 		Fallback:  strings.TrimSpace(route.Fallback),
-	}
-	if route.CcSwitch != nil {
-		snapshot.CcSwitch = &CcSwitchSnapshot{
-			ConfigID:             strings.TrimSpace(route.CcSwitch.ConfigID),
-			ClientType:           strings.TrimSpace(route.CcSwitch.ClientType),
-			DefaultModel:         strings.TrimSpace(route.CcSwitch.DefaultModel),
-			RoutePath:            strings.TrimSpace(route.CcSwitch.RoutePath),
-			EndpointPath:         strings.TrimSpace(route.CcSwitch.EndpointPath),
-			AllowedChannelGroups: append([]string(nil), route.CcSwitch.AllowedChannelGroups...),
-		}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -662,11 +642,6 @@ func cloneRoute(in *RouteSnapshot) *RouteSnapshot {
 		return nil
 	}
 	out := *in
-	if in.CcSwitch != nil {
-		cc := *in.CcSwitch
-		cc.AllowedChannelGroups = append([]string(nil), in.CcSwitch.AllowedChannelGroups...)
-		out.CcSwitch = &cc
-	}
 	return &out
 }
 

@@ -87,6 +87,9 @@ func laterRuntimeMigrations() []Migration {
 		// Tenant-scoped portal billing settings, plans, key/account bindings,
 		// subscription expiration entitlements, and order ledger. See billing_migrations.go.
 		{Version: "202611220001_portal_billing", SQL: billingTablesSQL},
+		// Request paths of the removed CC Switch presets, kept as path routes. See
+		// ccswitch_route_migrations.go.
+		{Version: "202612250001_ccswitch_routes_to_path_routes", SQL: ccSwitchRoutesToPathRoutesSQL},
 	}
 }
 

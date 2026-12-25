@@ -314,8 +314,8 @@ func TestGetPublicUsageSummary(t *testing.T) {
 }
 
 // Regression: multi-tenant keys must not be looked up under the system tenant.
-// CC Switch polls this endpoint with the raw API key only; without ResolveAPIKeyTenant
-// the card always shows 0 calls / $0 even when request_logs has real usage.
+// Clients poll this endpoint with the raw API key only; without ResolveAPIKeyTenant
+// they always see 0 calls / $0 even when request_logs has real usage.
 func TestGetPublicUsageSummary_ResolvesBusinessTenant(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setupUsageSummaryTestDB(t)

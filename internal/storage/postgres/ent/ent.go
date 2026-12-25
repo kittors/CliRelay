@@ -19,7 +19,6 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/authfilequotasnapshotpoint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/authgroupmodelownermapping"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/authsubjectquotacycle"
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/ccswitchimportconfig"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/identityfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/identityfingerprintaccountpolicy"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres/ent/modelconfig"
@@ -105,7 +104,6 @@ func checkColumn(t, c string) error {
 			authfilequotasnapshotpoint.Table:       authfilequotasnapshotpoint.ValidColumn,
 			authgroupmodelownermapping.Table:       authgroupmodelownermapping.ValidColumn,
 			authsubjectquotacycle.Table:            authsubjectquotacycle.ValidColumn,
-			ccswitchimportconfig.Table:             ccswitchimportconfig.ValidColumn,
 			identityfingerprint.Table:              identityfingerprint.ValidColumn,
 			identityfingerprintaccountpolicy.Table: identityfingerprintaccountpolicy.ValidColumn,
 			modelconfig.Table:                      modelconfig.ValidColumn,

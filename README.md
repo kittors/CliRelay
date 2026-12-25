@@ -153,16 +153,16 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 | :-- | :-- |
 | <img src="docs/images/readme-showcase/portal-accounts.png" width="100%" alt="Portal accounts with keys, permission profile, quota and spend" /> | <img src="docs/images/readme-showcase/portal-account-permissions.png" width="100%" alt="Reusable permission profiles with channel groups, quotas and system prompts" /> |
 
-| Content moderation | CC Switch config |
-| :-- | :-- |
-| <img src="docs/images/readme-showcase/content-moderation.png" width="100%" alt="Moderation profiles bound to accounts, keys or provider defaults" /> | <img src="docs/images/readme-showcase/cc-switch-config.png" width="100%" alt="CC Switch presets per client with model and channel group" /> |
+| Content moderation |
+| :-- |
+| <img src="docs/images/readme-showcase/content-moderation.png" width="440" alt="Moderation profiles bound to accounts, keys or provider defaults" /> |
 
 - **Add AI account** groups every way in by what you will do — sign in with a browser, enter a device code, or import a credential — and walks through the steps that provider actually has, including which address to copy back and why the landing page does not load.
 - **Credential import** turns a held credential (Claude session key, Codex or Antigravity refresh token, Grok SSO cookie) into an account. It explains where to find each one and what handing it over means, accepts many at once, and retries failed rows on their own.
 - **AI accounts** show each OAuth account with its plan, quota windows, success rate and subscription expiry; **AI providers** hold API-key upstreams with base URL, headers, proxy binding and per-key model lists.
 - **Z.ai Coding Plan quotas** are probed for OpenAI-compatible providers whose base URL is `https://api.z.ai/api/coding/paas/v4` or `https://open.bigmodel.cn/api/coding/paas/v4`. The account-status API reports the plan, remaining five-hour/weekly quota and upstream reset times using the existing server-side refresh schedule. No special provider name is required. Ordinary pay-as-you-go endpoints are not probed.
 - **Portal accounts** own one or more client keys and share a quota; **permission profiles** bundle channel groups, models, limits and an optional system prompt so a new user is set up in one pick.
-- **Content moderation** profiles can be tested against sample text and bound to accounts, keys or a provider default; **CC Switch config** builds one-click import presets for Claude Code and Codex.
+- **Content moderation** profiles can be tested against sample text and bound to accounts, keys or a provider default.
 
 ### Models and routing
 
@@ -290,9 +290,6 @@ curl http://localhost:8317/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{"model": "gpt-5.5", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
-
-> [!TIP]
-> *CC Switch Config* in the panel builds a one-click import link for Claude Code and Codex, with the model mapping and channel group already filled in.
 
 Full client guides: [help.router-for.me](https://help.router-for.me/).
 

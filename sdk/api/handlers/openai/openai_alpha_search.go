@@ -20,7 +20,6 @@ func (h *OpenAIResponsesAPIHandler) AlphaSearch(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, handlers.ErrorResponse{Error: handlers.ErrorDetail{Message: "Alpha Search requires a JSON object with a non-empty model and does not support streaming", Type: "invalid_request_error"}})
 		return
 	}
-	body, _, _ = rewriteCcSwitchOpenAIRequestModel(body, c)
 	c.Header("Content-Type", "application/json")
 	ctx, cancel := h.GetContextWithCancel(h, c, c.Request.Context())
 	resp, headers, errMsg := h.ExecuteWithAuthManager(ctx, h.HandlerType(), gjson.GetBytes(body, "model").String(), body, "alpha/search")

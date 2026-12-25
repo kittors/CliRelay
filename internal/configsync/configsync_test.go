@@ -93,10 +93,10 @@ func TestWriteCollectionRollsBackOnConflictAndOnError(t *testing.T) {
 			return err
 		}
 	}
-	if _, err := WriteCollection(ctx, db, DomainCcSwitch, "", AnyVersion, insert("a")); err != nil {
+	if _, err := WriteCollection(ctx, db, DomainModelOwnerPresets, "", AnyVersion, insert("a")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := WriteCollection(ctx, db, DomainCcSwitch, "", 7, insert("b")); !errors.Is(err, ErrVersionConflict) {
+	if _, err := WriteCollection(ctx, db, DomainModelOwnerPresets, "", 7, insert("b")); !errors.Is(err, ErrVersionConflict) {
 		t.Fatalf("stale write err = %v, want conflict", err)
 	}
 	failing := func(tx *sql.Tx) error {
@@ -105,18 +105,18 @@ func TestWriteCollectionRollsBackOnConflictAndOnError(t *testing.T) {
 		}
 		return errors.New("boom")
 	}
-	if _, err := WriteCollection(ctx, db, DomainCcSwitch, "", AnyVersion, failing); err == nil {
+	if _, err := WriteCollection(ctx, db, DomainModelOwnerPresets, "", AnyVersion, failing); err == nil {
 		t.Fatal("failing write returned nil error")
 	}
 	var count int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("items = %d (%v), want only the committed row", count, err)
 	}
-	if got := CollectionVersion(ctx, db, DomainCcSwitch, ""); got != 1 {
+	if got := CollectionVersion(ctx, db, DomainModelOwnerPresets, ""); got != 1 {
 		t.Fatalf("version after rolled back writes = %d, want 1", got)
 	}
 	events := rec.snapshot()
-	if len(events) != 1 || events[0].Domain != DomainCcSwitch || events[0].Version != 1 || events[0].TenantID != systemTenantID {
+	if len(events) != 1 || events[0].Domain != DomainModelOwnerPresets || events[0].Version != 1 || events[0].TenantID != systemTenantID {
 		t.Fatalf("events = %#v, want exactly the committed write", events)
 	}
 }

@@ -235,41 +235,6 @@ var (
 			},
 		},
 	}
-	// CcswitchImportConfigsColumns holds the columns for the "ccswitch_import_configs" table.
-	CcswitchImportConfigsColumns = []*schema.Column{
-		{Name: "id", Type: field.TypeString},
-		{Name: "tenant_id", Type: field.TypeString, Default: "00000000-0000-0000-0000-000000000001"},
-		{Name: "client_type", Type: field.TypeString},
-		{Name: "provider_name", Type: field.TypeString, Default: ""},
-		{Name: "note", Type: field.TypeString, Default: ""},
-		{Name: "default_model", Type: field.TypeString, Default: ""},
-		{Name: "model_mappings", Type: field.TypeString, Default: "[]"},
-		{Name: "allowed_channel_groups", Type: field.TypeString, Default: "[]"},
-		{Name: "route_path", Type: field.TypeString, Default: ""},
-		{Name: "endpoint_path", Type: field.TypeString, Default: ""},
-		{Name: "usage_auto_interval", Type: field.TypeInt, Default: 30},
-		{Name: "api_key_field", Type: field.TypeString, Default: ""},
-		{Name: "created_at", Type: field.TypeString, Default: ""},
-		{Name: "updated_at", Type: field.TypeString, Default: ""},
-	}
-	// CcswitchImportConfigsTable holds the schema information for the "ccswitch_import_configs" table.
-	CcswitchImportConfigsTable = &schema.Table{
-		Name:       "ccswitch_import_configs",
-		Columns:    CcswitchImportConfigsColumns,
-		PrimaryKey: []*schema.Column{CcswitchImportConfigsColumns[0]},
-		Indexes: []*schema.Index{
-			{
-				Name:    "ccswitchimportconfig_tenant_id_id",
-				Unique:  true,
-				Columns: []*schema.Column{CcswitchImportConfigsColumns[1], CcswitchImportConfigsColumns[0]},
-			},
-			{
-				Name:    "ccswitchimportconfig_tenant_id_route_path",
-				Unique:  true,
-				Columns: []*schema.Column{CcswitchImportConfigsColumns[1], CcswitchImportConfigsColumns[8]},
-			},
-		},
-	}
 	// IdentityFingerprintsColumns holds the columns for the "identity_fingerprints" table.
 	IdentityFingerprintsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -829,7 +794,6 @@ var (
 		AuthFileQuotaSnapshotPointsTable,
 		AuthGroupModelOwnerMappingsTable,
 		AuthSubjectQuotaCyclesTable,
-		CcswitchImportConfigsTable,
 		IdentityFingerprintsTable,
 		IdentityFingerprintAccountPoliciesTable,
 		ModelConfigsTable,
@@ -872,9 +836,6 @@ func init() {
 	}
 	AuthSubjectQuotaCyclesTable.Annotation = &entsql.Annotation{
 		Table: "auth_subject_quota_cycles",
-	}
-	CcswitchImportConfigsTable.Annotation = &entsql.Annotation{
-		Table: "ccswitch_import_configs",
 	}
 	IdentityFingerprintsTable.Annotation = &entsql.Annotation{
 		Table: "identity_fingerprints",
