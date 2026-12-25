@@ -51,10 +51,16 @@ func (s *Service) BuildUpdateCheck(ctx context.Context) (*CheckResponse, error) 
 	}
 	repo := NormalizeGitHubRepository(cfg.AutoUpdate.Repository)
 	frontendRepo := NormalizeGitHubRepository(cfg.RemoteManagement.PanelGitHubRepository)
+	currentUIVersion, currentUICommit, panelRepo := s.currentFrontendState()
+	panelRepoMismatch := panelRepo != "" && !strings.EqualFold(panelRepo, frontendRepo)
 	client := s.githubClient()
 
 	branch, branchErr := s.fetchBranchCommit(ctx, client, repo, channel)
-	frontendBranch, frontendErr := s.fetchBranchCommit(ctx, client, frontendRepo, channel)
+	var frontendBranch BranchCommitInfo
+	var frontendErr error
+	if !panelRepoMismatch {
+		frontendBranch, frontendErr = s.fetchBranchCommit(ctx, client, frontendRepo, channel)
+	}
 
 	release, releaseErr := s.fetchLatestReleaseInfo(ctx, client, repo)
 	releaseNotes := strings.TrimSpace(release.Body)
@@ -64,7 +70,6 @@ func (s *Service) BuildUpdateCheck(ctx context.Context) (*CheckResponse, error) 
 
 	currentVersion := CurrentUpdateDisplayVersion(s.deps.CurrentVersion)
 	currentCommit := strings.TrimSpace(s.deps.CurrentCommit)
-	currentUIVersion, currentUICommit := s.CurrentFrontendState()
 
 	latestVersion := currentVersion
 	latestCommit := currentCommit
@@ -78,14 +83,14 @@ func (s *Service) BuildUpdateCheck(ctx context.Context) (*CheckResponse, error) 
 	latestUIVersion := currentUIVersion
 	latestUICommit := currentUICommit
 	latestUICommitURL := ""
-	if frontendErr == nil {
+	if !panelRepoMismatch && frontendErr == nil {
 		latestUIVersion = LatestFrontendDisplayVersion(channel, frontendBranch.SHA)
 		latestUICommit = strings.TrimSpace(frontendBranch.SHA)
 		latestUICommitURL = strings.TrimSpace(frontendBranch.HTMLURL)
 	}
 
 	backendUpdateAvailable := branchErr == nil && AutoUpdateAvailableFromCommit(currentCommit, branch.SHA)
-	frontendUpdateAvailable := frontendErr == nil && AutoUpdateAvailableFromCommit(currentUICommit, frontendBranch.SHA)
+	frontendUpdateAvailable := !panelRepoMismatch && frontendErr == nil && AutoUpdateAvailableFromCommit(currentUICommit, frontendBranch.SHA)
 	rawUpdateAvailable := backendUpdateAvailable || frontendUpdateAvailable
 
 	dockerPublishReady := true
@@ -130,6 +135,11 @@ func (s *Service) BuildUpdateCheck(ctx context.Context) (*CheckResponse, error) 
 		resp.Message = BuildUpdateCheckWarning(branchErr, frontendErr)
 	} else if !dockerPublishReady {
 		resp.Message = dockerPublishMessage
+	} else if panelRepoMismatch {
+		resp.Message = fmt.Sprintf(
+			"panel repository mismatch: the image uses %s but the configured source is %s. Set remote-management.panel-github-repository to https://github.com/%s to check for panel updates",
+			panelRepo, frontendRepo, panelRepo,
+		)
 	} else if !resp.UpdateAvailable {
 		resp.Message = "already up to date"
 	}
@@ -165,9 +175,15 @@ func (s *Service) BuildCurrentUpdateState(ctx context.Context) *CheckResponse {
 }
 
 func (s *Service) CurrentFrontendState() (string, string) {
+	version, commit, _ := s.currentFrontendState()
+	return version, commit
+}
+
+func (s *Service) currentFrontendState() (string, string, string) {
 	version := s.deps.CurrentFrontendVersion
 	ref := s.deps.CurrentFrontendRef
 	commit := strings.TrimSpace(s.deps.CurrentFrontendCommit)
+	repo := ""
 
 	if meta, ok := managementasset.CurrentPanelMetadata(s.deps.ConfigFilePath); ok {
 		if meta.Version != "" {
@@ -179,9 +195,12 @@ func (s *Service) CurrentFrontendState() (string, string) {
 		if meta.Commit != "" {
 			commit = meta.Commit
 		}
+		if meta.Repository != "" {
+			repo = NormalizeGitHubRepository(meta.Repository)
+		}
 	}
 
-	return CurrentFrontendDisplayVersion(version, ref, commit), strings.TrimSpace(commit)
+	return CurrentFrontendDisplayVersion(version, ref, commit), strings.TrimSpace(commit), repo
 }
 
 func (s *Service) FetchProgress(ctx context.Context) (*ProgressResponse, error) {
