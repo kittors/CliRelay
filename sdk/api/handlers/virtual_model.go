@@ -58,8 +58,9 @@ type VirtualModelMember struct {
 	// request would run a model it named itself.
 	Group string
 	// Model is the model to run, with the request's thinking suffix.
-	Model  string
-	Weight int
+	Model    string
+	Weight   int
+	TextOnly bool
 	// Skip is why the request may not use the member (routetrace.MemberNotAllowed
 	// or MemberDisabled), empty when it may; Detail says what refused it.
 	Skip   string

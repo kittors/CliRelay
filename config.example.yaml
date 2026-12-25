@@ -341,6 +341,16 @@ routing:
   #     # A fixed allow list instead: exact ids, no wildcards. Models the
   #     # upstream adds later are refused until they are listed here.
   #     allowed-models: ["gpt-5.5", "gpt-5.6-sol"]
+  # virtual-models:
+  #   - name: "coding"
+  #     members:
+  #       - group: "text-backend"
+  #         model: "plain-text-model"
+  #         # Skip this member for streaming, token counts, tools, media,
+  #         # or request controls outside the supported text-only subset.
+  #         text-only: true
+  #       - group: "general-backend"
+  #         model: "general-model"
   # path-routes:
   #   - path: "/pro"
   #     group: "pro"

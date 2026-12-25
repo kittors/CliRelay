@@ -54,7 +54,7 @@ func (s *Server) planVirtualModel(scope virtualModelScope, routing *config.Routi
 	disabled := modelconfigsettings.DisabledModelIDsForTenant(scope.tenantID)
 	plan := &handlers.VirtualModelPlan{Name: vm.Name, Weighted: vm.Weighted()}
 	for _, member := range vm.Members {
-		planned := handlers.VirtualModelMember{Group: member.Group, Model: member.Model, Weight: member.Weight}
+		planned := handlers.VirtualModelMember{Group: member.Group, Model: member.Model, Weight: member.Weight, TextOnly: member.TextOnly}
 		if parsed.HasSuffix && !thinking.ParseSuffix(member.Model).HasSuffix {
 			planned.Model = member.Model + "(" + parsed.RawSuffix + ")"
 		}
