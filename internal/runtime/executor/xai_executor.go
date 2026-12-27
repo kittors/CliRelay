@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -27,6 +28,8 @@ const (
 	xaiTokenAuthHeader            = "X-XAI-Token-Auth"
 	xaiTokenAuthValue             = "xai-grok-cli"
 	xaiTokenGenerationAbortPhrase = "internal error during token generation"
+	xaiMinMaxOutputTokens   int64 = 16384
+	xaiMaxMaxOutputTokens   int64 = 128000
 )
 
 func xaiResponsesFailedStatusErr(payload []byte) statusErr {
@@ -156,7 +159,7 @@ func (e *XAIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req 
 			}
 			continue
 		}
-		if gjson.GetBytes(payload, "type").String() != "response.completed" {
+		if !codexResponseFinished(gjson.GetBytes(payload, "type").String()) {
 			continue
 		}
 		payload = mergeCodexResponsesCompletedOutput(payload, pendingOutputItems, pendingOutputKeys)
@@ -333,7 +336,7 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 				if bytes.HasPrefix(line, dataTag) {
 					payload := bytes.TrimSpace(line[len(dataTag):])
 					switch gjson.GetBytes(payload, "type").String() {
-					case "response.completed":
+					case "response.completed", "response.incomplete":
 						completed = true
 						if detail, ok := parseCodexUsage(payload); ok {
 							reporter.publish(execCtx.Context, detail)
@@ -493,6 +496,9 @@ func (e *XAIExecutor) prepareResponsesRequest(ctx context.Context, auth *cliprox
 	sets := map[string][]byte{
 		"stream": util.JSONBool(stream),
 	}
+	if maxOutputTokens, ok := extractXAIMaxOutputTokens(execCtx.OriginalPayload); ok {
+		sets["max_output_tokens"] = []byte(strconv.FormatInt(maxOutputTokens, 10))
+	}
 	if !gjson.GetBytes(body, "instructions").Exists() {
 		sets["instructions"] = util.JSONString(extractSystemMessagesAsInstructions(execCtx.Request.Payload))
 	}
@@ -503,6 +509,37 @@ func (e *XAIExecutor) prepareResponsesRequest(ctx context.Context, auth *cliprox
 		"stream_options",
 	})
 	return execCtx, body, toolNames, nil
+}
+
+func extractXAIMaxOutputTokens(payload []byte) (int64, bool) {
+	if len(payload) == 0 {
+		return 0, false
+	}
+	for _, key := range []string{"max_output_tokens", "max_completion_tokens", "max_tokens"} {
+		node := gjson.GetBytes(payload, key)
+		if !node.Exists() || node.Type != gjson.Number {
+			continue
+		}
+		raw := strings.TrimSpace(node.Raw)
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(raw, "-") && !strings.ContainsAny(raw, ".eE") {
+				return xaiMaxMaxOutputTokens, true
+			}
+			continue
+		}
+		if v <= 0 {
+			continue
+		}
+		if v < xaiMinMaxOutputTokens {
+			return xaiMinMaxOutputTokens, true
+		}
+		if v > xaiMaxMaxOutputTokens {
+			return xaiMaxMaxOutputTokens, true
+		}
+		return v, true
+	}
+	return 0, false
 }
 
 func xaiCreds(auth *cliproxyauth.Auth) (token, baseURL string) {
