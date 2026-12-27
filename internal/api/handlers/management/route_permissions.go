@@ -210,9 +210,9 @@ func permissionForManagementRequest(method, path string) string {
 	// Exact /usage* stats paths only — /usage-statistics-enabled is config.
 	case relative == "/usage" || strings.HasPrefix(relative, "/usage/"):
 		return "monitor.read"
-	// The pool capacity view adds up the same account status the list shows, so it
-	// is read with the same permission.
-	case relative == "/ai-accounts/pool-capacity":
+	// The pool capacity and usage board views add up the same account status the
+	// list shows, so they are read with the same permission.
+	case relative == "/ai-accounts/pool-capacity", relative == "/ai-accounts/usage-board":
 		return "auth_files.read"
 	// AI account status read model: same capability surface as auth-files list.
 	case strings.HasPrefix(relative, "/ai-accounts/status-refresh") && write:

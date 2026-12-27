@@ -622,6 +622,7 @@ func isTenantScopedManagementPath(path string) bool {
 		relative == "/usage/monitor/overview",
 		relative == "/usage/monitor/realtime",
 		relative == "/usage/monitor/in-flight",
+		relative == "/usage/daily-consumers",
 		relative == "/usage/auth-file-group-trend",
 		relative == "/usage/auth-file-trend",
 		relative == "/usage/auth-file-quota-snapshot",
@@ -629,6 +630,7 @@ func isTenantScopedManagementPath(path string) bool {
 		relative == "/quota/clear-status",
 		relative == "/ai-accounts/status",
 		relative == "/ai-accounts/pool-capacity",
+		relative == "/ai-accounts/usage-board",
 		relative == "/ai-accounts/status-refresh",
 		strings.HasPrefix(relative, "/ai-accounts/status-refresh/"):
 		return true

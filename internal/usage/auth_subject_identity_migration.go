@@ -216,6 +216,9 @@ func mergeLegacyAuthSubjectDB(db *sql.DB, legacyID string, identity *AuthSubject
 	if err := mergeLegacySubjectQuotaCyclesTx(tx, legacyID, identity.ID); err != nil {
 		return err
 	}
+	if err := mergeLegacySubjectQuotaDaysTx(tx, legacyID, identity.ID); err != nil {
+		return err
+	}
 	if err := mergeLegacyAccountStatusTx(tx, legacyID, identity.ID); err != nil {
 		return err
 	}
