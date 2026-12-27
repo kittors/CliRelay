@@ -61,6 +61,11 @@ func (h *Handler) PostPublicServiceStatus(c *gin.Context) {
 	response, err := h.serviceStatus(c.Request.Context(), subject.TenantID)
 	if err != nil {
 		log.WithError(err).Warn("service status: could not be computed")
+		// The notice needs none of the figures, and this is when it matters most.
+		if settings, _, loadErr := (store.ServiceStatusSettings{}).Load(c.Request.Context(), subject.TenantID); loadErr == nil && settings.Notice != "" {
+			c.JSON(http.StatusOK, serviceStatusResponse{Notice: settings.Notice, NoticeAt: settings.NoticeAt})
+			return
+		}
 		writeError(c, http.StatusInternalServerError, "service_status_failed", "服务状态暂时无法计算，请稍后重试")
 		return
 	}
@@ -117,6 +122,13 @@ func (h *Handler) computeServiceStatus(ctx context.Context, tenantID string, now
 type serviceStatusSettingsResponse struct {
 	servicestatus.Settings
 	NoticeMaxLength int `json:"notice_max_length"`
+	// NoticeEdits says that notice_base and notice_quiet are understood, so the
+	// panel offers a quiet edit only where it does something.
+	NoticeEdits bool `json:"notice_edits"`
+}
+
+func serviceStatusSettingsView(settings servicestatus.Settings) serviceStatusSettingsResponse {
+	return serviceStatusSettingsResponse{Settings: settings, NoticeMaxLength: servicestatus.MaxNoticeRunes, NoticeEdits: true}
 }
 
 // GetServiceStatusSettings returns what the effective tenant publishes.
@@ -126,7 +138,7 @@ func (h *Handler) GetServiceStatusSettings(c *gin.Context) {
 		writeInternalError(c, "读取服务状态公开设置", err)
 		return
 	}
-	c.JSON(http.StatusOK, serviceStatusSettingsResponse{Settings: settings, NoticeMaxLength: servicestatus.MaxNoticeRunes})
+	c.JSON(http.StatusOK, serviceStatusSettingsView(settings))
 }
 
 // PutServiceStatusSettings changes the fields the body names and keeps the rest.
@@ -144,6 +156,9 @@ func (h *Handler) PutServiceStatusSettings(c *gin.Context) {
 	case errors.Is(err, servicestatus.ErrNoticeTooLong):
 		writeError(c, http.StatusBadRequest, "notice_too_long", "公告不能超过 500 个字")
 		return
+	case errors.Is(err, servicestatus.ErrNoticeChanged):
+		writeError(c, http.StatusConflict, "notice_changed", "公告刚被别人改过，先看看现在的内容再改")
+		return
 	case errors.Is(err, store.ErrServiceStatusNotPersistent):
 		writeError(c, http.StatusServiceUnavailable, "service_status_not_persistent", "没有可用的数据库，设置无法保存")
 		return
@@ -153,5 +168,5 @@ func (h *Handler) PutServiceStatusSettings(c *gin.Context) {
 	}
 	// The other nodes catch up within the cache's lifetime.
 	h.statusCache.forget(tenantID)
-	c.JSON(http.StatusOK, serviceStatusSettingsResponse{Settings: saved, NoticeMaxLength: servicestatus.MaxNoticeRunes})
+	c.JSON(http.StatusOK, serviceStatusSettingsView(saved))
 }
