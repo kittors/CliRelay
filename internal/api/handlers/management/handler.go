@@ -69,6 +69,9 @@ type Handler struct {
 	// poolCache keeps GET /ai-accounts/pool-capacity answers for a few seconds
 	// (see pool_capacity.go).
 	poolCache poolCapacityCache
+	// statusCache does the same for the service status the portal reads (see
+	// service_status.go).
+	statusCache tenantAnswerCache[serviceStatusResponse]
 	// importKinds overrides the credential-import exchanges in tests; nil uses
 	// the package defaults that build real upstream clients.
 	importKinds map[string]credentialImportKind

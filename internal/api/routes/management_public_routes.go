@@ -31,6 +31,8 @@ func registerPublicManagementRoutes(engine *gin.Engine, h *managementhandlers.Ha
 		pub.GET("/usage/chart-data", usageLogs.GetPublicUsageChartData)
 		pub.POST("/usage/chart-data", usageLogs.GetPublicUsageChartData)
 		pub.POST("/usage/summary", h.GetPublicUsageSummary)
+		// How the service is doing, for the tenants that publish it.
+		pub.POST("/service-status", h.PostPublicServiceStatus)
 		registerPublicBillingRoutes(pub, h)
 	}
 }
