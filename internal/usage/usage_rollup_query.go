@@ -476,7 +476,8 @@ func queryRollupModelDistribution(filter rollupFilter) ([]ModelDistributionPoint
 	b.WriteString(`
 		SELECT model,
 			COALESCE(SUM(request_count), 0),
-			COALESCE(SUM(total_tokens), 0)
+			COALESCE(SUM(total_tokens), 0),
+			COALESCE(SUM(cost_total), 0)
 		FROM usage_rollup_buckets
 		WHERE tenant_id = ? AND bucket_kind = ? AND model != ''
 	`)
@@ -505,7 +506,7 @@ func queryRollupModelDistribution(filter rollupFilter) ([]ModelDistributionPoint
 	out := make([]ModelDistributionPoint, 0)
 	for rows.Next() {
 		var p ModelDistributionPoint
-		if err := rows.Scan(&p.Model, &p.Requests, &p.Tokens); err != nil {
+		if err := rows.Scan(&p.Model, &p.Requests, &p.Tokens, &p.Cost); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -530,7 +531,8 @@ func queryRollupAPIKeyDistributionForEndUser(tenantID, endUserID string, days in
 	rows, err := db.Query(`
 		SELECT api_key_id,
 			COALESCE(SUM(request_count), 0),
-			COALESCE(SUM(total_tokens), 0)
+			COALESCE(SUM(total_tokens), 0),
+			COALESCE(SUM(cost_total), 0)
 		FROM usage_rollup_buckets
 		WHERE tenant_id = ?
 		  AND bucket_kind = ?
@@ -549,7 +551,7 @@ func queryRollupAPIKeyDistributionForEndUser(tenantID, endUserID string, days in
 	out := make([]PublicAPIKeyDistributionPoint, 0)
 	for rows.Next() {
 		var point PublicAPIKeyDistributionPoint
-		if err := rows.Scan(&point.APIKeyID, &point.Requests, &point.Tokens); err != nil {
+		if err := rows.Scan(&point.APIKeyID, &point.Requests, &point.Tokens, &point.Cost); err != nil {
 			return nil, fmt.Errorf("usage: public rollup apikey distribution scan: %w", err)
 		}
 		point.APIKeyID = strings.TrimSpace(point.APIKeyID)

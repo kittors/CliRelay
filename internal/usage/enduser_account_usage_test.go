@@ -179,6 +179,16 @@ func TestEndUserAccountUsageAggregatesBusinessTenantKeysAndSurvivesRotate(t *tes
 	if point := distributionByID[keyBID]; point.Name != "Laptop" || point.Requests != 1 || point.Tokens != 2 {
 		t.Fatalf("key B distribution = %+v, want stable-id rollup only and requests/tokens 1/2", point)
 	}
+	if a, b := distributionByID[keyAID].Cost, distributionByID[keyBID].Cost; a <= 0 || b <= 0 || a+b > chart.Stats.TotalCost {
+		t.Fatalf("per-key cost = %v and %v, want both counted and within the account total %v", a, b, chart.Stats.TotalCost)
+	}
+	var modelCost float64
+	for _, point := range chart.ModelDistribution {
+		modelCost += point.Cost
+	}
+	if modelCost != chart.Stats.TotalCost {
+		t.Fatalf("model costs add up to %v, want the account total %v", modelCost, chart.Stats.TotalCost)
+	}
 	if _, exists := distributionByID[otherKeyID]; exists {
 		t.Fatalf("api key distribution included other end user: %+v", chart.APIKeyDistribution)
 	}
