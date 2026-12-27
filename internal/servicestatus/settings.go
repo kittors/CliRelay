@@ -25,6 +25,10 @@ const MaxNoticeRunes = 500
 // ErrNoticeTooLong is returned for a notice over MaxNoticeRunes.
 var ErrNoticeTooLong = errors.New("the notice is longer than 500 characters")
 
+// ErrNoticeChanged is returned when somebody else has replaced the notice since
+// the editor read it.
+var ErrNoticeChanged = errors.New("the notice was changed by somebody else")
+
 // Settings is what a tenant decides to show its portal users. The zero value
 // shows nothing: publishing how the service is doing is the operator's choice.
 type Settings struct {
@@ -35,7 +39,8 @@ type Settings struct {
 	ShowPools bool `json:"show_pools"`
 	// Notice is a message to the users, shown while it is not empty.
 	Notice string `json:"notice"`
-	// NoticeAt is when the notice was last changed.
+	// NoticeAt is when the notice was published. The panel also tells by it which
+	// notice a user has already put away, so a quiet edit keeps it.
 	NoticeAt *time.Time `json:"notice_at,omitempty"`
 }
 
@@ -44,6 +49,12 @@ type Change struct {
 	Enabled   *bool   `json:"enabled"`
 	ShowPools *bool   `json:"show_pools"`
 	Notice    *string `json:"notice"`
+	// NoticeBase is the notice the editor started from. Two people may write one
+	// at the same time, and the second must not replace the first unseen.
+	NoticeBase *string `json:"notice_base"`
+	// NoticeQuiet is for a corrected typo: who has put the notice away is not
+	// shown it again.
+	NoticeQuiet bool `json:"notice_quiet"`
 }
 
 // Apply returns s with the change made at now.
@@ -60,8 +71,16 @@ func (s Settings) Apply(change Change, now time.Time) (Settings, error) {
 			return Settings{}, ErrNoticeTooLong
 		}
 		if notice != s.Notice {
+			if change.NoticeBase != nil && strings.TrimSpace(*change.NoticeBase) != s.Notice {
+				return Settings{}, ErrNoticeChanged
+			}
+			published := s.NoticeAt
 			s.Notice, s.NoticeAt = notice, nil
-			if notice != "" {
+			switch {
+			case notice == "":
+			case change.NoticeQuiet && published != nil:
+				s.NoticeAt = published
+			default:
 				at := now.UTC().Truncate(time.Second)
 				s.NoticeAt = &at
 			}
