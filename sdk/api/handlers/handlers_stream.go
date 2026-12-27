@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/loopdetect"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
@@ -351,6 +352,9 @@ func sendStreamData(ctx context.Context, dataChan chan<- []byte, chunk []byte) b
 }
 
 func bootstrapEligibleStreamErr(err error) bool {
+	if coreauth.IsRequestFault(err) {
+		return false
+	}
 	status := statusFromError(err)
 	if status == 0 {
 		return true

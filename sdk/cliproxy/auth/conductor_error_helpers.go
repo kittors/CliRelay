@@ -169,16 +169,18 @@ func isRequestInvalidError(err error) bool {
 	if rfe, ok := errors.AsType[cliproxyexecutor.RequestFaultError](err); ok && rfe != nil && rfe.IsRequestFault() {
 		return true
 	}
+
+	var authErr *Error
+	if errors.As(err, &authErr) && authErr != nil && authErr.localRequestFault {
+		return true
+	}
+
 	status := statusCodeFromError(err)
 	if status != http.StatusBadRequest {
 		return false
 	}
 
-	var authErr *Error
-	if errors.As(err, &authErr) && authErr != nil {
-		if authErr.localRequestFault {
-			return true
-		}
+	if authErr != nil {
 		if isInvalidRequestSignal(authErr.Code) || isInvalidRequestSignal(authErr.Message) {
 			return true
 		}

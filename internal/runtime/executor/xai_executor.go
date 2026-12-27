@@ -23,10 +23,19 @@ import (
 )
 
 const (
-	xaiUsingAPIAttr    = "using_api"
-	xaiTokenAuthHeader = "X-XAI-Token-Auth"
-	xaiTokenAuthValue  = "xai-grok-cli"
+	xaiUsingAPIAttr               = "using_api"
+	xaiTokenAuthHeader            = "X-XAI-Token-Auth"
+	xaiTokenAuthValue             = "xai-grok-cli"
+	xaiTokenGenerationAbortPhrase = "internal error during token generation"
 )
+
+func xaiResponsesFailedStatusErr(payload []byte) statusErr {
+	err := codexResponsesFailedStatusErr(payload)
+	if strings.Contains(strings.ToLower(err.msg), xaiTokenGenerationAbortPhrase) {
+		err.requestFault = true
+	}
+	return err
+}
 
 // XAIExecutor executes Grok requests through xAI's Responses API.
 type XAIExecutor struct {
@@ -136,7 +145,7 @@ func (e *XAIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req 
 		payload, _ := toolNames.restoreEvent(bytes.TrimSpace(line[len(dataTag):]))
 		switch gjson.GetBytes(payload, "type").String() {
 		case "response.failed", "error":
-			streamErr = codexResponsesFailedStatusErr(payload)
+			streamErr = xaiResponsesFailedStatusErr(payload)
 			continue
 		}
 		if item, key, ok := extractCodexResponsesOutputItemDone(payload); ok {
@@ -256,7 +265,7 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 							reporter.publish(execCtx.Context, detail)
 						}
 					case "response.failed", "error":
-						terminalErr = codexResponsesFailedStatusErr(payload)
+						terminalErr = xaiResponsesFailedStatusErr(payload)
 					}
 				}
 				var responseFrame bytes.Buffer
@@ -330,7 +339,7 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 							reporter.publish(execCtx.Context, detail)
 						}
 					case "response.failed", "error":
-						terminalErr = codexResponsesFailedStatusErr(payload)
+						terminalErr = xaiResponsesFailedStatusErr(payload)
 					}
 				}
 
