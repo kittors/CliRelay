@@ -2,6 +2,7 @@ package executor_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,12 +14,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/usagelogs"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/runtime/executor"
 	_ "github.com/router-for-me/CLIProxyAPI/v6/internal/translator"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers/openai"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/routetrace"
 )
 
 type recordingResultHook struct {
@@ -575,6 +578,114 @@ func TestBootstrapFailoverDistinguishesExplicitRequestFaultFromOtherRefusals(t *
 		}
 		if !strings.Contains(strings.ToLower(body), "internal error during token generation") {
 			t.Fatalf("expected token generation abort error in response, status=%d body=%q", resp.StatusCode, body)
+		}
+	})
+}
+
+func TestXAITokenGenerationAbortRouteTraceReason(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	runCase := func(t *testing.T, authID string, modelID string, serve func(http.ResponseWriter, *http.Request)) (routetrace.Step, usagelogs.PublicRouteAttempt, *coreauth.Auth) {
+		t.Helper()
+		upstream := httptest.NewServer(http.HandlerFunc(serve))
+		t.Cleanup(upstream.Close)
+
+		manager := coreauth.NewManager(nil, nil, nil)
+		manager.RegisterExecutor(executor.NewXAIExecutor(&config.Config{}))
+		auth := &coreauth.Auth{
+			ID:       authID,
+			Provider: "xai",
+			Status:   coreauth.StatusActive,
+			Attributes: map[string]string{
+				"api_key":   "fixture-" + authID,
+				"base_url":  upstream.URL,
+				"using_api": "true",
+			},
+		}
+		if _, err := manager.Register(context.Background(), auth); err != nil {
+			t.Fatal(err)
+		}
+		registry.GetGlobalRegistry().RegisterClient(auth.ID, "xai", []*registry.ModelInfo{{ID: modelID, Object: "model", OwnedBy: "xai"}})
+		t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
+
+		rec := routetrace.New()
+		handler := openai.NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(&config.SDKConfig{}, manager))
+		router := gin.New()
+		router.Use(func(c *gin.Context) {
+			c.Request = c.Request.WithContext(routetrace.WithRecorder(c.Request.Context(), rec))
+			c.Next()
+		})
+		router.POST("/v1/chat/completions", handler.ChatCompletions)
+		downstream := httptest.NewServer(router)
+		t.Cleanup(downstream.Close)
+
+		client := &http.Client{Timeout: 5 * time.Second}
+		reqBody := `{"model":"` + modelID + `","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+		resp, err := client.Post(downstream.URL+"/v1/chat/completions", "application/json", strings.NewReader(reqBody))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		snap := rec.Snapshot()
+		var attempt routetrace.Step
+		found := false
+		for _, step := range snap.Steps {
+			if step.Kind == routetrace.KindAttempt && step.Outcome == routetrace.OutcomeFailed {
+				attempt = step
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("expected failed attempt in route trace, got %+v", snap.Steps)
+		}
+		detail, err := json.Marshal(map[string]any{"diagnostic": map[string]any{"route_trace": snap}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		summary := usagelogs.BuildPublicRouteSummary(1, string(detail))
+		if len(summary.Attempts) != 1 {
+			t.Fatalf("expected 1 public route attempt, got %+v", summary.Attempts)
+		}
+		stored, ok := manager.GetByID(auth.ID)
+		if !ok {
+			t.Fatalf("missing auth %s", auth.ID)
+		}
+		return attempt, summary.Attempts[0], stored
+	}
+
+	t.Run("1.1 grok token generation abort records upstream_error and does not cooldown", func(t *testing.T) {
+		attempt, publicAttempt, stored := runCase(t, "xai-trace-abort", "grok-4-trace-abort", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_trace_abort\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"Internal error during token generation\"}}}\n\n")
+		})
+		if attempt.Cause != coreauth.CooldownReasonUpstreamError {
+			t.Fatalf("attempt.Cause = %q, want %q (status=%d)", attempt.Cause, coreauth.CooldownReasonUpstreamError, attempt.Status)
+		}
+		if publicAttempt.Reason != "upstream_error" {
+			t.Fatalf("publicAttempt.Reason = %q, want %q (status=%d)", publicAttempt.Reason, "upstream_error", publicAttempt.Status)
+		}
+		if stored.Unavailable || !stored.NextRetryAfter.IsZero() {
+			t.Fatalf("account unexpectedly cooled down: unavailable=%v nextRetry=%v", stored.Unavailable, stored.NextRetryAfter)
+		}
+	})
+
+	t.Run("1.2 genuine 400 client request error still records invalid_request", func(t *testing.T) {
+		attempt, publicAttempt, _ := runCase(t, "xai-trace-bad-request", "grok-4-trace-400", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","code":"invalid_request_error","message":"messages: invalid field"}}`)
+		})
+		if attempt.Cause != routetrace.CauseRequestInvalid {
+			t.Fatalf("attempt.Cause = %q, want %q (status=%d)", attempt.Cause, routetrace.CauseRequestInvalid, attempt.Status)
+		}
+		if publicAttempt.Reason != "invalid_request" {
+			t.Fatalf("publicAttempt.Reason = %q, want %q (status=%d)", publicAttempt.Reason, "invalid_request", publicAttempt.Status)
 		}
 	})
 }
