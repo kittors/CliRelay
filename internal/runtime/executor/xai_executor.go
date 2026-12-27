@@ -606,6 +606,17 @@ func applyXAIChatHeadersForRequest(r *http.Request, cfg *config.Config, auth *cl
 		r.Header.Set("X-Grok-Client-Version", config.DefaultXAIFingerprintClientVersion)
 	}
 	applyXAICLIProtocolDefaults(r.Header, auth, modelOverride, sessionSeed)
+	if stream && isXAIResponsesRequestPath(r) {
+		applyXAICLIRepetitionGuardHeaders(r.Header, identityFingerprintHeadersFromContext(r.Context()))
+	}
+}
+
+func isXAIResponsesRequestPath(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	p := strings.TrimRight(strings.TrimSpace(r.URL.Path), "/")
+	return strings.HasSuffix(p, "/responses")
 }
 
 func xaiMetadataString(meta map[string]any, key string) string {

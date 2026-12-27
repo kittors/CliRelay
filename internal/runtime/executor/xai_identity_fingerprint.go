@@ -15,6 +15,17 @@ import (
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
+// Repetition guard headers sent by xai-org/grok-build
+// (crates/codegen/xai-grok-sampler/src/client.rs,
+// xai-grok-sampling-types/src/doom_loop.rs) on streaming /responses requests
+// to cli-chat-proxy.grok.com so upstream cuts doom loops early.
+const (
+	xaiDoomLoopCheckHeader         = "X-Grok-Doom-Loop-Check"
+	xaiDoomLoopCheckDefault        = "1024"
+	xaiExactRepetitionCheckHeader  = "X-Grok-Exact-Repetition-Check"
+	xaiExactRepetitionCheckDefault = "64"
+)
+
 // xaiCLIHeaderOrder mirrors the header emission order of xai-org/grok-build
 // (reqwest 0.12 + hyper/h2) on cli-chat-proxy.grok.com requests.
 var xaiCLIHeaderOrder = []string{
@@ -36,6 +47,8 @@ var xaiCLIHeaderOrder = []string{
 	"x-grok-turn-idx",
 	"x-grok-transient-retry",
 	"x-grok-deployment-id",
+	"x-grok-doom-loop-check",
+	"x-grok-exact-repetition-check",
 	"x-userid",
 	"traceparent",
 	"user-agent",
@@ -154,6 +167,25 @@ func applyXAICLIProtocolDefaults(headers http.Header, auth *cliproxyauth.Auth, m
 	if strings.TrimSpace(headers.Get("Traceparent")) == "" {
 		headers.Set("Traceparent", newW3CTraceparent())
 	}
+}
+
+func applyXAICLIRepetitionGuardHeaders(headers, inbound http.Header) {
+	if headers == nil {
+		return
+	}
+	setGuardHeader := func(key, defaultValue string) {
+		if inbound != nil {
+			if value := strings.TrimSpace(inbound.Get(key)); value != "" {
+				headers.Set(key, value)
+				return
+			}
+		}
+		if strings.TrimSpace(headers.Get(key)) == "" {
+			headers.Set(key, defaultValue)
+		}
+	}
+	setGuardHeader(xaiDoomLoopCheckHeader, xaiDoomLoopCheckDefault)
+	setGuardHeader(xaiExactRepetitionCheckHeader, xaiExactRepetitionCheckDefault)
 }
 
 // deriveXAIAgentID produces an account-stable machine/agent UUIDv5 so a single
