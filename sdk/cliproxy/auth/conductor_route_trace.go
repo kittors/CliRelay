@@ -3,10 +3,12 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sort"
 	"strings"
 	"time"
 
+	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/routetrace"
 )
 
@@ -93,7 +95,14 @@ func failureCause(err error) string {
 		return routetrace.CauseUpstreamContentRefusal
 	case isUpstreamSafetyBlockError(err):
 		return CooldownReasonSafetyBlock
-	case isRequestInvalidError(err), isDeadFileReferenceError(err):
+	case isDeadFileReferenceError(err):
+		return routetrace.CauseRequestInvalid
+	// A 5xx error explicitly marked as a request fault (such as xAI's token
+	// generation abort) stays non-retryable without cooldown, but is still an
+	// upstream failure rather than a malformed client request.
+	case isServerStatusRequestFault(err):
+		return CooldownReasonUpstreamError
+	case isRequestInvalidError(err):
 		return routetrace.CauseRequestInvalid
 	case isContentPolicyViolation(err):
 		return routetrace.CauseContentPolicy
@@ -115,6 +124,18 @@ func failureCause(err error) string {
 		return routetrace.CauseNetwork
 	}
 	return ""
+}
+
+func isServerStatusRequestFault(err error) bool {
+	status := statusCodeFromError(err)
+	if status < http.StatusInternalServerError || status > 599 {
+		return false
+	}
+	if rfe, ok := errors.AsType[cliproxyexecutor.RequestFaultError](err); ok && rfe != nil && rfe.IsRequestFault() {
+		return true
+	}
+	var authErr *Error
+	return errors.As(err, &authErr) && authErr != nil && authErr.localRequestFault
 }
 
 // accountBlockAfter reads what the account of a finished attempt is left in,

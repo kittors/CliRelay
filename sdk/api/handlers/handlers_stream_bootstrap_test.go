@@ -937,3 +937,33 @@ func TestExecuteStreamWithAuthManager_RejectsOpenAIResponsesStreamWithoutComplet
 		t.Fatalf("incomplete responses stream must not set model retry cooldown, got %v", state.NextRetryAfter)
 	}
 }
+
+type stubBootstrapStreamErr struct {
+	code         int
+	msg          string
+	requestFault bool
+}
+
+func (e stubBootstrapStreamErr) Error() string        { return e.msg }
+func (e stubBootstrapStreamErr) StatusCode() int      { return e.code }
+func (e stubBootstrapStreamErr) IsRequestFault() bool { return e.requestFault }
+
+func TestBootstrapEligibleStreamErrOnlyBlocksExplicitRequestFault(t *testing.T) {
+	explicitFault := stubBootstrapStreamErr{
+		code:         http.StatusBadGateway,
+		msg:          `{"type":"response.failed","response":{"error":{"code":"server_error","message":"Internal error during token generation"}}}`,
+		requestFault: true,
+	}
+	if bootstrapEligibleStreamErr(explicitFault) {
+		t.Fatalf("explicit RequestFaultError must not be eligible for bootstrap failover")
+	}
+
+	unmarkedCyberPolicy502 := stubBootstrapStreamErr{
+		code:         http.StatusBadGateway,
+		msg:          `{"type":"response.failed","response":{"error":{"code":"cyber_policy","message":"flagged"}}}`,
+		requestFault: false,
+	}
+	if !bootstrapEligibleStreamErr(unmarkedCyberPolicy502) {
+		t.Fatalf("unmarked 502 cyber_policy must remain eligible for bootstrap failover")
+	}
+}
