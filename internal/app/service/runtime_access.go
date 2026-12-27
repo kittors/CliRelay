@@ -165,4 +165,5 @@ func ApplyDBBackedRuntimeSettings(cfg *config.Config, configPath string) {
 	// Startup does this in MigrateAPIKeysFromConfig. Without it a key written
 	// into config.yaml after startup served as a key of this node alone.
 	internalusage.DropYAMLAPIKeysWhenStored(cfg, configPath)
+	internalusage.SetOpenRouterProxyURL(cfg.ProxyURL)
 }

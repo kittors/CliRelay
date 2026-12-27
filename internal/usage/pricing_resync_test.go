@@ -15,8 +15,8 @@ const resyncTenant = "00000000-0000-0000-0000-0000000000bb"
 func initPricingResyncTestDB(t *testing.T) {
 	t.Helper()
 	initTestUsageDB(t, config.RequestLogStorageConfig{})
-	resetModelCatalogAutofillListForTest()
-	t.Cleanup(resetModelCatalogAutofillListForTest)
+	ResetOpenRouterModelListForTest()
+	t.Cleanup(ResetOpenRouterModelListForTest)
 }
 
 func priceModel(t *testing.T, tenantID, model string, in, out, cached float64) {

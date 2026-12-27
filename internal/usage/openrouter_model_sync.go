@@ -8,15 +8,33 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	log "github.com/sirupsen/logrus"
 )
 
 const openRouterModelSource = "openrouter"
-const defaultOpenRouterModelsURL = "https://openrouter.ai/api/v1/models?output_modalities=all"
 const defaultOpenRouterModelSyncIntervalMinutes = 24 * 60
 const minOpenRouterModelSyncIntervalMinutes = 60
+const openRouterModelSyncRetry = 15 * time.Minute
+const openRouterFetchTimeout = 30 * time.Second
+
+var openRouterModelsURL = "https://openrouter.ai/api/v1/models?output_modalities=all"
+
+var openRouterProxy atomic.Value // string
+
+// SetOpenRouterProxyURL sets the global proxy the model list is fetched through.
+func SetOpenRouterProxyURL(proxyURL string) {
+	openRouterProxy.Store(strings.TrimSpace(proxyURL))
+}
+
+func openRouterProxyURL() string {
+	proxyURL, _ := openRouterProxy.Load().(string)
+	return proxyURL
+}
 
 type OpenRouterRemotePricing struct {
 	Prompt          string `json:"prompt"`
@@ -77,6 +95,8 @@ type OpenRouterModelSyncState struct {
 	LastSkipped     int    `json:"last_skipped"`
 	UpdatedAt       string `json:"updated_at"`
 	Running         bool   `json:"running"`
+	// PriceRefresh is filled in for the panel only.
+	PriceRefresh *ModelPriceRefreshState `json:"price_refresh,omitempty"`
 }
 
 type openRouterModelsResponse struct {
@@ -343,14 +363,28 @@ func fetchOpenRouterModels(ctx context.Context) ([]OpenRouterRemoteModel, error)
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, defaultOpenRouterModelsURL, nil)
+	// Upstream traffic uses the global proxy, and where OpenRouter is only
+	// reachable that way a direct request never succeeds. A broken proxy must not
+	// stop the prices either, so the direct route stays as the second try.
+	if proxyURL := openRouterProxyURL(); proxyURL != "" {
+		client := util.SetProxy(&config.SDKConfig{ProxyURL: proxyURL}, &http.Client{Timeout: openRouterFetchTimeout})
+		models, err := requestOpenRouterModels(ctx, client)
+		if err == nil || ctx.Err() != nil {
+			return models, err
+		}
+		log.Warnf("usage: fetch OpenRouter models through the global proxy: %v; trying directly", err)
+	}
+	return requestOpenRouterModels(ctx, &http.Client{Timeout: openRouterFetchTimeout})
+}
+
+func requestOpenRouterModels(ctx context.Context, client *http.Client) ([]OpenRouterRemoteModel, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, openRouterModelsURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "CliRelay OpenRouter model sync")
 
-	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -467,5 +501,10 @@ func isOpenRouterModelSyncDue(state OpenRouterModelSyncState, now time.Time) boo
 	if err != nil {
 		return true
 	}
-	return now.Sub(lastSync) >= time.Duration(normalizeOpenRouterModelSyncInterval(state.IntervalMinutes))*time.Minute
+	interval := time.Duration(normalizeOpenRouterModelSyncInterval(state.IntervalMinutes)) * time.Minute
+	if state.LastError != "" {
+		// One failed run used to cost the whole interval, a day by default.
+		interval = min(interval, openRouterModelSyncRetry)
+	}
+	return now.Sub(lastSync) >= interval
 }

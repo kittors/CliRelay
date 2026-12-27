@@ -26,6 +26,10 @@ func openRouterApplyModelSyncValues(row *ModelConfigRow, model OpenRouterRemoteM
 	if row == nil {
 		return
 	}
+	if row.PriceLocked {
+		// An operator set this price: take everything else from the listing.
+		defer restoreModelPricing(row, *row)
+	}
 	if openRouterApplyImageGenerationSemantics(row, model) {
 		openRouterApplyModelMetadata(row, model)
 		return
@@ -50,6 +54,16 @@ func openRouterApplyModelSyncValues(row *ModelConfigRow, model OpenRouterRemoteM
 		row.OutputModalities = outputModalities
 	}
 	openRouterApplyModelMetadata(row, model)
+}
+
+func restoreModelPricing(row *ModelConfigRow, priced ModelConfigRow) {
+	row.PricingMode = priced.PricingMode
+	row.InputPricePerMillion = priced.InputPricePerMillion
+	row.OutputPricePerMillion = priced.OutputPricePerMillion
+	row.CachedPricePerMillion = priced.CachedPricePerMillion
+	row.CacheReadPricePerMillion = priced.CacheReadPricePerMillion
+	row.CacheWritePricePerMillion = priced.CacheWritePricePerMillion
+	row.PricePerCall = priced.PricePerCall
 }
 
 func openRouterApplyModelMetadata(row *ModelConfigRow, model OpenRouterRemoteModel) {

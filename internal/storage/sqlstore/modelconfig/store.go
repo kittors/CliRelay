@@ -35,8 +35,11 @@ type ModelConfigRow struct {
 	CacheReadPricePerMillion  float64  `json:"cache_read_price_per_million,omitempty"`
 	CacheWritePricePerMillion float64  `json:"cache_write_price_per_million,omitempty"`
 	PricePerCall              float64  `json:"price_per_call"`
-	Source                    string   `json:"source"`
-	UpdatedAt                 string   `json:"updated_at"`
+	// PriceLocked marks a price an operator set. The OpenRouter sync and the
+	// price refresh leave such a price alone.
+	PriceLocked bool   `json:"price_locked"`
+	Source      string `json:"source"`
+	UpdatedAt   string `json:"updated_at"`
 }
 
 type ModelOwnerPresetRow struct {
@@ -69,6 +72,7 @@ CREATE TABLE IF NOT EXISTS model_configs (
   cache_read_price_per_million   REAL NOT NULL DEFAULT 0,
   cache_write_price_per_million  REAL NOT NULL DEFAULT 0,
   price_per_call                 REAL NOT NULL DEFAULT 0,
+  price_locked                  INTEGER NOT NULL DEFAULT 0,
   source                        TEXT NOT NULL DEFAULT 'user',
   updated_at                    DATETIME NOT NULL,
   PRIMARY KEY (tenant_id, model_id)
@@ -109,6 +113,10 @@ CREATE TABLE IF NOT EXISTS model_openrouter_sync_state (
   last_added       INTEGER NOT NULL DEFAULT 0,
   last_updated     INTEGER NOT NULL DEFAULT 0,
   last_skipped     INTEGER NOT NULL DEFAULT 0,
+  price_refresh_enabled INTEGER NOT NULL DEFAULT 1,
+  price_checked_at TEXT NOT NULL DEFAULT '',
+  price_error      TEXT NOT NULL DEFAULT '',
+  price_changes    TEXT NOT NULL DEFAULT '',
   updated_at       DATETIME NOT NULL,
   PRIMARY KEY (tenant_id, id)
 );
@@ -249,7 +257,7 @@ func (s Store) ListModelConfigs() []ModelConfigRow {
 	if s.db == nil {
 		return nil
 	}
-	rows, err := s.db.Query(`SELECT model_id, owned_by, display_name, description, enabled, input_modalities, output_modalities, context_length, max_completion_tokens, supported_parameters, reasoning, knowledge_cutoff, pricing_mode, input_price_per_million, output_price_per_million, cached_price_per_million, cache_read_price_per_million, cache_write_price_per_million, price_per_call, source, updated_at FROM model_configs WHERE tenant_id = ? ORDER BY lower(model_id)`, s.tenantID)
+	rows, err := s.db.Query(`SELECT model_id, owned_by, display_name, description, enabled, input_modalities, output_modalities, context_length, max_completion_tokens, supported_parameters, reasoning, knowledge_cutoff, pricing_mode, input_price_per_million, output_price_per_million, cached_price_per_million, cache_read_price_per_million, cache_write_price_per_million, price_per_call, price_locked, source, updated_at FROM model_configs WHERE tenant_id = ? ORDER BY lower(model_id)`, s.tenantID)
 	if err != nil {
 		log.Errorf("sqlite/modelconfig: list tenant model configs: %v", err)
 		return nil
@@ -269,7 +277,7 @@ func (s Store) GetModelConfig(modelID string) (ModelConfigRow, bool) {
 	if s.db == nil {
 		return ModelConfigRow{}, false
 	}
-	return scanModelConfigRow(s.db.QueryRow(`SELECT model_id, owned_by, display_name, description, enabled, input_modalities, output_modalities, context_length, max_completion_tokens, supported_parameters, reasoning, knowledge_cutoff, pricing_mode, input_price_per_million, output_price_per_million, cached_price_per_million, cache_read_price_per_million, cache_write_price_per_million, price_per_call, source, updated_at FROM model_configs WHERE tenant_id = ? AND model_id = ?`, s.tenantID, strings.TrimSpace(modelID)))
+	return scanModelConfigRow(s.db.QueryRow(`SELECT model_id, owned_by, display_name, description, enabled, input_modalities, output_modalities, context_length, max_completion_tokens, supported_parameters, reasoning, knowledge_cutoff, pricing_mode, input_price_per_million, output_price_per_million, cached_price_per_million, cache_read_price_per_million, cache_write_price_per_million, price_per_call, price_locked, source, updated_at FROM model_configs WHERE tenant_id = ? AND model_id = ?`, s.tenantID, strings.TrimSpace(modelID)))
 }
 
 func (s Store) UpsertModelConfig(row ModelConfigRow) error {
@@ -294,8 +302,8 @@ func (s Store) UpsertModelConfig(row ModelConfigRow) error {
 	row.Reasoning = NormalizeModelReasoningJSON(row.Reasoning)
 	_, err := configsync.Exec(context.Background(), s.db, []cluster.ConfigEvent{configsync.Event(configsync.DomainModelConfigs, s.tenantID)},
 		`INSERT INTO model_configs
-		 (tenant_id, model_id, owned_by, display_name, description, enabled, input_modalities, output_modalities, context_length, max_completion_tokens, supported_parameters, reasoning, knowledge_cutoff, pricing_mode, input_price_per_million, output_price_per_million, cached_price_per_million, cache_read_price_per_million, cache_write_price_per_million, price_per_call, source, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 (tenant_id, model_id, owned_by, display_name, description, enabled, input_modalities, output_modalities, context_length, max_completion_tokens, supported_parameters, reasoning, knowledge_cutoff, pricing_mode, input_price_per_million, output_price_per_million, cached_price_per_million, cache_read_price_per_million, cache_write_price_per_million, price_per_call, price_locked, source, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(tenant_id, model_id) DO UPDATE SET
 		   owned_by = excluded.owned_by,
 		   display_name = excluded.display_name,
@@ -315,6 +323,7 @@ func (s Store) UpsertModelConfig(row ModelConfigRow) error {
 		   cache_read_price_per_million = excluded.cache_read_price_per_million,
 		   cache_write_price_per_million = excluded.cache_write_price_per_million,
 		   price_per_call = excluded.price_per_call,
+		   price_locked = excluded.price_locked,
 		   source = excluded.source,
 		   updated_at = excluded.updated_at`,
 		s.tenantID,
@@ -337,6 +346,7 @@ func (s Store) UpsertModelConfig(row ModelConfigRow) error {
 		row.CacheReadPricePerMillion,
 		row.CacheWritePricePerMillion,
 		row.PricePerCall,
+		boolToInt(row.PriceLocked),
 		row.Source,
 		row.UpdatedAt,
 	)
@@ -451,10 +461,10 @@ func migrateModelConfigTenantSchema(db *sql.DB) {
 	tables := []struct {
 		name, create, columns string
 	}{
-		{"model_configs", `CREATE TABLE model_configs (tenant_id TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001', model_id TEXT NOT NULL, owned_by TEXT NOT NULL DEFAULT '', display_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, input_modalities TEXT NOT NULL DEFAULT '', output_modalities TEXT NOT NULL DEFAULT '', context_length INTEGER NOT NULL DEFAULT 0, max_completion_tokens INTEGER NOT NULL DEFAULT 0, supported_parameters TEXT NOT NULL DEFAULT '', reasoning TEXT NOT NULL DEFAULT '', knowledge_cutoff TEXT NOT NULL DEFAULT '', pricing_mode TEXT NOT NULL DEFAULT 'token', input_price_per_million REAL NOT NULL DEFAULT 0, output_price_per_million REAL NOT NULL DEFAULT 0, cached_price_per_million REAL NOT NULL DEFAULT 0, cache_read_price_per_million REAL NOT NULL DEFAULT 0, cache_write_price_per_million REAL NOT NULL DEFAULT 0, price_per_call REAL NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'user', updated_at DATETIME NOT NULL, PRIMARY KEY (tenant_id, model_id))`, "tenant_id,model_id,owned_by,description,enabled,input_modalities,output_modalities,pricing_mode,input_price_per_million,output_price_per_million,cached_price_per_million,cache_read_price_per_million,cache_write_price_per_million,price_per_call,source,updated_at"},
+		{"model_configs", `CREATE TABLE model_configs (tenant_id TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001', model_id TEXT NOT NULL, owned_by TEXT NOT NULL DEFAULT '', display_name TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, input_modalities TEXT NOT NULL DEFAULT '', output_modalities TEXT NOT NULL DEFAULT '', context_length INTEGER NOT NULL DEFAULT 0, max_completion_tokens INTEGER NOT NULL DEFAULT 0, supported_parameters TEXT NOT NULL DEFAULT '', reasoning TEXT NOT NULL DEFAULT '', knowledge_cutoff TEXT NOT NULL DEFAULT '', pricing_mode TEXT NOT NULL DEFAULT 'token', input_price_per_million REAL NOT NULL DEFAULT 0, output_price_per_million REAL NOT NULL DEFAULT 0, cached_price_per_million REAL NOT NULL DEFAULT 0, cache_read_price_per_million REAL NOT NULL DEFAULT 0, cache_write_price_per_million REAL NOT NULL DEFAULT 0, price_per_call REAL NOT NULL DEFAULT 0, price_locked INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'user', updated_at DATETIME NOT NULL, PRIMARY KEY (tenant_id, model_id))`, "tenant_id,model_id,owned_by,description,enabled,input_modalities,output_modalities,pricing_mode,input_price_per_million,output_price_per_million,cached_price_per_million,cache_read_price_per_million,cache_write_price_per_million,price_per_call,price_locked,source,updated_at"},
 		{"model_owner_presets", `CREATE TABLE model_owner_presets (tenant_id TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001', value TEXT NOT NULL, label TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, updated_at DATETIME NOT NULL, PRIMARY KEY (tenant_id, value))`, "tenant_id,value,label,description,enabled,updated_at"},
 		{"auth_group_model_owner_mappings", `CREATE TABLE auth_group_model_owner_mappings (tenant_id TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001', auth_group TEXT NOT NULL, owner TEXT NOT NULL DEFAULT '', updated_at DATETIME NOT NULL, PRIMARY KEY (tenant_id, auth_group))`, "tenant_id,auth_group,owner,updated_at"},
-		{"model_openrouter_sync_state", `CREATE TABLE model_openrouter_sync_state (tenant_id TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001', id INTEGER NOT NULL CHECK(id = 1), enabled INTEGER NOT NULL DEFAULT 0, interval_minutes INTEGER NOT NULL DEFAULT 1440, last_sync_at TEXT NOT NULL DEFAULT '', last_success_at TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '', last_seen INTEGER NOT NULL DEFAULT 0, last_added INTEGER NOT NULL DEFAULT 0, last_updated INTEGER NOT NULL DEFAULT 0, last_skipped INTEGER NOT NULL DEFAULT 0, updated_at DATETIME NOT NULL, PRIMARY KEY (tenant_id, id))`, "tenant_id,id,enabled,interval_minutes,last_sync_at,last_success_at,last_error,last_seen,last_added,last_updated,last_skipped,updated_at"},
+		{"model_openrouter_sync_state", `CREATE TABLE model_openrouter_sync_state (tenant_id TEXT NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001', id INTEGER NOT NULL CHECK(id = 1), enabled INTEGER NOT NULL DEFAULT 0, interval_minutes INTEGER NOT NULL DEFAULT 1440, last_sync_at TEXT NOT NULL DEFAULT '', last_success_at TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '', last_seen INTEGER NOT NULL DEFAULT 0, last_added INTEGER NOT NULL DEFAULT 0, last_updated INTEGER NOT NULL DEFAULT 0, last_skipped INTEGER NOT NULL DEFAULT 0, price_refresh_enabled INTEGER NOT NULL DEFAULT 1, price_checked_at TEXT NOT NULL DEFAULT '', price_error TEXT NOT NULL DEFAULT '', price_changes TEXT NOT NULL DEFAULT '', updated_at DATETIME NOT NULL, PRIMARY KEY (tenant_id, id))`, "tenant_id,id,enabled,interval_minutes,last_sync_at,last_success_at,last_error,last_seen,last_added,last_updated,last_skipped,price_refresh_enabled,price_checked_at,price_error,price_changes,updated_at"},
 	}
 	for _, table := range tables {
 		if !sqliteColumnExists(db, table.name, strings.Split(table.columns, ",")[1]) {
@@ -553,10 +563,15 @@ func ensureModelConfigSchema(db *sql.DB) {
 			}
 		}
 	}
+	ensurePriceLockColumn(db)
 }
 
 func ensureOpenRouterModelSyncStateSchema(db *sql.DB) {
-	if db == nil || sqliteColumnExists(db, "model_openrouter_sync_state", "last_updated") {
+	if db == nil {
+		return
+	}
+	ensurePriceRefreshStateColumns(db)
+	if sqliteColumnExists(db, "model_openrouter_sync_state", "last_updated") {
 		return
 	}
 	if _, err := db.Exec("ALTER TABLE model_openrouter_sync_state ADD COLUMN last_updated INTEGER NOT NULL DEFAULT 0"); err != nil {
@@ -661,7 +676,7 @@ func defaultModelConfigRows() []ModelConfigRow {
 
 func scanModelConfigRow(scanner interface{ Scan(...any) error }) (ModelConfigRow, bool) {
 	var row ModelConfigRow
-	var enabled int
+	var enabled, priceLocked int
 	var inputModalities, outputModalities, supportedParameters string
 	err := scanner.Scan(
 		&row.ModelID,
@@ -683,6 +698,7 @@ func scanModelConfigRow(scanner interface{ Scan(...any) error }) (ModelConfigRow
 		&row.CacheReadPricePerMillion,
 		&row.CacheWritePricePerMillion,
 		&row.PricePerCall,
+		&priceLocked,
 		&row.Source,
 		&row.UpdatedAt,
 	)
@@ -690,6 +706,7 @@ func scanModelConfigRow(scanner interface{ Scan(...any) error }) (ModelConfigRow
 		return ModelConfigRow{}, false
 	}
 	row.Enabled = intToBool(enabled)
+	row.PriceLocked = intToBool(priceLocked)
 	row.InputModalities = decodeModelModalities(inputModalities)
 	row.OutputModalities = decodeModelModalities(outputModalities)
 	row.SupportedParameters = decodeModelModalities(supportedParameters)

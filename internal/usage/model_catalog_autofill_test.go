@@ -13,7 +13,7 @@ const otherTenant = "00000000-0000-0000-0000-0000000000cc"
 
 func useOpenRouterListing(t *testing.T, models ...OpenRouterRemoteModel) {
 	t.Helper()
-	resetModelCatalogAutofillListForTest()
+	ResetOpenRouterModelListForTest()
 	t.Cleanup(SetOpenRouterModelFetcherForTest(func(context.Context) ([]OpenRouterRemoteModel, error) {
 		return models, nil
 	}))

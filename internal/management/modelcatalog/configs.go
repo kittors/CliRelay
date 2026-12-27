@@ -54,6 +54,7 @@ func (s *Service) UpsertModelConfig(payload ModelConfigPayload, originalID, scop
 		CacheReadPricePerMillion:  payload.Pricing.CacheReadPricePerMillion,
 		CacheWritePricePerMillion: payload.Pricing.CacheWritePricePerMillion,
 		PricePerCall:              payload.Pricing.PricePerCall,
+		PriceLocked:               payload.PriceLocked,
 	})
 	if err != nil {
 		if errors.Is(err, modelconfigsettings.ErrModelIDRequired) {

@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 59 {
-		t.Fatalf("RuntimeMigrations len = %d, want 59", len(migrations))
+	if len(migrations) != 60 {
+		t.Fatalf("RuntimeMigrations len = %d, want 60", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -245,6 +245,13 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS ai_account_subject_quota_days") ||
 		strings.Contains(got.SQL, "REFERENCES") {
 		t.Fatalf("quota days migration = %q: %q", got.Version, got.SQL)
+	}
+	// The automatic price refresh: on unless a tenant turns it off, and prices
+	// operators set before it existed are marked so that it leaves them alone.
+	if got := migrations[59]; got.Version != "202612270003_model_price_refresh" ||
+		!strings.Contains(got.SQL, "price_refresh_enabled INTEGER NOT NULL DEFAULT 1") ||
+		!strings.Contains(got.SQL, "UPDATE model_configs SET price_locked = 1") {
+		t.Fatalf("model price refresh migration = %q: %q", got.Version, got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

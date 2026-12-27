@@ -15,6 +15,8 @@ import (
 // always the leader), like the OpenRouter sync: the jobs and the catalog are
 // shared, and a second node would only repeat the same reads and writes. Every
 // tick it
+//   - moves catalog prices to what OpenRouter lists now (see
+//     model_price_refresh.go), every modelPriceRefreshInterval;
 //   - fills catalog prices for models in use that have none (see
 //     model_catalog_autofill.go), at most every modelCatalogAutofillInterval;
 //   - reconciles: requests of the last days stored without a cost whose model
@@ -63,6 +65,7 @@ func runPricingResyncWorker(ctx context.Context) {
 type pricingResyncWorkerState struct {
 	lastReconcile time.Time
 	lastAutofill  time.Time
+	nextRefresh   time.Time
 	// reconciled remembers, per tenant and model, how many fillable requests the
 	// last reconcile queued a job for. The same count again means the job ran and
 	// could not change them (for example requests whose recomputed cost is still
@@ -77,6 +80,13 @@ func (s *pricingResyncWorkerState) tick(ctx context.Context, now time.Time) {
 	db := getDB()
 	if db == nil {
 		return
+	}
+	if !now.Before(s.nextRefresh) {
+		s.nextRefresh = now.Add(modelPriceRefreshInterval)
+		if err := runModelPriceRefresh(ctx, now); err != nil && ctx.Err() == nil {
+			s.nextRefresh = now.Add(modelPriceRefreshRetry)
+			log.Warnf("usage: model price refresh: %v", err)
+		}
 	}
 	if now.Sub(s.lastAutofill) >= modelCatalogAutofillInterval {
 		s.lastAutofill = now
