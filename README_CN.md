@@ -1,9 +1,5 @@
 <p align="center">
-  <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go">
-  <img src="https://img.shields.io/badge/PostgreSQL-15+-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL">
-  <img src="https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge" alt="License">
-  <img src="https://img.shields.io/github/stars/kittors/CliRelay?style=for-the-badge&color=f59e0b" alt="Stars">
-  <img src="https://img.shields.io/github/v/release/kittors/CliRelay?style=for-the-badge&color=8b5cf6" alt="Release">
+  <img src="docs/images/readme-showcase/logo.svg" width="96" height="96" alt="CliRelay 标志">
 </p>
 
 <h1 align="center">CliRelay</h1>
@@ -18,18 +14,27 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go">
+  <img src="https://img.shields.io/badge/PostgreSQL-15+-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge" alt="License">
+  <img src="https://img.shields.io/github/stars/kittors/CliRelay?style=for-the-badge&color=f59e0b" alt="Stars">
+  <img src="https://img.shields.io/github/v/release/kittors/CliRelay?style=for-the-badge&color=8b5cf6" alt="Release">
+</p>
+
+<p align="center">
   <a href="README.md">English</a> | 中文
 </p>
 
 <p align="center">
-  <a href="https://help.router-for.me/">文档</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#文档">文档</a> ·
   <a href="https://github.com/kittors/codeProxy">管理面板</a> ·
   <a href="https://github.com/kittors/CliRelay/releases">版本发布</a> ·
   <a href="https://github.com/kittors/CliRelay/issues">反馈问题</a>
 </p>
 
 <p align="center">
-  <img src="docs/images/readme-showcase/monitor-center.png" width="100%" alt="CliRelay 监控中心：健康评分、实时流量与核心指标卡" />
+  <img src="docs/images/readme-showcase/monitor-center.png" width="100%" alt="CliRelay 监控中心：健康评分、实时流量与在途请求" />
 </p>
 
 ---
@@ -40,6 +45,7 @@
 - [核心能力](#核心能力)
 - [一个请求怎么走](#一个请求怎么走)
 - [管理面板导览](#管理面板导览)
+- [给使用者的页面](#给使用者的页面)
 - [支持的上游](#支持的上游)
 - [快速开始](#快速开始)
 - [接入你的工具](#接入你的工具)
@@ -56,7 +62,7 @@
 
 CliRelay 把 AI CLI 订阅、OAuth 凭据、各家 API Key 和 OpenAI 兼容上游，统一成**一个受管的 API 层**。客户端用 OpenAI、Anthropic 或 Gemini 协议访问同一个入口；CliRelay 用自己签发的客户端 Key 做鉴权，挑一个健康的上游账号，必要时转换协议，并把这次请求完整记录下来。
 
-它是为**团队运营**设计的：租户之间账号、Key 和数据互相隔离；用户按角色获得细粒度权限；所有安全敏感的变更都进审计日志；门户账号让终端用户名下挂多把 API Key，自己查看用量，不必找管理员。
+它是为**团队运营**设计的：租户之间账号、Key 和数据互相隔离；用户按角色获得细粒度权限；所有安全敏感的变更都进审计日志；门户账号让使用者有自己的页面，自己管理多把 API Key、查看还剩多少额度，不必找管理员。
 
 运行时数据以 PostgreSQL 15+ 为唯一可信来源；Redis 7+ 负责缓存、锁、限流、队列等可重建的状态。
 
@@ -64,12 +70,16 @@ CliRelay 把 AI CLI 订阅、OAuth 凭据、各家 API Key 和 OpenAI 兼容上�
 
 | | |
 | :-- | :-- |
-| 🔌 **一个入口，接所有上游** | Claude、Codex、Gemini CLI、Antigravity、Vertex、Bedrock、xAI/Grok、Qwen、Kimi、iFlow、OpenCode Go、ClinePass、Ollama Cloud、Command Code 以及任意 OpenAI 兼容上游，统一在 `http://你的主机:8317` 后面，支持 OpenAI Chat / Responses、Anthropic Messages 与 Gemini 协议。 |
-| 🧭 **扛得住波动的调度** | 渠道分组与自定义路径决定流量能去哪；轮询、优先填满、会话粘性三种策略负责分配；冷却与自动故障转移把流量从额度耗尽或出错的账号上移开。 |
-| 📈 **全程可观测** | 监控中心提供健康评分、逐分钟实时流量、P50–P99 延迟与首 token 时间、失败分析，以及「门户用户 → 模型 → 渠道」流量流向；请求日志逐条记录 token、耗时与费用，可检索。 |
-| 💳 **花费可控** | 客户端 Key 归属到门户账号，配合可复用的权限模板、日 / 周期 / 累计额度、RPM 与 TPM 限制、按模型定价，以及一键按周期重置。 |
+| 🔌 **一个入口，接所有上游** | Claude、Codex、Gemini CLI、Antigravity、Vertex、Bedrock、xAI/Grok、Qwen、Kimi、iFlow、OpenCode Go、ClinePass、Ollama Cloud、Command Code 以及任意 OpenAI 兼容上游，统一在 `http://你的主机:8317` 后面，支持 OpenAI Chat / Responses、Anthropic Messages 与 Gemini 协议，也支持生图和生视频。 |
+| 🧭 **扛得住波动的调度** | 渠道分组与自定义路径决定流量能去哪；账号可以按权重、按负载、逐个用满，或优先用额度快重置的，还可以让同一会话固定在一个账号上。冷却、故障转移和首 token 超时把请求从出错的账号上移开，虚拟模型再把它转给另一个模型。 |
+| 📈 **全程可观测** | 监控中心有健康评分、实时流量、在途请求、P50–P99 延迟与首 token 时间、失败分析，以及「门户用户 → 模型 → 渠道」流量流向；请求日志逐条记录客户端、token、耗时、费用和重试，可检索。打开开关后，Prometheus 可以抓取 `/metrics`。 |
+| 🔔 **出事先知道** | 账号快用完或反复失败、Key 接近花费上限、出口代理熔断、额度快重置却还没用完时，用 Webhook、飞书或 Telegram 通知你。 |
+| 💳 **花费可控** | 客户端 Key 归属到门户账号，配合可复用的权限模板；费用、请求数、token 都能按 5 小时、天、周、月和累计设上限，还能按模型单独设；另有 RPM、TPM、并发限制和按模型定价。需要时可以开放套餐与充值，用微信或支付宝付款。 |
+| 🙋 **给使用者的页面** | 门户页让使用者看到还剩多少、花在哪、服务是否正常，电脑和手机都能用。只有一把 Key 的人不用登录也能查。 |
+| 🛡️ **管住发出去的内容** | 隐私脱敏在请求发出前把密钥、令牌、密码和个人信息换成占位符，回复时再换回来。另有敏感词规则、带自动封禁的 IP 访问控制和循环保护。 |
 | 🏛️ **为团队而建** | 租户、用户、角色、`resource.action` 细粒度权限、按租户定制的菜单，以及安全敏感变更的审计记录。 |
 | 🖥️ **在浏览器里运维** | `/manage` 管理面板：引导式登录或导入凭据来添加账号、可视化编辑配置、维护模型与定价、检查更新；界面支持中文、英文和俄语。 |
+| 🌐 **一台不够就加机器** | 多个节点共用一套 PostgreSQL，互相接管，逐台滚动更新。 |
 
 ## 一个请求怎么走
 
@@ -84,9 +94,9 @@ flowchart LR
 
     subgraph relay["CliRelay :8317"]
         auth["客户端 Key<br/>门户账号 · 权限模板"]
-        quota["额度与限流"]
+        quota["额度与限流<br/>敏感词"]
         route["渠道分组路由<br/>调度 · 冷却 · 故障转移"]
-        exec["上游执行器<br/>协议转换"]
+        exec["上游执行器<br/>隐私脱敏 · 协议转换"]
         auth --> quota --> route --> exec
     end
 
@@ -103,13 +113,13 @@ flowchart LR
 ```
 
 1. **鉴权**：客户端 Key 对应到门户账号和权限模板，由它们决定可用的渠道分组、模型和额度。
-2. **准入**：请求到达上游之前，先检查日 / 周期 / 累计花费、请求额度、RPM、TPM 和并发；HTTP 请求和 Responses WebSocket 的每一轮都一样检查。
-3. **路由**：在允许的分组里按调度策略选一个健康的渠道（AI 账号或上游 Key）；出错的渠道进入冷却，请求转给下一个。
-4. **转换与记录**：执行器按上游协议发出请求并流式返回结果，同时写入请求日志和用量汇总，供各类看板使用。
+2. **准入**：请求到达上游之前，先检查各个周期的费用、请求数和 token 上限，以及 RPM、TPM 和并发；HTTP 请求和 Responses WebSocket 的每一轮都一样检查。设了敏感词的，也在这一步检查。
+3. **路由**：在允许的分组里，按分组的调度方式选一个健康的渠道（AI 账号或上游 Key）；出错的渠道进入冷却，请求转给下一个。客户端要的是虚拟模型时，还会再转给下一个成员模型。
+4. **转换与记录**：执行器按上游协议发出请求并流式返回结果。开了隐私脱敏的，隐私内容以占位符发出，回复时换回原值。最后写入请求日志和用量汇总，供各类看板使用。
 
 ## 管理面板导览
 
-管理面板（[kittors/codeProxy](https://github.com/kittors/codeProxy)）由 CliRelay 在 `/manage` 提供。下面的截图按面板自己的导航分组，取自真实部署；其中的名称、Key、地址和账号均已替换为示例值。
+管理面板（[kittors/codeProxy](https://github.com/kittors/codeProxy)）由 CliRelay 在 `/manage` 提供。下面的截图按面板自己的导航分组，展示的是当前版本；里面的名称、Key、地址和账号都是编出来的样例，截图用的是英文界面，面板本身支持中文。
 
 ### 运行观测
 
@@ -121,14 +131,20 @@ flowchart LR
 | :-- | :-- |
 | <img src="docs/images/readme-showcase/dashboard.png" width="100%" alt="仪表盘：请求、token、费用、缓存指标与实时系统监控" /> | <img src="docs/images/readme-showcase/request-logs.png" width="100%" alt="请求日志表格：渠道、用户、缓存与 token 列" /> |
 
+| 服务器节点 | 隐私脱敏 |
+| :-- | :-- |
+| <img src="docs/images/readme-showcase/server-nodes.png" width="100%" alt="两台服务器节点和数据库，各一张卡片" /> | <img src="docs/images/readme-showcase/privacy-masking.png" width="100%" alt="按客户端和渠道统计的脱敏数量，以及最近的请求" /> |
+
 - **监控中心**一眼回答四个问题：健不健康、慢不慢、哪里在失败、流量去了哪里。
   - 健康评分综合成功率、失败渠道承接的流量占比、P95 延迟相对上一周期的变化，并逐项给出诊断。
+  - **在途请求**列出此刻正在处理的请求、各自到了哪一步、停了多久，卡住的一眼就能看到。
   - 六张指标卡覆盖请求数、成功率、P95 延迟、首 token 时间、token（含缓存命中率）和费用，每张都带环比和迷你趋势。
   - 再往下是趋势图、延迟分布（P50 / P90 / P95 / P99）、按渠道 / 模型 / 门户用户的失败分析、模型 / 渠道 / 用户排行、流量流向图和星期 × 小时热力图。点击任意一行即可筛选整页。
 - **仪表盘**汇总今天、近 7 天或 30 天的请求、成功率、token、费用、失败数和缓存占比，旁边是实时系统监控（CPU、内存、磁盘、数据库与日志存储）。
-  - **服务器节点**一屏看全所有节点：每台一张紧凑卡片，有 CPU（执行与被宿主机拿走的 steal 分开）、内存、最满的磁盘、slot 配额与限流、流量、出口，以及库与 Redis 的往返。steal 高、磁盘快满、依赖变慢、共享 Redis 退化、节点离线，对应的卡片会变色；细节（含每个磁盘的 inode 与预计写满时间）在卡片里展开。
-  - 旁边是**数据库**卡片：连接数与上限、库大小、WAL、复制槽与归档连接、长事务与事务中空闲、锁等待、缓存命中率、事务 ID 年龄，由 leader 每 30 秒查一次；以及 `clirelay-hostagent` 上报的数据库主机 CPU 与磁盘（见[多实例部署 4.10 节](docs/multi-instance-deployment_CN.md#410-节点磁盘与数据库监测)）。
-- **请求日志**逐条列出每次调用的渠道、门户用户与 Key、缓存 / 输入 / 输出 token、耗时和费用；可按用户、模型、渠道和状态筛选，开启请求体存储后还能查看完整的请求与响应内容。
+  - **服务器节点**每台一张卡片：CPU（执行与被宿主机拿走的 steal 分开）、内存、磁盘、配额与限流、流量、出口，以及数据库与 Redis 的往返。哪里不对，对应的卡片就变色，细节点开就能看。
+  - 旁边的**数据库**卡片有连接数与上限、WAL、复制与归档连接、长事务、锁等待和缓存命中率。数据库在单独的机器上时，由 `clirelay-hostagent` 上报那台机器的 CPU 与磁盘（见[多实例部署 4.10 节](docs/multi-instance-deployment_CN.md#410-节点磁盘与数据库监测)）。
+- **请求日志**逐条列出每次调用的渠道、门户用户与 Key、发请求的客户端、缓存 / 输入 / 输出 token、耗时和费用；可按用户、模型、渠道、客户端和状态筛选，能看到每一次重试，开启请求体存储后还能查看完整的请求与响应内容。
+- **隐私脱敏**统计替换了多少处、是哪个客户端发出的、请求去了哪个渠道。默认关闭，由租户打开。
 
 <details>
 <summary><b>更多监控中心视图</b></summary>
@@ -153,16 +169,16 @@ flowchart LR
 | :-- | :-- |
 | <img src="docs/images/readme-showcase/portal-accounts.png" width="100%" alt="门户账号：名下 Key、权限模板、额度与花费" /> | <img src="docs/images/readme-showcase/portal-account-permissions.png" width="100%" alt="可复用的权限模板：渠道分组、额度与系统提示词" /> |
 
-| 内容审核 |
-| :-- |
-| <img src="docs/images/readme-showcase/content-moderation.png" width="440" alt="可绑定到账号、Key 或上游默认的审核配置" /> |
+| 内容审核 | 告警 |
+| :-- | :-- |
+| <img src="docs/images/readme-showcase/content-moderation.png" width="100%" alt="平台、租户、Key 与门户账号各自的敏感词" /> | <img src="docs/images/readme-showcase/alerts.png" width="100%" alt="出口、额度、失败与花费的告警规则" /> |
 
 - **添加 AI 账号**按你要做的事给出入口——浏览器登录、输入设备码、导入凭据——并针对每个提供商给出它实际的步骤，包括该把哪一段地址复制回来、为什么跳转后的页面打不开。
 - **凭据导入**把手上已有的凭据（Claude 会话密钥、Codex 或 Antigravity 的 refresh token、Grok SSO Cookie）变成账号；会说明每种凭据在哪里获取、交出去意味着什么，支持一次粘贴多条，失败的单条可以单独重试。
 - **AI 账号**展示每个 OAuth 账号的套餐、额度窗口、成功率和订阅到期；**AI 供应商**管理基于 API Key 的上游，包括 Base URL、请求头、代理绑定和每把 Key 的模型列表。
-- **Z.ai Coding Plan 配额**：OpenAI 兼容提供商的基础 URL 为 `https://api.z.ai/api/coding/paas/v4` 或 `https://open.bigmodel.cn/api/coding/paas/v4` 时，服务端会按现有刷新周期查询套餐、五小时和每周剩余配额及上游重置时间，并通过账号状态 API 返回。无需使用特定的提供商名称；普通按量付费接口不会触发该查询。
-- **门户账号**名下可以有一把或多把客户端 Key，共享同一份额度；**权限模板**把渠道分组、模型、限额和可选的系统提示词打包在一起，新用户选一个模板即可配好。
-- **内容审核**配置可以先用样例文本测试，再绑定到账号、Key 或上游默认。
+- **门户账号**名下可以有一把或多把客户端 Key，共享同一份额度；**权限模板**把渠道分组、模型、限额、按模型的规则和可选的系统提示词打包在一起，新用户选一个模板即可配好，以后改模板，绑定的账号都跟着变。
+- **内容审核**按「平台 → 租户（含单把 Key 的调整）→ 门户账号自己的词」的顺序，用敏感词和正则检查请求；后面的规则只能多拦，不能关掉前面的。审核配置还可以调用审核模型，先用样例文本测试再启用。
+- **告警**（在「系统设置」下）发到 Webhook、飞书或 Telegram，每条规则各有阈值，重复通知之间有冷却时间。
 
 ### 模型与调度
 
@@ -175,9 +191,11 @@ flowchart LR
 | <img src="docs/images/readme-showcase/channel-groups.png" width="100%" alt="渠道分组：健康状态、成员与调度" /> | <img src="docs/images/readme-showcase/outbound-proxies.png" width="100%" alt="可复用的出站代理池与延迟探测" /> |
 
 - **模型广场**列出当前租户能用的全部模型，附能力标签、提供它的渠道，以及每百万 token 的价格。
-- **模型目录**维护模型、归属、能力与定价，可选 OpenRouter 同步，并内置模型测试。
-- **渠道分组**决定一把 Key 能用哪些渠道、分组内流量怎么分配；分组可以自动跟随上游新增的模型。
-- **出站代理**定义一次，绑定到需要固定出口 IP 的账号或上游 Key 上。
+- **模型目录**维护模型、归属、能力与定价，可选 OpenRouter 同步，并内置模型测试。补上或修改价格后，最近的费用会重新计算。
+- **虚拟模型**让客户端只认一个名字，背后由几个真实模型按顺序或权重提供。某个成员没有可用账号、或上游出错时，在客户端收到任何内容之前就换下一个。
+- **渠道分组**决定一把 Key 能用哪些渠道、分组内流量怎么分配；分组可以自动跟随上游新增的模型。同一页还能看到每个账号池还剩多少额度、照现在的速度什么时候用完；「模拟请求」不发请求就能看到某把 Key 请求某个模型会走到哪里、为什么。
+- **生图与视频模型**可以在面板里直接试；客户端用 `/v1/images/generations`、`/v1/images/edits` 和 `/v1/videos/generations` 调用。
+- **出站代理**定义一次，绑定到需要固定出口 IP 的账号或上游 Key 上。代理坏掉时会熔断：走它的请求立即返回错误，不再干等，同时持续探测直到恢复。
 
 ### 组织与权限
 
@@ -192,6 +210,7 @@ flowchart LR
 - **租户**各自拥有账号、Key、路由与数据，并有租期；管理员在页头切换当前生效的租户。
 - **角色**授予 `providers.test`、`models.write` 这类 `resource.action` 权限，决定每个用户能看到哪些页面、按钮和接口。
 - **审计日志**记录谁在什么地方改了什么、结果如何。
+- **IP 访问控制**允许或拦截指定地址，也可以在反复登录失败或反复用错 Key 之后自动封禁来源。
 
 ### 系统设置
 
@@ -207,17 +226,46 @@ flowchart LR
 - **系统信息**展示 API 与管理接口地址、后端和面板版本，并可检查更新。
 - **菜单管理**决定一个租户能看到哪些菜单项，以及每一项需要什么权限。
 
+## 给使用者的页面
+
+只是使用网关的人不需要进管理面板。CliRelay 给他们准备了两个页面：
+
+| 页面 | 地址 | 登录方式 |
+| :-- | :-- | :-- |
+| **用户门户** | `http://你的主机:8317/manage/apikey-lookup` | 门户账号（用户名和密码） |
+| **Key 用量** | `http://你的主机:8317/manage/apikey-usage` | 不用登录，有 Key 就行 |
+
+<p align="center">
+  <img src="docs/images/readme-showcase/portal-home.png" width="100%" alt="用户门户首页：用水箱表示剩余额度，旁边是服务状态" />
+</p>
+
+| 请求记录 | 我的 Key |
+| :-- | :-- |
+| <img src="docs/images/readme-showcase/portal-requests.png" width="100%" alt="门户请求记录，展开的小票里有重试步骤" /> | <img src="docs/images/readme-showcase/portal-keys.png" width="100%" alt="画成钥匙牌的门户 Key，带限额与花费" /> |
+
+| 套餐与充值 | 手机上 |
+| :-- | :-- |
+| <img src="docs/images/readme-showcase/portal-billing.png" width="100%" alt="门户计费页：套餐与支付方式" /> | <img src="docs/images/readme-showcase/portal-mobile.png" width="100%" alt="三台手机上的门户：用量、请求与 Key" /> |
+
+- **还剩多少**：每个额度窗口的剩余、何时重置、照现在的速度够不够用到重置。
+- **服务是否正常**：各上游现在能不能用、过去 24 小时怎么样，还可以放一条你写的公告。这里不会出现账号和渠道的名字。默认关闭，在「门户账号 → 门户状态与公告」里打开。
+- **每一条请求**的 token、首 token 时间、费用和重试。
+- **自己管理 Key**：新建、限额、轮换、停用。
+- **计费、敏感词和隐私脱敏**只在你开放之后才出现。计费通过虎皮椒收取微信和支付宝付款。
+
+要让某个人用上，在「门户账号 → 新建用户」里建好账号，把地址、用户名和密码发给对方。
+
 ## 支持的上游
 
 | 上游 / 渠道 | 接入方式 | 说明 |
 | :-- | :-- | :-- |
 | Anthropic Claude | OAuth（浏览器或授权码页）、会话密钥导入、API Key | Claude Code 与 Claude 兼容客户端；支持 Messages 与 Responses 入口 |
-| OpenAI Codex | OAuth、refresh token 导入、API Key | 基于 HTTP 与 WebSocket 的 Responses，含生图桥接 |
+| OpenAI Codex | OAuth、refresh token 导入、API Key | 基于 HTTP 与 WebSocket 的 Responses、生图，以及给 Codex CLI 和 Desktop 用的[模型目录接口](docs/codex-model-catalog_CN.md) |
 | Google Gemini | OAuth（Gemini CLI）、API Key | Gemini CLI 与 AI Studio 方式 |
 | Antigravity | OAuth、refresh token 导入 | Gemini 与 Claude 系列模型，额度预热 |
 | Vertex AI | 服务账号 JSON、API Key | 自定义 Base URL、请求头、别名与排除 |
 | AWS Bedrock | API Key 或 SigV4 | 按区域访问 Bedrock Runtime，含 Claude 模型映射 |
-| xAI / Grok | OAuth、SSO Cookie 导入 | Grok CLI 身份与额度信息 |
+| xAI / Grok | OAuth、SSO Cookie 导入 | Grok CLI 身份、额度信息、生图与生视频 |
 | Qwen | 设备码 | Qwen Code 方式登录 |
 | Kimi | 设备码 | Kimi CLI 身份请求头 |
 | iFlow | OAuth、Cookie | iFlow 及相关模型系列 |
@@ -225,7 +273,7 @@ flowchart LR
 | ClinePass | API Key | OpenAI 兼容路由，带模型访问控制 |
 | Ollama Cloud | API Key | OpenAI 兼容路由，带模型访问控制 |
 | Command Code | API Key | 套餐用量窗口与模型访问控制 |
-| OpenAI 兼容上游 | API Key | OpenRouter 以及任何支持 Chat Completions 的服务 |
+| OpenAI 兼容上游 | API Key | OpenRouter 以及任何支持 Chat Completions 的服务；基础 URL 是 Z.ai 或智谱的 Coding Plan 地址时，自动读取套餐额度 |
 | Amp | 上游 Key 与模型映射 | Amp CLI 与 IDE 集成 |
 
 ## 快速开始
@@ -245,7 +293,7 @@ docker compose up -d
 | 项目 | 位置 |
 | :-- | :-- |
 | API 入口 | `http://localhost:8317` |
-| 管理面板 | `http://localhost:8317/manage`——用户名 `admin`，密码是 `.env` 里的 `CLIRELAY_ADMIN_PASSWORD` |
+| 管理面板 | `http://localhost:8317/manage`，用户名 `admin`，密码是 `.env` 里的 `CLIRELAY_ADMIN_PASSWORD` |
 | 日志 | `docker compose logs -f cli-proxy-api` |
 | 重启 / 停止 | `docker compose restart cli-proxy-api` / `docker compose down` |
 | 终端界面 | `docker compose exec cli-proxy-api ./cli-proxy-api -tui` |
@@ -253,7 +301,7 @@ docker compose up -d
 然后在管理面板里：
 
 1. **添加上游**：在「AI 账号 → 添加 AI 账号」用订阅登录或导入凭据，或在「AI 供应商」添加 API Key。
-2. **创建客户端 Key**：在「门户账号 → 创建用户」，每个门户账号名下可以有一把或多把 Key。全新安装不带任何客户端 Key，创建之前所有客户端请求都会被拒绝；`config.example.yaml` 里的 `your-api-key-*` 只是占位符，永远不会被接受。
+2. **创建客户端 Key**：在「门户账号 → 新建用户」，每个门户账号名下可以有一把或多把 Key。全新安装不带任何客户端 Key，创建之前所有客户端请求都会被拒绝；`config.example.yaml` 里的 `your-api-key-*` 只是占位符，永远不会被接受。
 3. **把工具指向 CliRelay**：见下一节。
 
 > [!NOTE]
@@ -271,15 +319,23 @@ export ANTHROPIC_AUTH_TOKEN=sk-你的客户端Key
 claude
 ```
 
-**Codex CLI**（`~/.codex/config.toml`）
+**Codex CLI 与 Desktop**（`~/.codex/config.toml`）
 
 ```toml
 model_provider = "clirelay"
 
 [model_providers.clirelay]
-name = "openai"
+name = "CliRelay"
 base_url = "http://localhost:8317/v1"
-requires_openai_auth = true
+env_key = "CLIRELAY_API_KEY"
+wire_api = "responses"
+# 可选：列出这把 Key 能用的模型（用 Codex CLI 0.179.0 实测过）
+model_catalog_url = "http://localhost:8317/v1/codex/model-catalog"
+```
+
+```bash
+export CLIRELAY_API_KEY=sk-你的客户端Key
+codex
 ```
 
 **任意 OpenAI 兼容客户端**
@@ -288,25 +344,30 @@ requires_openai_auth = true
 curl http://localhost:8317/v1/chat/completions \
   -H "Authorization: Bearer sk-你的客户端Key" \
   -H "Content-Type: application/json" \
-  -d '{"model": "gpt-5.5", "messages": [{"role": "user", "content": "你好"}]}'
+  -d '{"model": "gpt-5.6-sol", "messages": [{"role": "user", "content": "你好"}]}'
 ```
 
-完整的客户端接入指南：[help.router-for.me](https://help.router-for.me/)。
+模型名以「模型广场」里列出的为准。想让某个工具只走一个渠道分组，把分组的路径加在 `/v1` 前面，例如 `http://localhost:8317/coding/v1`。更多客户端的接法见上游项目的指南：[help.router-for.me](https://help.router-for.me/)。
 
 ## 关键配置
 
-下面这些都可以在面板的「配置面板」里修改，也可以直接改 `config.yaml`。
+除非另有说明，下面这些都可以在面板的「配置面板」里修改，也可以直接改 `config.yaml`；全部选项的说明在 [`config.example.yaml`](config.example.yaml) 里。
 
 | 配置项 | 作用 |
 | :-- | :-- |
 | `port`、`host` | API 与面板监听的位置（默认 `8317`，所有网卡）。 |
 | `remote-management` | 管理接口是否接受非本机调用、是否提供 `/manage`，以及面板从哪个仓库更新（`panel-github-repository`，默认 `kittors/codeProxy`）。 |
-| `routing.strategy` | 分组内默认的调度策略：`round-robin`、`fill-first` 或 `session-sticky`。 |
 | `request-retry`、`max-retry-interval`、`quota-exceeded` | 失败请求重试几次，以及账号额度用完时怎么处理。 |
-| `proxy-url`、代理池 | 全局与按账号的出站代理。 |
-| `request-log-storage` | 是否保存完整的请求 / 响应体、保存多久、最多多大。默认关闭；元数据和请求详情始终会记录。 |
+| `account-concurrency` | 所有账号都到并发上限时，请求最多排队多久（默认 30 秒）。 |
+| `account-status-refresh` | 后台多久重新读取一次账号额度（默认 15 分钟）。 |
+| `proxy-url` | 全局出站代理。按账号的代理在「出站代理」页管理。 |
+| `request-log-storage` | 是否保存完整的请求 / 响应体、保存多久、最多多大（打开后默认 30 天、1 GB）。默认关闭；元数据和请求详情始终会记录。 |
 | `auto-update` | 更新检查及其跟随的渠道（默认 `main`，预览版用 `dev`）。 |
+| `codex-upstream-incremental`、`codex-image-files` | 每轮只向 Codex 上游发送新增的内容、重复的截图只上传一次，用来省上行流量。两项默认都关闭。 |
 | `cors-allow-origins` | 允许调用 API 的浏览器与扩展来源。 |
+
+> [!IMPORTANT]
+> 路由、代理池、客户端 Key 和权限模板存在数据库里。首次启动会从 `config.yaml` 导入它们，并从文件中移除；之后请在面板里修改。
 
 ```yaml
 # 完整请求体保留 7 天，总量不超过 2 GB
@@ -337,19 +398,23 @@ auto-update:
 
 ```text
 CliRelay/
-├── cmd/server/               # 程序入口与命令行模式
+├── cmd/                      # 服务入口，以及 DNS 监视与数据库主机上报程序
 ├── internal/api/             # HTTP 服务、管理路由、中间件
 ├── internal/auth/            # 各上游的 OAuth、Cookie 与设备码登录
 ├── internal/runtime/         # 各上游执行器、调度、冷却
 ├── internal/translator/      # OpenAI ⇄ Anthropic ⇄ Gemini ⇄ Responses 协议转换
 ├── internal/identity/        # 租户、用户、角色、权限、菜单、审计日志
+├── internal/enduser/         # 门户账号、名下的 Key 与权限模板
+├── internal/contentmoderation/ # 敏感词、审核配置、隐私脱敏
+├── internal/alerting/        # 告警规则与发送
+├── internal/cluster/         # 节点成员、选主、共享状态
 ├── internal/usage/           # 请求日志、汇总、监控接口、数据保留
 ├── internal/config/          # 配置解析、默认值、迁移
 ├── internal/store/           # 本地、Git、PostgreSQL 与对象存储持久化
 ├── internal/managementasset/ # /manage 面板托管与资源同步
 ├── internal/tui/             # 终端管理界面
 ├── sdk/                      # 可嵌入的 Go SDK、处理器与执行器
-├── deploy/                   # 集群组件与部署脚本
+├── deploy/                   # 集群与单节点部署组件
 └── docker-compose.yml        # 默认的容器部署
 ```
 
@@ -364,13 +429,13 @@ CliRelay/
 
 | 文档 | 内容 |
 | :-- | :-- |
-| [入门指南](https://help.router-for.me/) | 安装与客户端接入 |
-| [管理 API](https://help.router-for.me/management/api) | 管理接口的 REST 参考 |
-| [Amp CLI](https://help.router-for.me/agent-client/amp-cli.html) | 让 Amp CLI 与 IDE 扩展接入 CliRelay |
 | [生产检查清单](docs/production-checklist_CN.md) | 团队共享网关与 NAS 部署 |
+| [反向代理](docs/reverse-proxy_CN.md) | 在 CliRelay 前面放 nginx 等代理 |
 | [PostgreSQL / Redis 运行时](docs/postgres-redis-migration.md) | 运行时数据栈的搭建与验证 |
 | [多实例部署](docs/multi-instance-deployment_CN.md) | 多节点共享 PostgreSQL：故障转移、主库切换、滚动发布 |
+| [Codex 模型目录接口](docs/codex-model-catalog_CN.md) | 给 Codex CLI 与 Desktop 的模型列表 |
 | [SDK 使用](docs/sdk-usage_CN.md) · [进阶](docs/sdk-advanced_CN.md) · [鉴权](docs/sdk-access_CN.md) · [监听](docs/sdk-watcher_CN.md) | 在 Go 应用中嵌入代理 |
+| [CLIProxyAPI 文档](https://help.router-for.me/) · [管理 API](https://help.router-for.me/management/api) | 上游项目的指南，只覆盖 CliRelay 沿用的部分，不含我们新增的 |
 
 ## 参与贡献
 
