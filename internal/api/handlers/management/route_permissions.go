@@ -356,7 +356,9 @@ func permissionForManagementRequest(method, path string) string {
 	// Alerting is a tenant-level setting: each tenant picks its own channels and
 	// thresholds. Sending a test message is a POST, so it takes the write
 	// permission: it makes the server call out to an address the caller chose.
-	case relative == "/alerts" || strings.HasPrefix(relative, "/alerts/"):
+	case relative == "/alerts" || strings.HasPrefix(relative, "/alerts/"),
+		// What the tenant's portal users are shown about the service.
+		relative == "/service-status":
 		if write {
 			return "tenant_settings.write"
 		}

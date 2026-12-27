@@ -269,6 +269,10 @@ func TestGetPublicUsageSummary(t *testing.T) {
 				DailySpendingLimit *float64 `json:"daily-spending-limit"`
 				DailySpendingUsed  *float64 `json:"daily-spending-used"`
 			} `json:"limits"`
+			QuotaScopes []struct {
+				QuotaLimits quota.Matrix    `json:"quota-limits"`
+				QuotaUsage  quota.UsageView `json:"quota-usage"`
+			} `json:"quota-scopes"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatalf("unmarshal: %v", err)
@@ -290,6 +294,18 @@ func TestGetPublicUsageSummary(t *testing.T) {
 		}
 		if got.Limits.DailySpendingLimit == nil || *got.Limits.DailySpendingLimit != 5 {
 			t.Fatalf("daily-spending-limit = %v, want 5", got.Limits.DailySpendingLimit)
+		}
+		// The scope carries the whole table, so a cap on requests is as visible as
+		// one on dollars.
+		if len(got.QuotaScopes) != 1 {
+			t.Fatalf("quota scopes = %+v, want one", got.QuotaScopes)
+		}
+		scope := got.QuotaScopes[0]
+		if limits := scope.QuotaLimits; limits.Requests.Day != 10 || limits.Requests.Lifetime != 100 || limits.Cost.Day != 5 || limits.Cost.Lifetime != 50 {
+			t.Fatalf("quota-limits = %+v", limits)
+		}
+		if used := scope.QuotaUsage.Total; used.Requests.Day != 1 || used.Requests.Lifetime != 1 || used.Tokens.Day != 30 {
+			t.Fatalf("quota-usage = %+v, want 1 request and 30 tokens today", used)
 		}
 
 		// unlimited key omits limits

@@ -53,6 +53,8 @@ func registerManagementSettingsRoutes(group *gin.RouterGroup, h *managementhandl
 	group.POST("/observability/metrics/token", h.PostObservabilityMetricsToken)
 
 	// Loop protection of the tenant, and the override of one of its API keys.
+	group.GET("/service-status", h.GetServiceStatusSettings)
+	group.PUT("/service-status", h.PutServiceStatusSettings)
 	group.GET("/loop-guard", h.GetLoopGuard)
 	group.PUT("/loop-guard", h.PutLoopGuard)
 	group.GET("/loop-guard/keys/:id", h.GetLoopGuardKey)

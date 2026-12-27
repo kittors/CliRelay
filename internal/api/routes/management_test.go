@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 438; got != want {
+	if got, want := len(routes), 441; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -221,6 +221,8 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		// Loop protection: the tenant's switches are a tenant setting, a key's
 		// override belongs to the key editor. An id that looks like another route
 		// must not change which permission applies.
+		{http.MethodGet, "/v0/management/service-status", "tenant_settings.read"},
+		{http.MethodPut, "/v0/management/service-status", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/loop-guard", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/loop-guard", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/loop-guard/keys/key-1", "api_keys.read"},
@@ -547,6 +549,7 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/logging-to-file",
 		"GET /v0/management/logs",
 		"GET /v0/management/logs-max-total-size-mb",
+		"GET /v0/management/service-status",
 		"GET /v0/management/loop-guard",
 		"GET /v0/management/loop-guard/keys/:id",
 		"GET /v0/management/max-retry-interval",
@@ -694,6 +697,7 @@ func expectedManagementRoutes() []string {
 		"POST /v0/management/proxy-pool/check",
 		"POST /v0/management/proxy-pool/:id/adopt",
 		"POST /v0/management/public/usage",
+		"POST /v0/management/public/service-status",
 		"POST /v0/management/public/usage/chart-data",
 		"POST /v0/management/public/usage/logs",
 		"POST /v0/management/public/usage/logs/:id/content",
@@ -736,6 +740,7 @@ func expectedManagementRoutes() []string {
 		"PUT /v0/management/image-generation/size-presets",
 		"PUT /v0/management/logging-to-file",
 		"PUT /v0/management/logs-max-total-size-mb",
+		"PUT /v0/management/service-status",
 		"PUT /v0/management/loop-guard",
 		"PUT /v0/management/loop-guard/keys/:id",
 		"PUT /v0/management/max-retry-interval",

@@ -193,15 +193,15 @@ func TestPoolCapacityCacheReusesAnAnswerForAShortTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, _ := cache.get(context.Background(), "tenant-a", now.Add(poolCapacityTTL-time.Second), compute)
+	again, _ := cache.get(context.Background(), "tenant-a", now.Add(tenantAnswerTTL-time.Second), compute)
 	if calls.Load() != 1 || !again.GeneratedAt.Equal(first.GeneratedAt) {
 		t.Fatalf("computed %d times, want the second call served from the cache", calls.Load())
 	}
-	if _, _ = cache.get(context.Background(), "tenant-a", now.Add(poolCapacityTTL), compute); calls.Load() != 2 {
+	if _, _ = cache.get(context.Background(), "tenant-a", now.Add(tenantAnswerTTL), compute); calls.Load() != 2 {
 		t.Fatalf("computed %d times, want a fresh answer once the TTL passed", calls.Load())
 	}
 	// Another tenant never gets this tenant's answer.
-	if _, _ = cache.get(context.Background(), "tenant-b", now.Add(poolCapacityTTL), compute); calls.Load() != 3 {
+	if _, _ = cache.get(context.Background(), "tenant-b", now.Add(tenantAnswerTTL), compute); calls.Load() != 3 {
 		t.Fatalf("computed %d times, want a separate answer per tenant", calls.Load())
 	}
 	// A clock that stepped back does not make an answer from the future valid.
@@ -342,7 +342,7 @@ func TestPoolCapacityCacheStaysBounded(t *testing.T) {
 	var cache poolCapacityCache
 	now := time.Now()
 	compute := func(context.Context, time.Time) (poolCapacityResponse, error) { return okResponse(1), nil }
-	for i := 0; i < poolCapacityMaxTenants+50; i++ {
+	for i := 0; i < tenantAnswerMaxTenants+50; i++ {
 		// Each tenant asked a minute after the one before: everything older is stale.
 		tenant := string(rune('a'+i%26)) + string(rune('a'+i/26%26)) + string(rune('a'+i/676))
 		if _, err := cache.get(context.Background(), tenant, now.Add(time.Duration(i)*time.Minute), compute); err != nil {
@@ -352,8 +352,8 @@ func TestPoolCapacityCacheStaysBounded(t *testing.T) {
 	cache.mu.Lock()
 	size := len(cache.entries)
 	cache.mu.Unlock()
-	if size > poolCapacityMaxTenants+1 {
-		t.Fatalf("the cache holds %d tenants, want it bounded near %d", size, poolCapacityMaxTenants)
+	if size > tenantAnswerMaxTenants+1 {
+		t.Fatalf("the cache holds %d tenants, want it bounded near %d", size, tenantAnswerMaxTenants)
 	}
 }
 

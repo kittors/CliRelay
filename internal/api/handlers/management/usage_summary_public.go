@@ -28,6 +28,23 @@ type quotaScopeBody struct {
 	PeriodSpending       []quota.PeriodSpending `json:"period-spending"`
 	DailySpendingUsed    float64                `json:"daily-spending-used"`
 	LifetimeSpendingUsed float64                `json:"lifetime-spending-used"`
+	// Every configured cap, not only the dollar periods above: a subject limited
+	// by requests or tokens has an empty PeriodSpending, and a client that reads
+	// just that would call it unlimited.
+	QuotaLimits quota.Matrix    `json:"quota-limits"`
+	QuotaUsage  quota.UsageView `json:"quota-usage"`
+}
+
+func newQuotaScopeBody(scope string, period quota.PeriodSpendingLimits, limits quota.Matrix, snapshot usage.QuotaUsageSnapshot) quotaScopeBody {
+	used := snapshot.PeriodSpending()
+	return quotaScopeBody{
+		Scope:                scope,
+		PeriodSpending:       quota.BuildPeriodSpending(period, used),
+		DailySpendingUsed:    used.Day,
+		LifetimeSpendingUsed: used.Lifetime,
+		QuotaLimits:          limits,
+		QuotaUsage:           snapshot.UsageView(nil),
+	}
 }
 
 // usageLimitsBody exposes only limits that are configured (>0) plus live usage.
@@ -195,11 +212,11 @@ func buildPublicQuotaScopes(subject publicUsageSubject, row *usage.APIKeyRow) ([
 		accountQuota := usage.GetEndUserQuota(subject.EndUserID)
 		if accountQuota != nil {
 			effective := usage.EffectiveEndUserQuota(*accountQuota)
-			used, err := usage.QueryPeriodSpendingByEndUserForTenant(subject.TenantID, subject.EndUserID)
+			snapshot, err := usage.QueryEndUserQuotaUsageSnapshot(subject.TenantID, subject.EndUserID)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, quotaScopeBody{Scope: "account", PeriodSpending: quota.BuildPeriodSpending(effective.PeriodSpendingLimits, used), DailySpendingUsed: used.Day, LifetimeSpendingUsed: used.Lifetime})
+			out = append(out, newQuotaScopeBody("account", effective.PeriodSpendingLimits, effective.QuotaMatrix(), snapshot))
 		}
 		// Portal token requests represent the account only. Raw owned keys include both scopes.
 		if subject.APIKey == "" {
@@ -209,11 +226,12 @@ func buildPublicQuotaScopes(subject publicUsageSubject, row *usage.APIKeyRow) ([
 	if row != nil && !row.Disabled {
 		keyLimits := row.PeriodSpendingLimits
 		keyLimits.Day = row.DailySpendingLimit
-		used, err := usage.QueryPeriodSpendingByAPIKeyIDForTenant(subject.TenantID, row.ID)
+		snapshot, err := usage.QueryAPIKeyQuotaUsageSnapshot(subject.TenantID, row.ID)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, quotaScopeBody{Scope: "key", PeriodSpending: quota.BuildPeriodSpending(keyLimits, used), DailySpendingUsed: used.Day, LifetimeSpendingUsed: used.Lifetime})
+		limits := apikeysettings.KeyQuotaMatrix(usage.EffectiveAPIKeyRowForTenant(subject.TenantID, *row))
+		out = append(out, newQuotaScopeBody("key", keyLimits, limits, snapshot))
 	}
 	return out, nil
 }
