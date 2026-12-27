@@ -21,7 +21,7 @@ import (
 // it, where the catalog has none.
 //
 // It only ever fills a gap:
-//   - a row an operator entered (source "user") is never touched;
+//   - a row an operator entered (source "user") or priced is never touched;
 //   - prices are written only into a row without an effective price, and the
 //     other fields only where they are empty;
 //   - a system-catalog row is only added or filled when no tenant's current
@@ -33,10 +33,11 @@ import (
 
 const (
 	modelCatalogAutofillInterval = 30 * time.Minute
-	// The OpenRouter list is large and changes slowly; one fetch serves the
-	// passes of several hours.
-	modelCatalogAutofillListTTL   = 6 * time.Hour
-	modelCatalogAutofillFetchTime = 60 * time.Second
+	// The autofill and the price refresh run at the same pace and share one
+	// fetch. It must not outlive a pass: a list kept for hours hid new models and
+	// new prices for as long.
+	modelCatalogAutofillListTTL   = 25 * time.Minute
+	modelCatalogAutofillFetchTime = 75 * time.Second
 	modelCatalogAutofillSource    = openRouterModelSource
 )
 
@@ -46,10 +47,12 @@ var modelCatalogAutofillList struct {
 	fetchedAt time.Time
 }
 
-func modelCatalogAutofillRemoteModels(ctx context.Context, now time.Time) ([]OpenRouterRemoteModel, error) {
+// openRouterModelList returns the OpenRouter list, fetching it when the shared
+// copy is older than maxAge.
+func openRouterModelList(ctx context.Context, now time.Time, maxAge time.Duration) ([]OpenRouterRemoteModel, error) {
 	modelCatalogAutofillList.Lock()
 	defer modelCatalogAutofillList.Unlock()
-	if len(modelCatalogAutofillList.models) > 0 && now.Sub(modelCatalogAutofillList.fetchedAt) < modelCatalogAutofillListTTL {
+	if len(modelCatalogAutofillList.models) > 0 && now.Sub(modelCatalogAutofillList.fetchedAt) < maxAge {
 		return modelCatalogAutofillList.models, nil
 	}
 	openRouterModelFetcherMu.RLock()
@@ -69,7 +72,8 @@ func modelCatalogAutofillRemoteModels(ctx context.Context, now time.Time) ([]Ope
 	return models, nil
 }
 
-func resetModelCatalogAutofillListForTest() {
+// ResetOpenRouterModelListForTest forgets the shared OpenRouter list.
+func ResetOpenRouterModelListForTest() {
 	modelCatalogAutofillList.Lock()
 	defer modelCatalogAutofillList.Unlock()
 	modelCatalogAutofillList.models = nil
@@ -335,7 +339,7 @@ func runModelCatalogAutofill(ctx context.Context, now time.Time) {
 	if len(targets) == 0 {
 		return
 	}
-	remote, err := modelCatalogAutofillRemoteModels(ctx, now)
+	remote, err := openRouterModelList(ctx, now, modelCatalogAutofillListTTL)
 	if err != nil {
 		log.Warnf("usage: model catalog autofill: fetch OpenRouter models: %v", err)
 		return
@@ -380,14 +384,14 @@ func runModelCatalogAutofill(ctx context.Context, now time.Time) {
 func autofillPlan(target autofillTarget, model OpenRouterRemoteModel, tenants []string) (string, ModelConfigRow, bool) {
 	if !isSystemTenant(target.tenantID) {
 		if own, ok := modelConfigStoreForTenant(target.tenantID).GetModelConfig(target.modelID); ok {
-			if strings.EqualFold(strings.TrimSpace(own.Source), "user") || !own.Enabled || hasEffectiveModelPricing(own) {
+			if strings.EqualFold(strings.TrimSpace(own.Source), "user") || own.PriceLocked || !own.Enabled || hasEffectiveModelPricing(own) {
 				return "", ModelConfigRow{}, false
 			}
 			return target.tenantID, autofillMerge(own, model), true
 		}
 	}
 	existing, exists := modelConfigStoreForTenant(systemTenantID).GetModelConfig(target.modelID)
-	if exists && (strings.EqualFold(strings.TrimSpace(existing.Source), "user") || !existing.Enabled || hasEffectiveModelPricing(existing)) {
+	if exists && (strings.EqualFold(strings.TrimSpace(existing.Source), "user") || existing.PriceLocked || !existing.Enabled || hasEffectiveModelPricing(existing)) {
 		return "", ModelConfigRow{}, false
 	}
 	if !exists {

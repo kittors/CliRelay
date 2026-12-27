@@ -36,6 +36,9 @@ type UpsertConfigInput struct {
 	CacheReadPricePerMillion  float64
 	CacheWritePricePerMillion float64
 	PricePerCall              float64
+	// PriceLocked says whether an operator set this price, so that the automatic
+	// price refresh leaves it alone. Nil leaves it to whether the price changed.
+	PriceLocked *bool
 }
 
 type OwnerPresetWithCount struct {
@@ -127,7 +130,8 @@ func UpsertConfigForTenant(tenantID string, input UpsertConfigInput) (usage.Mode
 	if originalID != "" {
 		lookupID = originalID
 	}
-	if existing, ok := usage.GetModelConfigForTenant(tenantID, lookupID); ok {
+	existing, ok := usage.GetModelConfigForTenant(tenantID, lookupID)
+	if ok {
 		if input.InputModalities == nil {
 			row.InputModalities = existing.InputModalities
 		}
@@ -154,6 +158,8 @@ func UpsertConfigForTenant(tenantID string, input UpsertConfigInput) (usage.Mode
 		}
 	}
 
+	row.PriceLocked = priceLockedAfterEdit(input.PriceLocked, existing, row)
+
 	if originalID != "" && originalID != row.ModelID {
 		if err := usage.DeleteModelConfigForTenant(tenantID, originalID); err != nil {
 			return usage.ModelConfigRow{}, err
@@ -169,6 +175,19 @@ func UpsertConfigForTenant(tenantID string, input UpsertConfigInput) (usage.Mode
 		return row, nil
 	}
 	return saved, nil
+}
+
+// priceLockedAfterEdit decides whether a saved price counts as set by hand. A
+// panel that does not know the setting sends every field on each save, so only a
+// price that differs from the stored one says the operator entered it.
+func priceLockedAfterEdit(requested *bool, existing, saved usage.ModelConfigRow) bool {
+	if requested != nil {
+		return *requested
+	}
+	if usage.SameModelPrice(existing, saved) {
+		return existing.PriceLocked
+	}
+	return true
 }
 
 func DeleteConfig(modelID string) error { return DeleteConfigForTenant("", modelID) }
@@ -268,11 +287,13 @@ func ListPricingForTenant(tenantID string) []usage.ModelPricingRow {
 func UpsertPricing(items []PricingUpsertItem) (int, error) { return UpsertPricingForTenant("", items) }
 func UpsertPricingForTenant(tenantID string, items []PricingUpsertItem) (int, error) {
 	updated := 0
+	priced := make([]string, 0, len(items))
 	for _, item := range items {
 		modelID := strings.TrimSpace(item.ModelID)
 		if modelID == "" {
 			continue
 		}
+		existing, _ := usage.GetModelConfigForTenant(tenantID, modelID)
 		if err := usage.UpsertModelPricingV2ForTenant(tenantID,
 			modelID,
 			item.InputPricePerMillion,
@@ -284,8 +305,11 @@ func UpsertPricingForTenant(tenantID string, items []PricingUpsertItem) (int, er
 			return updated, err
 		}
 		updated++
+		if saved, ok := usage.GetModelConfigForTenant(tenantID, modelID); ok && !usage.SameModelPrice(existing, saved) {
+			priced = append(priced, modelID)
+		}
 	}
-	return updated, nil
+	return updated, usage.LockModelPricesForTenant(tenantID, priced)
 }
 
 func GetOpenRouterSyncState() usage.OpenRouterModelSyncState {
@@ -293,7 +317,7 @@ func GetOpenRouterSyncState() usage.OpenRouterModelSyncState {
 }
 
 func GetOpenRouterSyncStateForTenant(tenantID string) usage.OpenRouterModelSyncState {
-	return usage.GetOpenRouterModelSyncStateForTenant(tenantID)
+	return withPriceRefresh(tenantID, usage.GetOpenRouterModelSyncStateForTenant(tenantID))
 }
 
 func UpdateOpenRouterSyncSettings(enabled bool, intervalMinutes int) (usage.OpenRouterModelSyncState, error) {
@@ -301,7 +325,27 @@ func UpdateOpenRouterSyncSettings(enabled bool, intervalMinutes int) (usage.Open
 }
 
 func UpdateOpenRouterSyncSettingsForTenant(tenantID string, enabled bool, intervalMinutes int) (usage.OpenRouterModelSyncState, error) {
-	return usage.UpdateOpenRouterModelSyncSettingsForTenant(tenantID, enabled, intervalMinutes)
+	state, err := usage.UpdateOpenRouterModelSyncSettingsForTenant(tenantID, enabled, intervalMinutes)
+	return withPriceRefresh(tenantID, state), err
+}
+
+// SetPriceRefreshEnabledForTenant turns the automatic price refresh on or off.
+func SetPriceRefreshEnabledForTenant(tenantID string, enabled bool) (usage.OpenRouterModelSyncState, error) {
+	err := usage.SetModelPriceRefreshEnabledForTenant(tenantID, enabled)
+	return GetOpenRouterSyncStateForTenant(tenantID), err
+}
+
+// RefreshPricesForTenant checks the tenant's prices now and returns how many
+// changed.
+func RefreshPricesForTenant(ctx context.Context, tenantID string) (int, usage.OpenRouterModelSyncState, error) {
+	changed, err := usage.RefreshModelPricesForTenant(ctx, tenantID)
+	return changed, GetOpenRouterSyncStateForTenant(tenantID), err
+}
+
+func withPriceRefresh(tenantID string, state usage.OpenRouterModelSyncState) usage.OpenRouterModelSyncState {
+	refresh := usage.GetModelPriceRefreshStateForTenant(tenantID)
+	state.PriceRefresh = &refresh
+	return state
 }
 
 func RunOpenRouterSync(ctx context.Context) (usage.OpenRouterModelSyncResult, usage.OpenRouterModelSyncState, error) {
@@ -309,7 +353,8 @@ func RunOpenRouterSync(ctx context.Context) (usage.OpenRouterModelSyncResult, us
 }
 
 func RunOpenRouterSyncForTenant(ctx context.Context, tenantID string) (usage.OpenRouterModelSyncResult, usage.OpenRouterModelSyncState, error) {
-	return usage.RunOpenRouterModelSyncForTenant(ctx, tenantID)
+	result, state, err := usage.RunOpenRouterModelSyncForTenant(ctx, tenantID)
+	return result, withPriceRefresh(tenantID, state), err
 }
 
 func sourceForScope(scope string) string {

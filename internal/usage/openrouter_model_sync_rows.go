@@ -29,6 +29,9 @@ func openRouterRowForTenant(tenantID, modelID string) (row ModelConfigRow, exist
 		return ModelConfigRow{}, false, false
 	}
 	row, ok := modelConfigStoreForTenant(systemTenantID).GetModelConfig(modelID)
+	// The tenant gets a copy of its own to sync; a price the platform fixed for
+	// its catalog does not fix the copy's.
+	row.PriceLocked = false
 	return row, ok, ok
 }
 

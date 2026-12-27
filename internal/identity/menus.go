@@ -100,6 +100,9 @@ var MenuCatalog = []MenuSeed{
 	{Code: "runtime.system", Type: "menu", Path: "/runtime/system", Component: "system", LabelKey: "shell.nav_system", Icon: "info", PermissionCode: "system.status.read", SortOrder: 70},
 	// Runtime / observability
 	{Code: "runtime.monitor", ParentCode: "group.runtime", Type: "menu", Path: "/runtime/monitor", Component: "monitor", LabelKey: "shell.nav_monitor", Icon: "activity", PermissionCode: "monitor.read", SortOrder: 10},
+	// Quota and cost per reset period and per day; reads the accounts, and adds who
+	// used them for those who may read the monitor center.
+	{Code: "runtime.usage-board", ParentCode: "group.runtime", Type: "menu", Path: "/runtime/usage-board", Component: "usage-board", LabelKey: "shell.nav_usage_board", Icon: "chart-column", PermissionCode: "auth_files.read", SortOrder: 15},
 	{Code: "runtime.request-logs", ParentCode: "group.runtime", Type: "menu", Path: "/runtime/request-logs", Component: "request-logs", LabelKey: "shell.nav_request_logs", Icon: "scroll-text", PermissionCode: "request_logs.read", SortOrder: 20},
 	// Privacy masking's records and settings; the same people as content moderation's see them.
 	{Code: "runtime.privacy-masking", ParentCode: "group.runtime", Type: "menu", Path: "/runtime/privacy-masking", Component: "privacy-masking", LabelKey: "shell.nav_privacy_masking", Icon: "shield-check", PermissionCode: "content_moderation.read", SortOrder: 25},

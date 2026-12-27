@@ -72,7 +72,7 @@ PostgreSQL 15+ is the source of truth for runtime data. Redis 7+ holds caches, l
 | :-- | :-- |
 | 🔌 **One endpoint, every provider** | Claude, Codex, Gemini CLI, Antigravity, Vertex, Bedrock, xAI/Grok, Qwen, Kimi, iFlow, OpenCode Go, ClinePass, Ollama Cloud, Command Code and any OpenAI-compatible upstream behind `http://your-host:8317`, speaking OpenAI Chat / Responses, Anthropic Messages and Gemini, plus image and video generation. |
 | 🧭 **Routing that survives bad days** | Channel groups and custom paths decide where traffic may go. Accounts are picked by weight, by load, one after another, or by whose quota renews first, with sessions pinned if you like. Cooldowns, failover and first-token timeouts move a request off a failing account; virtual models move it on to another model. |
-| 📈 **See everything** | A monitor center with a health score, live traffic, the requests in flight, P50–P99 latency and time to first token, failure analysis and a portal user → model → channel traffic flow, plus a searchable log of every request with its client, tokens, latency, cost and retries. Prometheus can scrape `/metrics` once you turn it on. |
+| 📈 **See everything** | A monitor center with a health score, live traffic, the requests in flight, P50–P99 latency and time to first token, failure analysis and a portal user → model → channel traffic flow, how much quota each AI account used in every reset period, plus a searchable log of every request with its client, tokens, latency, cost and retries. Prometheus can scrape `/metrics` once you turn it on. |
 | 🔔 **Hear about it first** | Webhook, Feishu and Telegram alerts when an account nears its quota or keeps failing, a key nears its spending limit, an egress proxy trips, or unused quota is about to reset. |
 | 💳 **Control spend** | Client keys grouped under portal accounts, reusable permission templates, limits on cost, requests and tokens per 5 hours, day, week, month or in total, per-model limits, RPM, TPM and concurrency, per-model pricing, and optional self-service plans and top-ups paid with WeChat Pay or Alipay. |
 | 🙋 **A page for your users** | A portal that shows what is left, where it went and whether the service is working, on a computer or a phone. Anyone holding a key can check it without signing in. |
@@ -131,6 +131,10 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 | :-- | :-- |
 | <img src="docs/images/readme-showcase/dashboard.png" width="100%" alt="Dashboard with request, token, cost and cache KPIs and a live system monitor" /> | <img src="docs/images/readme-showcase/request-logs.png" width="100%" alt="Request log table with channel, user, cache and token columns" /> |
 
+| Quota usage by reset period | Quota usage by day |
+| :-- | :-- |
+| <img src="docs/images/readme-showcase/usage-board.png" width="100%" alt="Each AI account with its reset periods as usage curves" /> | <img src="docs/images/readme-showcase/usage-board-daily.png" width="100%" alt="Daily quota share per account as a heatmap, next to the users behind it" /> |
+
 | Server nodes | Privacy masking |
 | :-- | :-- |
 | <img src="docs/images/readme-showcase/server-nodes.png" width="100%" alt="Two server nodes and the database, each on one card" /> | <img src="docs/images/readme-showcase/privacy-masking.png" width="100%" alt="Masked values by client and channel, with a list of recent requests" /> |
@@ -143,6 +147,9 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 - **Dashboard** summarises requests, success rate, tokens, cost, failures and cache ratio for today, 7 or 30 days, next to a live system monitor (CPU, memory, disk, database and log storage).
   - **Server nodes** has one card per node: CPU (running and stolen by the hypervisor), memory, disks, quota and throttling, traffic, egress, and the database and Redis round trips. Whatever is off colours its card; the details open in place.
   - The **Database** card next to them shows connections against the limit, WAL, replication and archive connections, long transactions, lock waits and cache hit ratio. A database on its own machine reports CPU and disks through `clirelay-hostagent` ([multi-instance deployment §4.10](docs/multi-instance-deployment.md#410-node-disk-and-database-monitoring)).
+- **Quota usage** follows the quota of each AI account.
+  - One block per reset period shows how far the quota was used, what it cost and whether the reset came early. The current period also shows what a full quota is worth at this pace.
+  - Below it, usage per day as a share of the quota, cost, requests or tokens, by account or by user. Pick an account or a day to see who used it.
 - **Request logs** list every call with its channel, portal user and key, the client that sent it, cache / input / output tokens, latency and cost. Filter by user, model, channel, client and status, follow each retry, and open the request and response bodies when body storage is enabled.
 - **Privacy masking** shows how many values were replaced, which client sent them and which channel each request went to. It is off until a tenant turns it on.
 
@@ -184,14 +191,14 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 
 | Model plaza | Model catalog |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/model-plaza.png" width="100%" alt="Model plaza cards with capabilities, sources and per-million pricing" /> | <img src="docs/images/readme-showcase/model-catalog.png" width="100%" alt="Model catalog with owner, capabilities, billing and price" /> |
+| <img src="docs/images/readme-showcase/model-plaza.png" width="100%" alt="Model plaza cards with capabilities, sources and per-million pricing" /> | <img src="docs/images/readme-showcase/model-catalog.png" width="100%" alt="Model library with automatic price updates and the catalog sync" /> |
 
 | Channel groups | Outbound proxies |
 | :-- | :-- |
 | <img src="docs/images/readme-showcase/channel-groups.png" width="100%" alt="Channel groups with health, members and scheduling" /> | <img src="docs/images/readme-showcase/outbound-proxies.png" width="100%" alt="Reusable outbound proxy pool with latency probes" /> |
 
 - **Model plaza** shows every model the current tenant can reach, with capabilities, the channels that serve it and its price per million tokens.
-- **Model catalog** is where models, owners, capabilities and pricing are maintained, with an optional OpenRouter sync and a built-in model test. When a price is filled in or changed, recent costs are recalculated.
+- **Model catalog** is where models, owners, capabilities and pricing are maintained, with an optional OpenRouter sync and a built-in model test. Prices are checked against OpenRouter every 30 minutes and what changed is listed; a price you set by hand is left alone. When you fill in or change a price yourself, recent costs are recalculated.
 - **Virtual models** give clients one name served by several real models, tried in order or by weight. If a member has no account free or its upstream fails, the next one takes over before anything has reached the client.
 - **Channel groups** decide which channels a key may use and how traffic is spread inside the group; groups can follow new upstream models automatically. The same page shows how much quota each account pool has left and when it would run out, and **Simulate a request** shows where a key's request for a model would go, and why, without sending it.
 - **Image and video models** can be tried from the panel; clients reach them at `/v1/images/generations`, `/v1/images/edits` and `/v1/videos/generations`.
@@ -249,10 +256,11 @@ People who only use the gateway never need the control panel. CliRelay serves th
 
 - **What is left** in each quota window, when it resets, and whether it lasts at the current pace.
 - **Whether the service is working**, per upstream and over the last 24 hours, with an optional notice from you. The board names no account and no channel. It is off by default; turn it on with *Portal Accounts → Portal status and notice*.
+- **Codex quota resets**: when the account pool last got its quota back ahead of schedule, and when the next refill is due.
 - **Every request** with its tokens, time to first token, cost and retries.
 - **Keys they manage themselves**: create, limit, rotate and disable.
 - **A phone layout of its own**: the page keeps itself up to date and refreshes on a pull; accounts, language and theme sit in a side sheet behind the avatar.
-- **Billing, sensitive words and privacy masking** appear only where you have turned them on. Billing collects WeChat Pay and Alipay payments through XunhuPay.
+- **You decide what they see.** *Portal Accounts → Portal features* switches the status board, quota resets, key management, privacy masking and billing on or off per permission profile; sensitive words are granted per account. Billing collects WeChat Pay and Alipay payments through XunhuPay.
 
 To let someone in, create an account under *Portal Accounts → New user* and share the address, username and password.
 

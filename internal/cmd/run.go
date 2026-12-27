@@ -374,7 +374,11 @@ func defaultRuntimeDataStackMaintenanceOps() runtimeDataStackMaintenanceOps {
 			}
 			// Last: it repairs the anchors the metered-probe pass above cannot see,
 			// those held on a period the upstream refilled rather than spent out.
-			return usage.RunAIAccountSubjectCycleRefillRepairAtInit()
+			if err := usage.RunAIAccountSubjectCycleRefillRepairAtInit(); err != nil {
+				return err
+			}
+			// Reads the readings only, never the anchors repaired above.
+			return usage.RunAIAccountQuotaDaysBackfillAtInit()
 		},
 		scheduleUsageRollupCatchup:        usage.ScheduleUsageRollupBlueGreenCatchup,
 		scheduleRequestLogKeyMasking:      usage.ScheduleRequestLogAPIKeyMasking,

@@ -196,3 +196,67 @@ func TestListOwnerPresetsWithCounts(t *testing.T) {
 		t.Fatalf("counts[acme-ai] = %d, want 2", counts["acme-ai"])
 	}
 }
+
+// Saving a model in the panel sends every field back, so only a price that
+// changed may count as set by hand and shield the model from the price refresh.
+func TestUpsertConfigLocksOnlyAPriceTheOperatorChanged(t *testing.T) {
+	initModelConfigServiceTestDB(t)
+	if err := usage.UpsertModelConfig(usage.ModelConfigRow{
+		ModelID: "synced-model", Enabled: true, PricingMode: "token", Source: "openrouter",
+		InputPricePerMillion: 2, OutputPricePerMillion: 8, CachedPricePerMillion: 0.2, CacheReadPricePerMillion: 0.2,
+	}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	save := func(input float64, description string, locked *bool) usage.ModelConfigRow {
+		t.Helper()
+		saved, err := UpsertConfig(UpsertConfigInput{
+			OriginalID: "synced-model", ModelID: "synced-model", Scope: "library", Enabled: true, Description: description,
+			PricingMode: "token", InputPricePerMillion: input, OutputPricePerMillion: 8, CacheReadPricePerMillion: 0.2,
+			// The panel shows the cache write price the model is billed at.
+			CacheWritePricePerMillion: 0.2, PriceLocked: locked,
+		})
+		if err != nil {
+			t.Fatalf("save: %v", err)
+		}
+		return saved
+	}
+	yes, no := true, false
+	if saved := save(2, "described", nil); saved.PriceLocked {
+		t.Error("editing the description locked the price")
+	}
+	if saved := save(3, "described", nil); !saved.PriceLocked {
+		t.Error("a new price is not locked")
+	}
+	if saved := save(3, "described again", nil); !saved.PriceLocked {
+		t.Error("a later edit unlocked the price")
+	}
+	if saved := save(3, "described again", &no); saved.PriceLocked {
+		t.Error("handing the price back to the refresh did not unlock it")
+	}
+	if saved := save(3, "described again", &yes); !saved.PriceLocked {
+		t.Error("pinning the current price did not lock it")
+	}
+}
+
+func TestUpsertPricingLocksChangedPrices(t *testing.T) {
+	initModelConfigServiceTestDB(t)
+	for _, id := range []string{"changed", "resent"} {
+		if err := usage.UpsertModelConfig(usage.ModelConfigRow{
+			ModelID: id, Enabled: true, PricingMode: "token", InputPricePerMillion: 2, OutputPricePerMillion: 8,
+		}); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+	updated, err := UpsertPricing([]PricingUpsertItem{
+		{ModelID: "changed", InputPricePerMillion: 1, OutputPricePerMillion: 8},
+		{ModelID: "resent", InputPricePerMillion: 2, OutputPricePerMillion: 8},
+	})
+	if err != nil || updated != 2 {
+		t.Fatalf("updated %d: %v", updated, err)
+	}
+	for id, want := range map[string]bool{"changed": true, "resent": false} {
+		if row, _ := usage.GetModelConfig(id); row.PriceLocked != want {
+			t.Errorf("%s locked = %v, want %v", id, row.PriceLocked, want)
+		}
+	}
+}

@@ -37,7 +37,7 @@ func TestPostgresPricingResync(t *testing.T) {
 	}
 	clean()
 	t.Cleanup(clean)
-	resetModelCatalogAutofillListForTest()
+	ResetOpenRouterModelListForTest()
 
 	if err := UpsertAPIKey(APIKeyRow{ID: "key-pg-resync", Key: "sk-pg-resync", Name: "Resync"}); err != nil {
 		t.Fatalf("api key: %v", err)

@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 445; got != want {
+	if got, want := len(routes), 447; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -82,6 +82,8 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		"GET /v0/management/usage/monitor/realtime",
 		"POST /v0/management/ai-accounts/status-refresh",
 		"GET /v0/management/ai-accounts/pool-capacity",
+		"GET /v0/management/ai-accounts/usage-board",
+		"GET /v0/management/usage/daily-consumers",
 		"GET /v0/management/alerts/settings",
 		"PUT /v0/management/alerts/settings",
 		"POST /v0/management/alerts/test",
@@ -190,6 +192,9 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodPost, "/v0/management/ai-accounts/status-refresh", "auth_files.write"},
 		{http.MethodGet, "/v0/management/ai-accounts/status-refresh/job-1", "auth_files.read"},
 		{http.MethodGet, "/v0/management/ai-accounts/pool-capacity", "auth_files.read"},
+		{http.MethodGet, "/v0/management/ai-accounts/usage-board", "auth_files.read"},
+		// Who used the accounts is the monitor center's data, not the account list's.
+		{http.MethodGet, "/v0/management/usage/daily-consumers", "monitor.read"},
 		// Alerting is tenant-level; sending a test makes the server call out, so it is a write.
 		{http.MethodGet, "/v0/management/alerts/settings", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/alerts/settings", "tenant_settings.write"},
@@ -456,6 +461,7 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/ai-accounts/pool-capacity",
 		"GET /v0/management/ai-accounts/status",
 		"GET /v0/management/ai-accounts/status-refresh/:job_id",
+		"GET /v0/management/ai-accounts/usage-board",
 		"POST /v0/management/ai-accounts/status-refresh",
 		"GET /v0/management/alerts/events",
 		"GET /v0/management/alerts/settings",
@@ -611,6 +617,7 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/usage/auth-file-group-trend",
 		"GET /v0/management/usage/auth-file-trend",
 		"GET /v0/management/usage/chart-data",
+		"GET /v0/management/usage/daily-consumers",
 		"GET /v0/management/usage/entity-stats",
 		"GET /v0/management/usage/export",
 		"GET /v0/management/usage/logs",

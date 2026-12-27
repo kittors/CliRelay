@@ -29,7 +29,7 @@ func RecordAIAccountSubjectQuotaPoints(authSubjectID, provider string, points []
 		return fmt.Errorf("usage: shared quota begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	now := time.Now().UTC()
+	now, loc := time.Now().UTC(), getUsageLocation()
 	cycles := make([]AIAccountSubjectQuotaCycle, 0, len(points))
 	for _, point := range points {
 		key := strings.TrimSpace(point.QuotaKey)
@@ -95,6 +95,9 @@ func RecordAIAccountSubjectQuotaPoints(authSubjectID, provider string, points []
 				return upsertErr
 			}
 			cycles = append(cycles, anchored)
+			if err := recordAIAccountQuotaDayTx(tx, anchored, point.Percent, recordedAt, loc); err != nil {
+				return err
+			}
 		}
 		if err == nil {
 			latest, _ := parseStoredTimeString(latestAt.String)
@@ -153,24 +156,33 @@ func anchorAIAccountSubjectQuotaCycleTx(tx *sql.Tx, cycle AIAccountSubjectQuotaC
 	if err != nil {
 		return cycle, fmt.Errorf("usage: load shared quota cycle anchor: %w", err)
 	}
-	if !start.Valid || window != cycle.WindowSeconds {
-		return cycle, nil
+	stored := AIAccountSubjectQuotaCycle{WindowSeconds: window}
+	if start.Valid {
+		stored.CycleStartAt = start.Time.UTC()
 	}
-	storedReset := time.Time{}
 	if reset.Valid {
-		storedReset = reset.Time.UTC()
+		stored.ResetAt = reset.Time.UTC()
 	}
-	if !sameAIAccountSubjectCycle(cycle.CycleStartAt, start.Time, cycle.WindowSeconds) &&
-		aiAccountSubjectCycleRollover(cycle, storedReset, observed) {
-		return cycle, nil
+	return followAIAccountSubjectQuotaAnchor(cycle, stored, observed), nil
+}
+
+// followAIAccountSubjectQuotaAnchor is the decision itself, without the
+// database: the incoming cycle keeps the stored anchor unless it has rolled.
+func followAIAccountSubjectQuotaAnchor(cycle, stored AIAccountSubjectQuotaCycle, observed aiAccountSubjectQuotaObservation) AIAccountSubjectQuotaCycle {
+	if stored.CycleStartAt.IsZero() || stored.WindowSeconds != cycle.WindowSeconds {
+		return cycle
 	}
-	cycle.CycleStartAt = start.Time.UTC()
-	if !storedReset.IsZero() {
+	if !sameAIAccountSubjectCycle(cycle.CycleStartAt, stored.CycleStartAt, cycle.WindowSeconds) &&
+		aiAccountSubjectCycleRollover(cycle, stored.ResetAt, observed) {
+		return cycle
+	}
+	cycle.CycleStartAt = stored.CycleStartAt
+	if !stored.ResetAt.IsZero() {
 		// Keep reset_at consistent with the anchor so the card countdown stops
 		// jittering by a second or two on every probe.
-		cycle.ResetAt = storedReset
+		cycle.ResetAt = stored.ResetAt
 	}
-	return cycle, nil
+	return cycle
 }
 
 // aiAccountSubjectCycleRollover reports whether a probe describes a genuinely new
