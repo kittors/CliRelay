@@ -116,11 +116,9 @@ func openRouterMergeVariantGroups(tenantID string, models []OpenRouterRemoteMode
 		}
 		imageGenerationBase := openRouterIsImageGenerationRow(baseModel)
 		// Aggregate: highest prices, best description, most complete modalities/metadata.
-		bestInputPrice := baseModel.InputPricePerMillion
-		bestOutputPrice := baseModel.OutputPricePerMillion
-		bestCachedPrice := baseModel.CachedPricePerMillion
-		bestCacheWritePrice := baseModel.CacheWritePricePerMillion
-		bestCacheReadPrice := baseModel.CacheReadPricePerMillion
+		// The price is the highest one listed now. Starting from the row's own price
+		// kept a model with only dated listings at the highest price it ever had.
+		listings := make([]OpenRouterRemoteModel, 0, len(entries))
 		bestModalities := struct {
 			input  []string
 			output []string
@@ -134,25 +132,7 @@ func openRouterMergeVariantGroups(tenantID string, models []OpenRouterRemoteMode
 		bestKnowledgeCutoff := baseModel.KnowledgeCutoff
 
 		for _, e := range entries {
-			price := openRouterPricePerMillion(e.model.Pricing.Prompt)
-			if price > bestInputPrice {
-				bestInputPrice = price
-			}
-			price = openRouterPricePerMillion(e.model.Pricing.Completion)
-			if price > bestOutputPrice {
-				bestOutputPrice = price
-			}
-			price = openRouterPricePerMillion(e.model.Pricing.InputCacheRead)
-			if price > bestCachedPrice {
-				bestCachedPrice = price
-			}
-			if price > bestCacheReadPrice {
-				bestCacheReadPrice = price
-			}
-			price = openRouterPricePerMillion(e.model.Pricing.InputCacheWrite)
-			if price > bestCacheWritePrice {
-				bestCacheWritePrice = price
-			}
+			listings = append(listings, e.model)
 			if desc := openRouterModelDescription(e.model); desc != "" && (bestDesc == "" || len(desc) > len(bestDesc)) {
 				bestDesc = desc
 			}
@@ -184,18 +164,12 @@ func openRouterMergeVariantGroups(tenantID string, models []OpenRouterRemoteMode
 		// Apply the merged data back to the base model.
 		updated := false
 
-		if !imageGenerationBase && (bestInputPrice != baseModel.InputPricePerMillion ||
-			bestOutputPrice != baseModel.OutputPricePerMillion ||
-			bestCachedPrice != baseModel.CachedPricePerMillion ||
-			bestCacheReadPrice != baseModel.CacheReadPricePerMillion ||
-			bestCacheWritePrice != baseModel.CacheWritePricePerMillion) {
-			baseModel.PricingMode = "token"
-			baseModel.InputPricePerMillion = bestInputPrice
-			baseModel.OutputPricePerMillion = bestOutputPrice
-			baseModel.CachedPricePerMillion = bestCachedPrice
-			baseModel.CacheReadPricePerMillion = bestCacheReadPrice
-			baseModel.CacheWritePricePerMillion = bestCacheWritePrice
-			updated = true
+		if price := openRouterListedPrice(listings); !imageGenerationBase && !baseModel.PriceLocked && (price.Input > 0 || price.Output > 0) {
+			if priced := openRouterPriceRow(baseModel, price); !samePricing(baseModel, priced) {
+				baseModel = priced
+				baseModel.PricingMode = "token"
+				updated = true
+			}
 		}
 
 		if len(bestModalities.input) > len(baseModel.InputModalities) ||

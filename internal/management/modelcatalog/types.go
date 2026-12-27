@@ -33,6 +33,7 @@ type ModelConfigPayload struct {
 	Reasoning           *any                      `json:"reasoning"`
 	KnowledgeCutoff     string                    `json:"knowledge_cutoff"`
 	Pricing             ModelConfigPricingPayload `json:"pricing"`
+	PriceLocked         *bool                     `json:"price_locked"`
 }
 
 type ModelPricingUpdateItem struct {
@@ -84,13 +85,14 @@ type configuredModelPathRoute struct {
 
 func modelConfigResponse(row, pricing usage.ModelConfigRow) map[string]any {
 	response := map[string]any{
-		"id":          row.ModelID,
-		"owned_by":    row.OwnedBy,
-		"description": row.Description,
-		"enabled":     row.Enabled,
-		"pricing":     modelPricingPayload(pricing),
-		"source":      row.Source,
-		"updated_at":  row.UpdatedAt,
+		"id":           row.ModelID,
+		"owned_by":     row.OwnedBy,
+		"description":  row.Description,
+		"enabled":      row.Enabled,
+		"pricing":      modelPricingPayload(pricing),
+		"price_locked": row.PriceLocked,
+		"source":       row.Source,
+		"updated_at":   row.UpdatedAt,
 	}
 	if row.DisplayName != "" {
 		response["display_name"] = row.DisplayName

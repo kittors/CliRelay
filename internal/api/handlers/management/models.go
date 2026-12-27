@@ -277,14 +277,24 @@ func (h *ModelsHandler) GetOpenRouterModelSync(c *gin.Context) {
 // PutOpenRouterModelSync updates OpenRouter model sync settings.
 func (h *ModelsHandler) PutOpenRouterModelSync(c *gin.Context) {
 	var body struct {
-		Enabled         bool `json:"enabled"`
-		IntervalMinutes int  `json:"interval_minutes"`
+		Enabled             *bool `json:"enabled"`
+		IntervalMinutes     int   `json:"interval_minutes"`
+		PriceRefreshEnabled *bool `json:"price_refresh_enabled"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		writeInvalidBodyError(c, err)
 		return
 	}
-	state, err := h.service(c).UpdateOpenRouterModelSyncSettings(body.Enabled, body.IntervalMinutes)
+	service := h.service(c)
+	var state usage.OpenRouterModelSyncState
+	var err error
+	if body.PriceRefreshEnabled != nil {
+		state, err = service.SetPriceRefreshEnabled(*body.PriceRefreshEnabled)
+	}
+	// Without the price setting a missing "enabled" means off, as it always has.
+	if err == nil && (body.Enabled != nil || body.PriceRefreshEnabled == nil) {
+		state, err = service.UpdateOpenRouterModelSyncSettings(body.Enabled != nil && *body.Enabled, body.IntervalMinutes)
+	}
 	if err != nil {
 		writeInternalError(c, "更新 OpenRouter 模型自动同步设置", err)
 		return
@@ -292,7 +302,8 @@ func (h *ModelsHandler) PutOpenRouterModelSync(c *gin.Context) {
 	c.JSON(http.StatusOK, state)
 }
 
-// PostOpenRouterModelSyncRun manually runs OpenRouter model sync now.
+// PostOpenRouterModelSyncRun manually runs OpenRouter model sync now. With
+// ?scope=prices it only checks the prices of the models already there.
 func (h *ModelsHandler) PostOpenRouterModelSyncRun(c *gin.Context) {
 	ctx := c.Request.Context()
 	if ctx == nil {
@@ -303,6 +314,10 @@ func (h *ModelsHandler) PostOpenRouterModelSyncRun(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
 
+	if c.Query("scope") == "prices" {
+		h.runModelPriceRefresh(ctx, c)
+		return
+	}
 	result, state, err := h.service(c).RunOpenRouterModelSync(ctx)
 	if err != nil {
 		code, msg := describeUpstreamNetworkError(err)
@@ -317,6 +332,26 @@ func (h *ModelsHandler) PostOpenRouterModelSyncRun(c *gin.Context) {
 	}
 	h.notifyModelConfigMutated(c)
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "result": result, "state": state})
+}
+
+func (h *ModelsHandler) runModelPriceRefresh(ctx context.Context, c *gin.Context) {
+	changed, state, err := h.service(c).RefreshPrices(ctx)
+	if errors.Is(err, usage.ErrModelPriceRefreshRunning) {
+		c.JSON(http.StatusConflict, gin.H{
+			"error": gin.H{"code": "price_refresh_running", "message": "正在检查模型价格，请稍后再试"},
+			"state": state,
+		})
+		return
+	}
+	if err != nil {
+		code, msg := describeUpstreamNetworkError(err)
+		c.JSON(http.StatusBadGateway, gin.H{
+			"error": gin.H{"code": code, "message": "检查模型价格失败：" + msg},
+			"state": state,
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok", "changed": changed, "state": state})
 }
 
 // notifyModelConfigMutated asks the runtime to re-register credential models for

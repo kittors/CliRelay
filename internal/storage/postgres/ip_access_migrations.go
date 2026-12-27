@@ -96,6 +96,9 @@ func laterRuntimeMigrations() []Migration {
 		// What each reset period and each day used of an AI account's quota. See
 		// quota_history_migrations.go.
 		{Version: "202612270002_ai_account_quota_days", SQL: aiAccountQuotaDaysSQL},
+		// Prices operators set, and the state of the automatic price refresh. See
+		// model_price_refresh_migrations.go.
+		{Version: "202612270003_model_price_refresh", SQL: modelPriceRefreshSQL},
 	}
 }
 
