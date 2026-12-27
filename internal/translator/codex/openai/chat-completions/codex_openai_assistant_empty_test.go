@@ -128,4 +128,37 @@ func TestConvertOpenAIRequestToCodexOmitsEmptyAssistantMessages(t *testing.T) {
 			t.Fatalf("input[1] text = %q, want Let me check.", got)
 		}
 	})
+
+	t.Run("mixed empty and non-empty text parts preserve all parts byte-for-byte", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			contentJSON string
+			wantContent string
+		}{
+			{
+				name:        "empty then non-empty",
+				contentJSON: `[{"type":"text","text":""},{"type":"text","text":"hi"}]`,
+				wantContent: `[{"type":"output_text","text":""},{"type":"output_text","text":"hi"}]`,
+			},
+			{
+				name:        "non-empty then empty",
+				contentJSON: `[{"type":"text","text":"hi"},{"type":"text","text":""}]`,
+				wantContent: `[{"type":"output_text","text":"hi"},{"type":"output_text","text":""}]`,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				req := `{"model":"grok-4","messages":[{"role":"user","content":"go"},{"role":"assistant","content":` + tc.contentJSON + `}]}`
+				out := ConvertOpenAIRequestToCodex("grok-4", []byte(req), true)
+				inputs := gjson.GetBytes(out, "input").Array()
+				if len(inputs) != 2 {
+					t.Fatalf("input len = %d, want 2; out=%s", len(inputs), out)
+				}
+				if got := inputs[1].Get("content").Raw; got != tc.wantContent {
+					t.Fatalf("assistant content = %s, want %s", got, tc.wantContent)
+				}
+			})
+		}
+	})
 }

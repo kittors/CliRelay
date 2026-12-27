@@ -96,32 +96,32 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 				appendInput(funcOutput)
 
 			case "assistant":
-				messageOpen := false
-				partsFirst := true
-				openAssistantMessage := func() {
-					if messageOpen {
-						return
-					}
-					appendArrayElement(&inputBuf, &inputFirst, `{"type":"message","role":"assistant","content":[`)
-					messageOpen = true
-				}
 				c := m.Get("content")
 				if c.Exists() && c.Type == gjson.String && c.String() != "" {
-					openAssistantMessage()
+					appendArrayElement(&inputBuf, &inputFirst, `{"type":"message","role":"assistant","content":[`)
+					partsFirst := true
 					writeTextPart(&inputBuf, &partsFirst, role, c.String())
+					inputBuf.WriteString(`]}`)
 				} else if c.Exists() && c.IsArray() {
+					hasNonEmptyText := false
 					c.ForEach(func(_, it gjson.Result) bool {
-						if it.Get("type").String() == "text" {
-							if text := it.Get("text").String(); text != "" {
-								openAssistantMessage()
-								writeTextPart(&inputBuf, &partsFirst, role, text)
-							}
+						if it.Get("type").String() == "text" && it.Get("text").String() != "" {
+							hasNonEmptyText = true
+							return false
 						}
 						return true
 					})
-				}
-				if messageOpen {
-					inputBuf.WriteString(`]}`)
+					if hasNonEmptyText {
+						appendArrayElement(&inputBuf, &inputFirst, `{"type":"message","role":"assistant","content":[`)
+						partsFirst := true
+						c.ForEach(func(_, it gjson.Result) bool {
+							if it.Get("type").String() == "text" {
+								writeTextPart(&inputBuf, &partsFirst, role, it.Get("text").String())
+							}
+							return true
+						})
+						inputBuf.WriteString(`]}`)
+					}
 				}
 
 				toolCalls := m.Get("tool_calls")
