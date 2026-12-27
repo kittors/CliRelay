@@ -135,9 +135,11 @@ type StatusError interface {
 }
 
 // RequestFaultError marks a local client-request validation error (4xx)
-// rejected by the proxy before contacting upstream. Auth managers treat it as
-// a benign request fault: no failover, no credential status/error update, and
-// no safety-guard cooldown.
+// rejected by the proxy before contacting upstream, or an upstream error that
+// an executor explicitly flags as non-retryable for that request (for example
+// xAI's token generation abort). Auth managers treat it as a benign request
+// fault: no failover, no credential status/error update, and no safety-guard
+// cooldown.
 type RequestFaultError interface {
 	error
 	IsRequestFault() bool

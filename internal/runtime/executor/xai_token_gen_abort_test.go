@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -352,10 +353,10 @@ func TestXAITokenGenerationAbortDoesNotCooldownAccount(t *testing.T) {
 		}
 		body := string(b)
 		mu.Lock()
-		totalAccountsHit := len(hits)
+		hitsCopy := maps.Clone(hits)
 		mu.Unlock()
-		if totalAccountsHit != 1 {
-			t.Fatalf("expected no failover after partial output, hits=%v body=%q", hits, body)
+		if len(hitsCopy) != 1 {
+			t.Fatalf("expected no failover after partial output, hits=%v body=%q", hitsCopy, body)
 		}
 		if strings.Contains(body, "from-acct-a") && strings.Contains(body, "from-acct-b") {
 			t.Fatalf("spliced replies from two accounts: %q", body)
@@ -492,10 +493,10 @@ func TestBootstrapFailoverDistinguishesExplicitRequestFaultFromOtherRefusals(t *
 			t.Fatalf("expected second account completion, got %q", body)
 		}
 		mu.Lock()
-		accountsHit := len(hits)
+		hitsCopy := maps.Clone(hits)
 		mu.Unlock()
-		if accountsHit != 2 {
-			t.Fatalf("expected failover across 2 codex accounts, got hits=%v", hits)
+		if len(hitsCopy) != 2 {
+			t.Fatalf("expected failover across 2 codex accounts, got hits=%v", hitsCopy)
 		}
 	})
 
@@ -567,14 +568,14 @@ func TestBootstrapFailoverDistinguishesExplicitRequestFaultFromOtherRefusals(t *
 		body := string(b)
 
 		mu.Lock()
-		accountsHit := len(hits)
+		hitsCopy := maps.Clone(hits)
 		totalHits := 0
-		for _, n := range hits {
+		for _, n := range hitsCopy {
 			totalHits += n
 		}
 		mu.Unlock()
-		if accountsHit != 1 || totalHits != 1 {
-			t.Fatalf("expected request to hit only 1 account once, got hits=%v body=%q", hits, body)
+		if len(hitsCopy) != 1 || totalHits != 1 {
+			t.Fatalf("expected request to hit only 1 account once, got hits=%v body=%q", hitsCopy, body)
 		}
 		if !strings.Contains(strings.ToLower(body), "internal error during token generation") {
 			t.Fatalf("expected token generation abort error in response, status=%d body=%q", resp.StatusCode, body)
