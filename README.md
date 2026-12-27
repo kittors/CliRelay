@@ -241,16 +241,17 @@ People who only use the gateway never need the control panel. CliRelay serves th
 
 | Requests | My keys |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/portal-requests.png" width="100%" alt="Portal request list with an opened receipt and its retry steps" /> | <img src="docs/images/readme-showcase/portal-keys.png" width="100%" alt="Portal keys drawn as tags with limits and spend" /> |
+| <img src="docs/images/readme-showcase/portal-requests.png" width="100%" alt="Portal request list with an opened receipt and its retry steps" /> | <img src="docs/images/readme-showcase/portal-keys.png" width="100%" alt="Portal keys as cards with their limits and spend" /> |
 
 | Plans and top-ups | On a phone |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/portal-billing.png" width="100%" alt="Portal billing page with plans and payment methods" /> | <img src="docs/images/readme-showcase/portal-mobile.png" width="100%" alt="The portal on three phones: usage, requests and keys" /> |
+| <img src="docs/images/readme-showcase/portal-billing.png" width="100%" alt="Portal billing page with plans and payment methods" /> | <img src="docs/images/readme-showcase/portal-mobile.png" width="100%" alt="The portal on three phones: pulling down to refresh, the request list, and the side sheet with accounts, language and theme" /> |
 
 - **What is left** in each quota window, when it resets, and whether it lasts at the current pace.
 - **Whether the service is working**, per upstream and over the last 24 hours, with an optional notice from you. The board names no account and no channel. It is off by default; turn it on with *Portal Accounts → Portal status and notice*.
 - **Every request** with its tokens, time to first token, cost and retries.
 - **Keys they manage themselves**: create, limit, rotate and disable.
+- **A phone layout of its own**: the page keeps itself up to date and refreshes on a pull; accounts, language and theme sit in a side sheet behind the avatar.
 - **Billing, sensitive words and privacy masking** appear only where you have turned them on. Billing collects WeChat Pay and Alipay payments through XunhuPay.
 
 To let someone in, create an account under *Portal Accounts → New user* and share the address, username and password.
