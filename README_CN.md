@@ -241,16 +241,17 @@ flowchart LR
 
 | 请求记录 | 我的 Key |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/portal-requests.png" width="100%" alt="门户请求记录，展开的小票里有重试步骤" /> | <img src="docs/images/readme-showcase/portal-keys.png" width="100%" alt="画成钥匙牌的门户 Key，带限额与花费" /> |
+| <img src="docs/images/readme-showcase/portal-requests.png" width="100%" alt="门户请求记录，展开的小票里有重试步骤" /> | <img src="docs/images/readme-showcase/portal-keys.png" width="100%" alt="门户里的 Key 卡片，带限额与花费" /> |
 
 | 套餐与充值 | 手机上 |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/portal-billing.png" width="100%" alt="门户计费页：套餐与支付方式" /> | <img src="docs/images/readme-showcase/portal-mobile.png" width="100%" alt="三台手机上的门户：用量、请求与 Key" /> |
+| <img src="docs/images/readme-showcase/portal-billing.png" width="100%" alt="门户计费页：套餐与支付方式" /> | <img src="docs/images/readme-showcase/portal-mobile.png" width="100%" alt="三台手机上的门户：下拉刷新、请求记录，以及放着账号、语言和主题的侧边栏" /> |
 
 - **还剩多少**：每个额度窗口的剩余、何时重置、照现在的速度够不够用到重置。
 - **服务是否正常**：各上游现在能不能用、过去 24 小时怎么样，还可以放一条你写的公告。这里不会出现账号和渠道的名字。默认关闭，在「门户账号 → 门户状态与公告」里打开。
 - **每一条请求**的 token、首 token 时间、费用和重试。
 - **自己管理 Key**：新建、限额、轮换、停用。
+- **手机端单独设计**：页面自己保持最新，往下拉可以立刻刷新；账号、语言和主题都收在侧边栏里，点头像打开。
 - **计费、敏感词和隐私脱敏**只在你开放之后才出现。计费通过虎皮椒收取微信和支付宝付款。
 
 要让某个人用上，在「门户账号 → 新建用户」里建好账号，把地址、用户名和密码发给对方。
