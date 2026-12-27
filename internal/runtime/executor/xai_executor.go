@@ -24,12 +24,12 @@ import (
 )
 
 const (
-	xaiUsingAPIAttr               = "using_api"
-	xaiTokenAuthHeader            = "X-XAI-Token-Auth"
-	xaiTokenAuthValue             = "xai-grok-cli"
-	xaiTokenGenerationAbortPhrase = "internal error during token generation"
-	xaiMinMaxOutputTokens   int64 = 16384
-	xaiMaxMaxOutputTokens   int64 = 128000
+	xaiUsingAPIAttr                     = "using_api"
+	xaiTokenAuthHeader                  = "X-XAI-Token-Auth"
+	xaiTokenAuthValue                   = "xai-grok-cli"
+	xaiTokenGenerationAbortPhrase       = "internal error during token generation"
+	xaiMinMaxOutputTokens         int64 = 16384
+	xaiMaxMaxOutputTokens         int64 = 128000
 )
 
 func xaiResponsesFailedStatusErr(payload []byte) statusErr {
