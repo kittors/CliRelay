@@ -354,8 +354,10 @@ func TestBillingEndToEndSubscriptionQuotaAndIdempotency(t *testing.T) {
 		t.Fatalf("expected cache refresh callback invoked on fulfillment, got %d", cacheRefreshes.Load())
 	}
 
-	// 9. Historical offline order (e.g. Oct 26 paid ¥400 for 2 months = 61 days) + operator free expiry adjustments.
-	paidOct26 := time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC)
+	// 9. Historical offline order (paid ¥400 a month ago for 2 months = 61 days) + operator free expiry adjustments.
+	// The payment date is relative to today: what it paid for has to be still running for the
+	// adjustments below to build on it, which a fixed date stops being true for one day.
+	paidEarlier := time.Now().UTC().Truncate(time.Second).Add(-30 * 24 * time.Hour)
 	amt400 := 40000
 	histKeyID := "key-hist-1"
 	if _, err := db.Exec(`INSERT INTO api_keys (id, tenant_id, key, name, end_user_id, disabled, access_policy) VALUES (?, ?, ?, ?, ?, 0, '{}')`,
@@ -367,24 +369,24 @@ func TestBillingEndToEndSubscriptionQuotaAndIdempotency(t *testing.T) {
 		TargetID:     histKeyID,
 		PlanID:       subPlan.ID,
 		AmountCents:  &amt400,
-		PaidAt:       &paidOct26,
+		PaidAt:       &paidEarlier,
 		DurationDays: 61,
 		ExtendMode:   ManualExtendFromPaidAt,
-		Note:         "10月26日线下付款400元两个月",
+		Note:         "线下付款400元两个月",
 	})
 	if err != nil || histOrder.Status != OrderStatusFulfilled {
 		t.Fatalf("CreateManualOrder historical: %+v err=%v", histOrder, err)
 	}
-	if histOrder.AmountCents != 40000 || histOrder.PaidAt == nil || !histOrder.PaidAt.Equal(paidOct26) {
-		t.Fatalf("expected backdated paid_at %v and amount 40000, got %+v", paidOct26, histOrder)
+	if histOrder.AmountCents != 40000 || histOrder.PaidAt == nil || !histOrder.PaidAt.Equal(paidEarlier) {
+		t.Fatalf("expected backdated paid_at %v and amount 40000, got %+v", paidEarlier, histOrder)
 	}
 	histExp, err := svc.Store().GetEntitlement(ctx, tenantID, TargetKindAPIKey, histKeyID)
 	if err != nil || histExp == nil {
 		t.Fatalf("expected historical expiry set, got %v err=%v", histExp, err)
 	}
-	wantDec26 := paidOct26.Add(61 * 24 * time.Hour)
-	if !histExp.Equal(wantDec26) {
-		t.Fatalf("expected expiry %v (Oct 26 + 61d), got %v", wantDec26, *histExp)
+	wantExpiry := paidEarlier.Add(61 * 24 * time.Hour)
+	if !histExp.Equal(wantExpiry) {
+		t.Fatalf("expected expiry %v (paid date + 61d), got %v", wantExpiry, *histExp)
 	}
 
 	// Record-only manual order preserves expiry untouched and allows 0-cent comp.
@@ -401,8 +403,8 @@ func TestBillingEndToEndSubscriptionQuotaAndIdempotency(t *testing.T) {
 		t.Fatalf("CreateManualOrder record_only: %+v err=%v", recOnly, err)
 	}
 	histExpAfter, _ := svc.Store().GetEntitlement(ctx, tenantID, TargetKindAPIKey, histKeyID)
-	if histExpAfter == nil || !histExpAfter.Equal(wantDec26) {
-		t.Fatalf("record_only must not alter expiry: got %v want %v", histExpAfter, wantDec26)
+	if histExpAfter == nil || !histExpAfter.Equal(wantExpiry) {
+		t.Fatalf("record_only must not alter expiry: got %v want %v", histExpAfter, wantExpiry)
 	}
 
 	// AdjustEntitlement: freely extend +30d, shorten -10d, set arbitrary future date, and clear.
@@ -416,8 +418,8 @@ func TestBillingEndToEndSubscriptionQuotaAndIdempotency(t *testing.T) {
 	if err != nil || extView.ExpiresAt == nil {
 		t.Fatalf("AdjustEntitlement +30d: %+v err=%v", extView, err)
 	}
-	if !extView.ExpiresAt.Equal(wantDec26.Add(30 * 24 * time.Hour)) {
-		t.Fatalf("expected expiry extended +30d from Dec 26 to %v, got %v", wantDec26.Add(30*24*time.Hour), *extView.ExpiresAt)
+	if !extView.ExpiresAt.Equal(wantExpiry.Add(30 * 24 * time.Hour)) {
+		t.Fatalf("expected expiry extended +30d to %v, got %v", wantExpiry.Add(30*24*time.Hour), *extView.ExpiresAt)
 	}
 	shortView, err := svc.AdjustEntitlement(ctx, tenantID, AdjustEntitlementInput{
 		TargetKind: TargetKindAPIKey,
@@ -425,7 +427,7 @@ func TestBillingEndToEndSubscriptionQuotaAndIdempotency(t *testing.T) {
 		Mode:       EntitlementModeAddDays,
 		DeltaDays:  -10,
 	})
-	if err != nil || shortView.ExpiresAt == nil || !shortView.ExpiresAt.Equal(wantDec26.Add(20*24*time.Hour)) {
+	if err != nil || shortView.ExpiresAt == nil || !shortView.ExpiresAt.Equal(wantExpiry.Add(20*24*time.Hour)) {
 		t.Fatalf("AdjustEntitlement -10d: %+v err=%v", shortView, err)
 	}
 	customDate := time.Date(2027, 6, 1, 15, 59, 59, 0, time.UTC)

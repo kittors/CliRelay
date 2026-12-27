@@ -318,13 +318,16 @@ type configCapabilities struct {
 	// Billing: the /billing routes (settings, plans, target bindings, orders,
 	// portal self-service checkout and XunhuPay webhooks).
 	Billing bool `json:"billing"`
+	// ServiceStatus: the /service-status routes (what the portal shows about the
+	// service) and /v0/management/public/service-status.
+	ServiceStatus bool `json:"service-status"`
 }
 
 func newConfigResponse(cfg *config.Config, versions map[string]int64) configResponse {
 	return configResponse{
 		Config:                 cfg,
 		RuntimeSettingVersions: versions,
-		Capabilities:           configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true},
+		Capabilities:           configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true},
 	}
 }
 

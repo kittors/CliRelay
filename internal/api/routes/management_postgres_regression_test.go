@@ -138,6 +138,11 @@ func TestManagementAPIPostgresDataStackRegression(t *testing.T) {
 	client.expectBodyContains(t, http.MethodGet, "/v0/management/usage/monitor/overview?range=today", "", http.StatusOK, `"latency_avg_ms":120`)
 	client.expectBodyContains(t, http.MethodGet, "/v0/management/usage/monitor/overview?range=7d", "", http.StatusOK, `"p50_ms":120`)
 	client.expectBodyContains(t, http.MethodGet, "/v0/management/dashboard-summary?days=1", "", http.StatusOK, "total_requests")
+	// What the portal shows about the service: off until the tenant publishes it,
+	// then grouped by text bucket keys PostgreSQL has to compare the way SQLite does.
+	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/service-status", `{"api_key":"sk-test-postgres-route"}`, http.StatusOK, `"enabled":false`)
+	client.expectStatus(t, http.MethodPut, "/v0/management/service-status", `{"enabled":true,"show_pools":true}`, http.StatusOK)
+	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/service-status", `{"api_key":"sk-test-postgres-route"}`, http.StatusOK, `"hours"`)
 	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/usage/summary", `{"api_key":"sk-test-postgres-route","days":1}`, http.StatusOK, `"total_calls":1`)
 
 	client.expectStatus(t, http.MethodDelete, "/v0/management/api-key-entries?key=sk-test-postgres-route&delete_logs=true", "", http.StatusOK)

@@ -382,7 +382,7 @@ func TestGetPublicUsageChartDataReturnsPortalKeyDistributionWithoutSecrets(t *te
 	if len(distribution) != 2 {
 		t.Fatalf("api_key_distribution len = %d, want 2; body=%s", len(distribution), rec.Body.String())
 	}
-	allowedFields := map[string]bool{"api_key_id": true, "name": true, "requests": true, "tokens": true}
+	allowedFields := map[string]bool{"api_key_id": true, "name": true, "requests": true, "tokens": true, "cost": true}
 	points := make(map[string]struct {
 		Name     string
 		Requests int64

@@ -29,17 +29,19 @@ type DailyHeatmapPoint struct {
 
 // ModelDistributionPoint holds aggregated usage data for a single model.
 type ModelDistributionPoint struct {
-	Model    string `json:"model"`
-	Requests int64  `json:"requests"`
-	Tokens   int64  `json:"tokens"`
+	Model    string  `json:"model"`
+	Requests int64   `json:"requests"`
+	Tokens   int64   `json:"tokens"`
+	Cost     float64 `json:"cost"`
 }
 
 // PublicAPIKeyDistributionPoint exposes stable per-key usage without secrets.
 type PublicAPIKeyDistributionPoint struct {
-	APIKeyID string `json:"api_key_id"`
-	Name     string `json:"name"`
-	Requests int64  `json:"requests"`
-	Tokens   int64  `json:"tokens"`
+	APIKeyID string  `json:"api_key_id"`
+	Name     string  `json:"name"`
+	Requests int64   `json:"requests"`
+	Tokens   int64   `json:"tokens"`
+	Cost     float64 `json:"cost"`
 }
 
 type PublicChartData struct {
