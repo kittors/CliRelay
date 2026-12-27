@@ -77,6 +77,10 @@ type Handler struct {
 	// page that announces them (see quota_resets.go).
 	resetCache   tenantAnswerCache[quotaResetFacts]
 	resetWatcher *quotareset.Watcher
+	// boardCache and consumerCache do it for the two halves of the usage board,
+	// per tenant and number of days (see usage_board.go).
+	boardCache    tenantAnswerCache[aiaccountstatus.UsageBoard]
+	consumerCache tenantAnswerCache[consumerDaysResponse]
 	// importKinds overrides the credential-import exchanges in tests; nil uses
 	// the package defaults that build real upstream clients.
 	importKinds map[string]credentialImportKind

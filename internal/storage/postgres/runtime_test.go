@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 58 {
-		t.Fatalf("RuntimeMigrations len = %d, want 58", len(migrations))
+	if len(migrations) != 59 {
+		t.Fatalf("RuntimeMigrations len = %d, want 59", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -238,6 +238,13 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS quota_reset_feed") ||
 		strings.Contains(got.SQL, "ALTER TABLE") {
 		t.Fatalf("quota reset feed migration = %q: %q", got.Version, got.SQL)
+	}
+	// What each period and day used of an account's quota: one new table, and no
+	// foreign key that would keep an account from being removed.
+	if got := migrations[58]; got.Version != "202612270002_ai_account_quota_days" ||
+		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS ai_account_subject_quota_days") ||
+		strings.Contains(got.SQL, "REFERENCES") {
+		t.Fatalf("quota days migration = %q: %q", got.Version, got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

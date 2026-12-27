@@ -30,6 +30,9 @@ func registerManagementUsageRoutes(group *gin.RouterGroup, h *managementhandlers
 	group.GET("/ai-accounts/status", h.GetAIAccountStatus)
 	// What is left across the accounts of each provider, and how fast it is going.
 	group.GET("/ai-accounts/pool-capacity", h.GetPoolCapacity)
+	// What each reset period and each day used of the accounts, and who used it.
+	group.GET("/ai-accounts/usage-board", h.GetAIAccountUsageBoard)
+	group.GET("/usage/daily-consumers", h.GetDailyConsumers)
 	group.POST("/ai-accounts/status-refresh", h.PostAIAccountStatusRefresh)
 	group.GET("/ai-accounts/status-refresh/:job_id", h.GetAIAccountStatusRefreshJob)
 }

@@ -111,6 +111,7 @@ func (s *subscriptionScan) value() AIAccountSubscription {
 // shared tables were first created. ADD COLUMN fails once a column exists,
 // which is the expected outcome on every later start.
 func applySQLiteSharedSubjectAdditiveColumns(db *sql.DB) {
+	_, _ = db.Exec(aiAccountQuotaDaysSQLiteDDL)
 	// Additive migration for SQLite databases created before cycle token projection.
 	_, _ = db.Exec(`ALTER TABLE ai_account_subject_usage_buckets ADD COLUMN total_tokens INTEGER NOT NULL DEFAULT 0`)
 	// Additive migration for databases created before quota freshness tracking.

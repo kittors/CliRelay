@@ -93,6 +93,9 @@ func laterRuntimeMigrations() []Migration {
 		// The last reading of the page that follows Codex quota resets. See
 		// quota_reset_migrations.go.
 		{Version: "202612270001_quota_reset_feed", SQL: quotaResetFeedSQL},
+		// What each reset period and each day used of an AI account's quota. See
+		// quota_history_migrations.go.
+		{Version: "202612270002_ai_account_quota_days", SQL: aiAccountQuotaDaysSQL},
 	}
 }
 

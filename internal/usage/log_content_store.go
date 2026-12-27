@@ -391,6 +391,9 @@ func runRequestLogMaintenancePass(ctx context.Context, db *sql.DB, driver string
 	} else if n > 0 {
 		log.Infof("usage: pruned %d expired shared AI account quota point rows", n)
 	}
+	if err := cleanupExpiredAIAccountQuotaDays(db); err != nil {
+		log.Errorf("usage: prune AI account quota history: %v", err)
+	}
 
 	if ctx.Err() != nil {
 		return
