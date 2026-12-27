@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	coreexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
@@ -351,6 +352,11 @@ func sendStreamData(ctx context.Context, dataChan chan<- []byte, chunk []byte) b
 }
 
 func bootstrapEligibleStreamErr(err error) bool {
+	// Only skip failover for errors explicitly flagged via RequestFaultError;
+	// unflagged 5xx errors such as upstream content refusals still fail over.
+	if rfe, ok := errors.AsType[coreexecutor.RequestFaultError](err); ok && rfe != nil && rfe.IsRequestFault() {
+		return false
+	}
 	status := statusFromError(err)
 	if status == 0 {
 		return true

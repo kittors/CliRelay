@@ -95,6 +95,59 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 				funcOutput, _ = sjson.SetRaw(funcOutput, "output", common.ToResponsesOutput(common.ParseToolResult(m.Get("content"))))
 				appendInput(funcOutput)
 
+			case "assistant":
+				c := m.Get("content")
+				if c.Exists() && c.Type == gjson.String && c.String() != "" {
+					appendArrayElement(&inputBuf, &inputFirst, `{"type":"message","role":"assistant","content":[`)
+					partsFirst := true
+					writeTextPart(&inputBuf, &partsFirst, role, c.String())
+					inputBuf.WriteString(`]}`)
+				} else if c.Exists() && c.IsArray() {
+					hasNonEmptyText := false
+					c.ForEach(func(_, it gjson.Result) bool {
+						if it.Get("type").String() == "text" && it.Get("text").String() != "" {
+							hasNonEmptyText = true
+							return false
+						}
+						return true
+					})
+					if hasNonEmptyText {
+						appendArrayElement(&inputBuf, &inputFirst, `{"type":"message","role":"assistant","content":[`)
+						partsFirst := true
+						c.ForEach(func(_, it gjson.Result) bool {
+							if it.Get("type").String() == "text" {
+								writeTextPart(&inputBuf, &partsFirst, role, it.Get("text").String())
+							}
+							return true
+						})
+						inputBuf.WriteString(`]}`)
+					}
+				}
+
+				toolCalls := m.Get("tool_calls")
+				if toolCalls.Exists() && toolCalls.IsArray() {
+					toolCallsArr := toolCalls.Array()
+					for j := 0; j < len(toolCallsArr); j++ {
+						tc := toolCallsArr[j]
+						if tc.Get("type").String() == "function" {
+							funcCall := `{}`
+							funcCall, _ = sjson.Set(funcCall, "type", "function_call")
+							funcCall, _ = sjson.Set(funcCall, "call_id", tc.Get("id").String())
+							{
+								name := tc.Get("function.name").String()
+								if short, ok := originalToolNameMap[name]; ok {
+									name = short
+								} else {
+									name = shortenNameIfNeeded(name)
+								}
+								funcCall, _ = sjson.Set(funcCall, "name", name)
+							}
+							funcCall, _ = sjson.Set(funcCall, "arguments", tc.Get("function.arguments").String())
+							appendInput(funcCall)
+						}
+					}
+				}
+
 			default:
 				head := `{}`
 				head, _ = sjson.Set(head, "type", "message")
@@ -150,32 +203,6 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 				}
 
 				inputBuf.WriteString(`]}`)
-
-				if role == "assistant" {
-					toolCalls := m.Get("tool_calls")
-					if toolCalls.Exists() && toolCalls.IsArray() {
-						toolCallsArr := toolCalls.Array()
-						for j := 0; j < len(toolCallsArr); j++ {
-							tc := toolCallsArr[j]
-							if tc.Get("type").String() == "function" {
-								funcCall := `{}`
-								funcCall, _ = sjson.Set(funcCall, "type", "function_call")
-								funcCall, _ = sjson.Set(funcCall, "call_id", tc.Get("id").String())
-								{
-									name := tc.Get("function.name").String()
-									if short, ok := originalToolNameMap[name]; ok {
-										name = short
-									} else {
-										name = shortenNameIfNeeded(name)
-									}
-									funcCall, _ = sjson.Set(funcCall, "name", name)
-								}
-								funcCall, _ = sjson.Set(funcCall, "arguments", tc.Get("function.arguments").String())
-								appendInput(funcCall)
-							}
-						}
-					}
-				}
 			}
 			return true
 		})

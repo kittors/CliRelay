@@ -599,16 +599,23 @@ func TestFailureCauseNamesWhatWentWrong(t *testing.T) {
 		err  error
 		want string
 	}{
-		"malformed request":   {&Error{HTTPStatus: http.StatusBadRequest, Message: "invalid_request_error: bad"}, routetrace.CauseRequestInvalid},
-		"content policy":      {&Error{HTTPStatus: http.StatusBadRequest, Code: contentPolicyViolationCode, Message: "blocked"}, routetrace.CauseContentPolicy},
-		"first token timeout": {&Error{HTTPStatus: http.StatusGatewayTimeout, Code: FirstTokenTimeoutCode, Message: "no first token"}, routetrace.CauseFirstTokenTimeout},
-		"stream incomplete":   {&Error{HTTPStatus: http.StatusBadGateway, Code: "response_stream_incomplete", Message: "cut"}, routetrace.CauseStreamIncomplete},
-		"rate limit":          {throttled, CooldownReasonRateLimited},
-		"server error":        {upstreamDown, CooldownReasonUpstreamError},
-		"revoked key":         {revoked, CooldownReasonUnauthorized},
-		"bare status":         {&retryAfterError{status: http.StatusTooManyRequests, message: "slow down", retryAfter: time.Second}, CooldownReasonRateLimited},
-		"no answer":           {errors.New("dial tcp 10.0.0.1:443: connect: connection refused"), routetrace.CauseNetwork},
-		"unclassified":        {&Error{HTTPStatus: http.StatusTeapot, Message: "teapot"}, ""},
+		"malformed request":             {&Error{HTTPStatus: http.StatusBadRequest, Message: "invalid_request_error: bad"}, routetrace.CauseRequestInvalid},
+		"local request fault 400":       {requestFaultStatusErr{status: http.StatusBadRequest, msg: "bad attachment"}, routetrace.CauseRequestInvalid},
+		"local request fault no status": {requestFaultStatusErr{status: 0, msg: "bad attachment"}, routetrace.CauseRequestInvalid},
+		"local request fault 500":       {requestFaultStatusErr{status: http.StatusInternalServerError, msg: `{"error":{"code":"server_error","message":"Internal error during token generation","type":"upstream_error"}}`}, CooldownReasonUpstreamError},
+		"local request fault 502":       {requestFaultStatusErr{status: http.StatusBadGateway, msg: `{"error":{"code":"server_error","message":"Internal error during token generation","type":"upstream_error"}}`}, CooldownReasonUpstreamError},
+		"auth error local fault 502":    {&Error{HTTPStatus: http.StatusBadGateway, localRequestFault: true, Message: "Internal error during token generation"}, CooldownReasonUpstreamError},
+		"auth error local fault 400":    {&Error{HTTPStatus: http.StatusBadRequest, localRequestFault: true, Message: "bad request"}, routetrace.CauseRequestInvalid},
+		"dead file ref 404 unchanged":   {&Error{HTTPStatus: http.StatusNotFound, Message: "File `file_011CNha8iCJcU1wXNR6q4V8w` not found."}, routetrace.CauseRequestInvalid},
+		"content policy":                {&Error{HTTPStatus: http.StatusBadRequest, Code: contentPolicyViolationCode, Message: "blocked"}, routetrace.CauseContentPolicy},
+		"first token timeout":           {&Error{HTTPStatus: http.StatusGatewayTimeout, Code: FirstTokenTimeoutCode, Message: "no first token"}, routetrace.CauseFirstTokenTimeout},
+		"stream incomplete":             {&Error{HTTPStatus: http.StatusBadGateway, Code: "response_stream_incomplete", Message: "cut"}, routetrace.CauseStreamIncomplete},
+		"rate limit":                    {throttled, CooldownReasonRateLimited},
+		"server error":                  {upstreamDown, CooldownReasonUpstreamError},
+		"revoked key":                   {revoked, CooldownReasonUnauthorized},
+		"bare status":                   {&retryAfterError{status: http.StatusTooManyRequests, message: "slow down", retryAfter: time.Second}, CooldownReasonRateLimited},
+		"no answer":                     {errors.New("dial tcp 10.0.0.1:443: connect: connection refused"), routetrace.CauseNetwork},
+		"unclassified":                  {&Error{HTTPStatus: http.StatusTeapot, Message: "teapot"}, ""},
 	} {
 		if got := failureCause(tc.err); got != tc.want {
 			t.Errorf("%s: failureCause = %q, want %q", name, got, tc.want)

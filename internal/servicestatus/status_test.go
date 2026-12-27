@@ -198,3 +198,39 @@ func TestSettingsApply(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNoticeTooLong", err)
 	}
 }
+
+func TestNoticeEditsNeitherOverwriteNorRepeat(t *testing.T) {
+	first, second, typo, none := "maintenance tonite", "new model tomorrow", "maintenance tonight", ""
+	later := testNow.Add(time.Hour)
+	s, err := Settings{}.Apply(Change{Notice: &first, NoticeBase: &none}, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := *s.NoticeAt
+
+	// Somebody who still sees an empty field does not replace what is up now.
+	if _, err = s.Apply(Change{Notice: &second, NoticeBase: &none}, later); !errors.Is(err, ErrNoticeChanged) {
+		t.Fatalf("err = %v, want ErrNoticeChanged", err)
+	}
+	// Two people writing the same is no conflict, and neither is an older panel
+	// that does not say what it started from.
+	if same, err := s.Apply(Change{Notice: &first, NoticeBase: &none}, later); err != nil || !same.NoticeAt.Equal(at) {
+		t.Fatalf("%+v %v, want the notice left alone", same, err)
+	}
+	if other, err := s.Apply(Change{Notice: &second}, later); err != nil || other.Notice != second || !other.NoticeAt.Equal(later.UTC().Truncate(time.Second)) {
+		t.Fatalf("%+v %v, want a new notice", other, err)
+	}
+
+	quiet, err := s.Apply(Change{Notice: &typo, NoticeBase: &first, NoticeQuiet: true}, later)
+	if err != nil || quiet.Notice != typo || !quiet.NoticeAt.Equal(at) {
+		t.Fatalf("%+v %v, want the correction under the old time", quiet, err)
+	}
+	// Nothing was up, so there is nobody to spare: it is a new notice.
+	gone, _ := quiet.Apply(Change{Notice: &none, NoticeQuiet: true}, later)
+	if gone.Notice != "" || gone.NoticeAt != nil {
+		t.Fatalf("%+v, want the notice gone", gone)
+	}
+	if again, err := gone.Apply(Change{Notice: &typo, NoticeQuiet: true}, later); err != nil || !again.NoticeAt.After(at) {
+		t.Fatalf("%+v %v, want a new time", again, err)
+	}
+}

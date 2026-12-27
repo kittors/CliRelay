@@ -16,6 +16,14 @@ type publicUsageSubject struct {
 	APIKeyRow *usage.APIKeyRow
 }
 
+// known reports whether the caller is somebody: a portal user, or the holder of
+// a key that exists and works. The usage lookups answer an unknown key with
+// empty figures; the ones about the service itself would answer with the state of
+// the tenant an unknown key falls back to, which is only that tenant's business.
+func (s publicUsageSubject) known() bool {
+	return s.EndUserID != "" || (s.APIKeyRow != nil && !s.APIKeyRow.Disabled)
+}
+
 func (s publicUsageSubject) logQueryParams(days int) usage.LogQueryParams {
 	params := usage.LogQueryParams{TenantID: s.TenantID, Days: days}
 	if strings.TrimSpace(s.EndUserID) != "" {

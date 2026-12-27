@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -23,10 +24,21 @@ import (
 )
 
 const (
-	xaiUsingAPIAttr    = "using_api"
-	xaiTokenAuthHeader = "X-XAI-Token-Auth"
-	xaiTokenAuthValue  = "xai-grok-cli"
+	xaiUsingAPIAttr                     = "using_api"
+	xaiTokenAuthHeader                  = "X-XAI-Token-Auth"
+	xaiTokenAuthValue                   = "xai-grok-cli"
+	xaiTokenGenerationAbortPhrase       = "internal error during token generation"
+	xaiMinMaxOutputTokens         int64 = 16384
+	xaiMaxMaxOutputTokens         int64 = 128000
 )
+
+func xaiResponsesFailedStatusErr(payload []byte) statusErr {
+	err := codexResponsesFailedStatusErr(payload)
+	if strings.Contains(strings.ToLower(err.msg), xaiTokenGenerationAbortPhrase) {
+		err.requestFault = true
+	}
+	return err
+}
 
 // XAIExecutor executes Grok requests through xAI's Responses API.
 type XAIExecutor struct {
@@ -136,7 +148,7 @@ func (e *XAIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req 
 		payload, _ := toolNames.restoreEvent(bytes.TrimSpace(line[len(dataTag):]))
 		switch gjson.GetBytes(payload, "type").String() {
 		case "response.failed", "error":
-			streamErr = codexResponsesFailedStatusErr(payload)
+			streamErr = xaiResponsesFailedStatusErr(payload)
 			continue
 		}
 		if item, key, ok := extractCodexResponsesOutputItemDone(payload); ok {
@@ -147,7 +159,7 @@ func (e *XAIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req 
 			}
 			continue
 		}
-		if gjson.GetBytes(payload, "type").String() != "response.completed" {
+		if !codexResponseFinished(gjson.GetBytes(payload, "type").String()) {
 			continue
 		}
 		payload = mergeCodexResponsesCompletedOutput(payload, pendingOutputItems, pendingOutputKeys)
@@ -256,7 +268,7 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 							reporter.publish(execCtx.Context, detail)
 						}
 					case "response.failed", "error":
-						terminalErr = codexResponsesFailedStatusErr(payload)
+						terminalErr = xaiResponsesFailedStatusErr(payload)
 					}
 				}
 				var responseFrame bytes.Buffer
@@ -324,13 +336,13 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 				if bytes.HasPrefix(line, dataTag) {
 					payload := bytes.TrimSpace(line[len(dataTag):])
 					switch gjson.GetBytes(payload, "type").String() {
-					case "response.completed":
+					case "response.completed", "response.incomplete":
 						completed = true
 						if detail, ok := parseCodexUsage(payload); ok {
 							reporter.publish(execCtx.Context, detail)
 						}
 					case "response.failed", "error":
-						terminalErr = codexResponsesFailedStatusErr(payload)
+						terminalErr = xaiResponsesFailedStatusErr(payload)
 					}
 				}
 
@@ -484,6 +496,9 @@ func (e *XAIExecutor) prepareResponsesRequest(ctx context.Context, auth *cliprox
 	sets := map[string][]byte{
 		"stream": util.JSONBool(stream),
 	}
+	if maxOutputTokens, ok := extractXAIMaxOutputTokens(execCtx.OriginalPayload); ok {
+		sets["max_output_tokens"] = []byte(strconv.FormatInt(maxOutputTokens, 10))
+	}
 	if !gjson.GetBytes(body, "instructions").Exists() {
 		sets["instructions"] = util.JSONString(extractSystemMessagesAsInstructions(execCtx.Request.Payload))
 	}
@@ -494,6 +509,37 @@ func (e *XAIExecutor) prepareResponsesRequest(ctx context.Context, auth *cliprox
 		"stream_options",
 	})
 	return execCtx, body, toolNames, nil
+}
+
+func extractXAIMaxOutputTokens(payload []byte) (int64, bool) {
+	if len(payload) == 0 {
+		return 0, false
+	}
+	for _, key := range []string{"max_output_tokens", "max_completion_tokens", "max_tokens"} {
+		node := gjson.GetBytes(payload, key)
+		if !node.Exists() || node.Type != gjson.Number {
+			continue
+		}
+		raw := strings.TrimSpace(node.Raw)
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			if errors.Is(err, strconv.ErrRange) && !strings.HasPrefix(raw, "-") && !strings.ContainsAny(raw, ".eE") {
+				return xaiMaxMaxOutputTokens, true
+			}
+			continue
+		}
+		if v <= 0 {
+			continue
+		}
+		if v < xaiMinMaxOutputTokens {
+			return xaiMinMaxOutputTokens, true
+		}
+		if v > xaiMaxMaxOutputTokens {
+			return xaiMaxMaxOutputTokens, true
+		}
+		return v, true
+	}
+	return 0, false
 }
 
 func xaiCreds(auth *cliproxyauth.Auth) (token, baseURL string) {
@@ -606,6 +652,17 @@ func applyXAIChatHeadersForRequest(r *http.Request, cfg *config.Config, auth *cl
 		r.Header.Set("X-Grok-Client-Version", config.DefaultXAIFingerprintClientVersion)
 	}
 	applyXAICLIProtocolDefaults(r.Header, auth, modelOverride, sessionSeed)
+	if stream && isXAIResponsesRequestPath(r) {
+		applyXAICLIRepetitionGuardHeaders(r.Header, identityFingerprintHeadersFromContext(r.Context()))
+	}
+}
+
+func isXAIResponsesRequestPath(r *http.Request) bool {
+	if r == nil || r.URL == nil {
+		return false
+	}
+	p := strings.TrimRight(strings.TrimSpace(r.URL.Path), "/")
+	return strings.HasSuffix(p, "/responses")
 }
 
 func xaiMetadataString(meta map[string]any, key string) string {
