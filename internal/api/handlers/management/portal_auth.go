@@ -8,6 +8,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
 )
 
 // Portal auth + key management
@@ -172,6 +174,12 @@ func (h *Handler) GetPortalMe(c *gin.Context) {
 		writeInternalError(c, "获取当前门户账号详情", err)
 		return
 	}
+	settings, _, err := store.PortalAccessSettings{}.Load(c.Request.Context(), user.TenantID)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
+		return
+	}
+	features := settings.For(strings.TrimSpace(user.PermissionProfileID))
 	// word_policy_allowed says whether the portal offers the user sensitive
 	// words of their own; an older backend does not send it and the portal
 	// then offers none.
@@ -184,7 +192,10 @@ func (h *Handler) GetPortalMe(c *gin.Context) {
 		"user":                user,
 		"capabilities":        capabilities,
 		"word_policy_allowed": h.portalWordAllowed(c, user),
-		"billing_enabled":     h.portalBillingEnabled(c, user),
+		"billing_enabled":     features[portalaccess.Billing] && h.portalBillingEnabled(c, user),
+		// Which parts of the portal this user gets (portal_access.go). An older
+		// backend does not send it, and everything it has is on then.
+		"portal_features": features,
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	apikeysettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/apikey"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 )
@@ -594,7 +595,7 @@ func (h *Handler) GetPortalAPIKeySecret(c *gin.Context) {
 }
 
 func (h *Handler) PostPortalAPIKey(c *gin.Context) {
-	user, ok := h.portalKeyAccess(c)
+	user, ok := h.portalFeatureAccess(c, portalaccess.ManageKeys)
 	if !ok {
 		return
 	}
@@ -619,7 +620,7 @@ func (h *Handler) PostPortalAPIKey(c *gin.Context) {
 }
 
 func (h *Handler) PatchPortalAPIKey(c *gin.Context) {
-	user, ok := h.portalKeyAccess(c)
+	user, ok := h.portalFeatureAccess(c, portalaccess.ManageKeys)
 	if !ok {
 		return
 	}
@@ -659,7 +660,7 @@ func (h *Handler) PatchPortalAPIKey(c *gin.Context) {
 }
 
 func (h *Handler) PostPortalAPIKeyRotate(c *gin.Context) {
-	user, ok := h.portalKeyAccess(c)
+	user, ok := h.portalFeatureAccess(c, portalaccess.ManageKeys)
 	if !ok {
 		return
 	}
@@ -676,7 +677,7 @@ func (h *Handler) PostPortalAPIKeyRotate(c *gin.Context) {
 }
 
 func (h *Handler) DeletePortalAPIKey(c *gin.Context) {
-	user, ok := h.portalKeyAccess(c)
+	user, ok := h.portalFeatureAccess(c, portalaccess.ManageKeys)
 	if !ok {
 		return
 	}

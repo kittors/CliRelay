@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 57 {
-		t.Fatalf("RuntimeMigrations len = %d, want 57", len(migrations))
+	if len(migrations) != 58 {
+		t.Fatalf("RuntimeMigrations len = %d, want 58", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -232,6 +232,12 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 		t.Fatalf("ccswitch routes migration = %q: %q", got.Version, got.SQL)
 	} else if strings.Contains(got.SQL, "DROP") || strings.Contains(got.SQL, "DELETE") {
 		t.Fatalf("ccswitch routes migration must not remove anything: %q", got.SQL)
+	}
+	// The reading of the page that follows Codex quota resets: one new table.
+	if got := migrations[57]; got.Version != "202612270001_quota_reset_feed" ||
+		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS quota_reset_feed") ||
+		strings.Contains(got.SQL, "ALTER TABLE") {
+		t.Fatalf("quota reset feed migration = %q: %q", got.Version, got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

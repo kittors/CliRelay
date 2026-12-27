@@ -244,6 +244,9 @@ func (s *Server) configureManagementHandler(
 	// Alert rules are judged for tenants nobody is looking at, and nothing is sent
 	// for a tenant that has not switched alerting on and added a channel.
 	s.mgmt.StartAlertEngine()
+	// Reads the page that announces Codex quota resets, once a tenant lets its
+	// portal users see that.
+	s.mgmt.StartQuotaResetWatcher()
 }
 
 func (s *Server) registerBuiltinModules(cfg *config.Config, accessManager *sdkaccess.Manager) {

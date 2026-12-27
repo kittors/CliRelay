@@ -9,6 +9,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/billing"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	log "github.com/sirupsen/logrus"
 )
@@ -22,7 +23,7 @@ func (h *Handler) portalBillingEnabled(c *gin.Context, user enduser.User) bool {
 }
 
 func (h *Handler) GetPortalBillingOverview(c *gin.Context) {
-	user, ok := h.portalKeyAccess(c)
+	user, ok := h.portalFeatureAccess(c, portalaccess.Billing)
 	if !ok {
 		return
 	}
@@ -35,7 +36,7 @@ func (h *Handler) GetPortalBillingOverview(c *gin.Context) {
 }
 
 func (h *Handler) PostPortalBillingOrder(c *gin.Context) {
-	user, ok := h.portalKeyAccess(c)
+	user, ok := h.portalFeatureAccess(c, portalaccess.Billing)
 	if !ok {
 		return
 	}
@@ -59,6 +60,8 @@ func (h *Handler) PostPortalBillingOrder(c *gin.Context) {
 	c.JSON(http.StatusCreated, order)
 }
 
+// GetPortalBillingOrders and GetPortalBillingOrder stay open to a user who may no
+// longer buy: what somebody paid for remains theirs to look up.
 func (h *Handler) GetPortalBillingOrders(c *gin.Context) {
 	user, ok := h.portalKeyAccess(c)
 	if !ok {

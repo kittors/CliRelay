@@ -606,7 +606,7 @@ func isTenantScopedManagementPath(path string) bool {
 	// Alert channels and thresholds belong to the tenant: it is told about its own
 	// accounts, keys and end users and nothing else (see package alerting).
 	case relative == "/alerts", strings.HasPrefix(relative, "/alerts/"),
-		relative == "/service-status",
+		relative == "/service-status", relative == "/quota-resets", relative == "/portal-access",
 		relative == "/billing", strings.HasPrefix(relative, "/billing/"):
 		return true
 	// Tenant auth-file quota/connectivity probes use /api-call with a

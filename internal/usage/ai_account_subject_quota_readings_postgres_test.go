@@ -111,4 +111,16 @@ func TestPostgresQuotaReadings(t *testing.T) {
 	if err != nil || len(again) != 4 {
 		t.Fatalf("with many accounts: readings = %d, err = %v; want the same 4", len(again), err)
 	}
+
+	// The refill query compares neighbouring readings with a window function over
+	// the same timestamptz columns.
+	later := reset.Add(5 * 24 * time.Hour)
+	record(subjectB, "code_week", now.Add(-10*time.Minute), pct(100), &later)
+	refills, err := usage.QueryAIAccountQuotaRefills(ids, []string{"code_week"}, now.Add(-6*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refills) != 1 || refills[0].AuthSubjectID != subjectB || !refills[0].At.Equal(now.Add(-10*time.Minute)) || !refills[0].DueAt.Equal(reset) {
+		t.Fatalf("refills = %+v, want one of b ten minutes ago that was due %v", refills, reset)
+	}
 }
