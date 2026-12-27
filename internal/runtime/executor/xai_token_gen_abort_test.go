@@ -405,3 +405,176 @@ func TestXAITokenGenerationAbortDoesNotCooldownAccount(t *testing.T) {
 		}
 	})
 }
+
+func TestBootstrapFailoverDistinguishesExplicitRequestFaultFromOtherRefusals(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("codex cyber_policy without type before first byte still fails over to second account", func(t *testing.T) {
+		const modelID = "gpt-5.5-cyber-bootstrap"
+		var mu sync.Mutex
+		firstAuth := ""
+		hits := map[string]int{}
+		makeUpstream := func(authID string) *httptest.Server {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				if firstAuth == "" {
+					firstAuth = authID
+				}
+				isFirst := authID == firstAuth
+				hits[authID]++
+				mu.Unlock()
+
+				w.Header().Set("Content-Type", "text/event-stream")
+				if isFirst {
+					// No "type" field: codexResponsesFailedHTTPStatus maps this to 502 (not 400).
+					_, _ = io.WriteString(w, "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_cyber_1\",\"status\":\"failed\",\"error\":{\"code\":\"cyber_policy\",\"message\":\"This content was flagged for possible cybersecurity risk.\"}}}\n\n")
+					return
+				}
+				_, _ = io.WriteString(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_cyber_failover_ok\",\"status\":\"completed\",\"output\":[]}}\n\n")
+			}))
+			t.Cleanup(s.Close)
+			return s
+		}
+
+		upA := makeUpstream("codex-cyber-a")
+		upB := makeUpstream("codex-cyber-b")
+
+		manager := coreauth.NewManager(nil, nil, nil)
+		manager.RegisterExecutor(executor.NewCodexExecutor(&config.Config{}))
+		for _, entry := range []struct {
+			id  string
+			url string
+		}{
+			{id: "codex-cyber-a", url: upA.URL + "/backend-api/codex"},
+			{id: "codex-cyber-b", url: upB.URL + "/backend-api/codex"},
+		} {
+			auth := &coreauth.Auth{
+				ID:         entry.id,
+				Provider:   "codex",
+				Status:     coreauth.StatusActive,
+				Attributes: map[string]string{"base_url": entry.url},
+				Metadata:   map[string]any{"access_token": "fixture-" + entry.id, "account_id": entry.id},
+			}
+			if _, err := manager.Register(context.Background(), auth); err != nil {
+				t.Fatal(err)
+			}
+			registry.GetGlobalRegistry().RegisterClient(auth.ID, "codex", []*registry.ModelInfo{{ID: modelID, Object: "model", OwnedBy: "openai"}})
+			t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
+		}
+
+		retries := 1
+		sdkCfg := &config.SDKConfig{Streaming: config.StreamingConfig{BootstrapRetries: &retries}}
+		handler := openai.NewOpenAIResponsesAPIHandler(handlers.NewBaseAPIHandlers(sdkCfg, manager))
+		router := gin.New()
+		router.POST("/v1/responses", handler.Responses)
+		downstream := httptest.NewServer(router)
+		t.Cleanup(downstream.Close)
+
+		client := &http.Client{Timeout: 5 * time.Second}
+		reqBody := `{"model":"` + modelID + `","stream":true,"input":"hello"}`
+		resp, err := client.Post(downstream.URL+"/v1/responses", "application/json", strings.NewReader(reqBody))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := string(b)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status = %d, want 200 after failover; body=%q", resp.StatusCode, body)
+		}
+		if !strings.Contains(body, "resp_cyber_failover_ok") {
+			t.Fatalf("expected second account completion, got %q", body)
+		}
+		mu.Lock()
+		accountsHit := len(hits)
+		mu.Unlock()
+		if accountsHit != 2 {
+			t.Fatalf("expected failover across 2 codex accounts, got hits=%v", hits)
+		}
+	})
+
+	t.Run("grok token generation abort before first byte stays on single account", func(t *testing.T) {
+		const modelID = "grok-4-pre-first-byte-abort"
+		var mu sync.Mutex
+		hits := map[string]int{}
+		makeUpstream := func(authID string) *httptest.Server {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				hits[authID]++
+				mu.Unlock()
+
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_abort_0\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"Internal error during token generation\"}}}\n\n")
+			}))
+			t.Cleanup(s.Close)
+			return s
+		}
+
+		upA := makeUpstream("xai-pre-a")
+		upB := makeUpstream("xai-pre-b")
+
+		manager := coreauth.NewManager(nil, nil, nil)
+		manager.RegisterExecutor(executor.NewXAIExecutor(&config.Config{}))
+		for _, entry := range []struct {
+			id  string
+			url string
+		}{
+			{id: "xai-pre-a", url: upA.URL},
+			{id: "xai-pre-b", url: upB.URL},
+		} {
+			auth := &coreauth.Auth{
+				ID:       entry.id,
+				Provider: "xai",
+				Status:   coreauth.StatusActive,
+				Attributes: map[string]string{
+					"api_key":   "fixture-" + entry.id,
+					"base_url":  entry.url,
+					"using_api": "true",
+				},
+			}
+			if _, err := manager.Register(context.Background(), auth); err != nil {
+				t.Fatal(err)
+			}
+			registry.GetGlobalRegistry().RegisterClient(auth.ID, "xai", []*registry.ModelInfo{{ID: modelID, Object: "model", OwnedBy: "xai"}})
+			t.Cleanup(func() { registry.GetGlobalRegistry().UnregisterClient(auth.ID) })
+		}
+
+		retries := 1
+		sdkCfg := &config.SDKConfig{Streaming: config.StreamingConfig{BootstrapRetries: &retries}}
+		handler := openai.NewOpenAIAPIHandler(handlers.NewBaseAPIHandlers(sdkCfg, manager))
+		router := gin.New()
+		router.POST("/v1/chat/completions", handler.ChatCompletions)
+		downstream := httptest.NewServer(router)
+		t.Cleanup(downstream.Close)
+
+		client := &http.Client{Timeout: 5 * time.Second}
+		reqBody := `{"model":"` + modelID + `","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+		resp, err := client.Post(downstream.URL+"/v1/chat/completions", "application/json", strings.NewReader(reqBody))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := string(b)
+
+		mu.Lock()
+		accountsHit := len(hits)
+		totalHits := 0
+		for _, n := range hits {
+			totalHits += n
+		}
+		mu.Unlock()
+		if accountsHit != 1 || totalHits != 1 {
+			t.Fatalf("expected request to hit only 1 account once, got hits=%v body=%q", hits, body)
+		}
+		if !strings.Contains(strings.ToLower(body), "internal error during token generation") {
+			t.Fatalf("expected token generation abort error in response, status=%d body=%q", resp.StatusCode, body)
+		}
+	})
+}
