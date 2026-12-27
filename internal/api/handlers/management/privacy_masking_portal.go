@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/contentmoderation"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
 )
 
 // The portal's privacy masking. What is masked is the tenant's call alone, so
@@ -56,7 +57,7 @@ func (h *Handler) portalMaskSettingsView(tenantID string) (portalMaskSettingsVie
 }
 
 func (h *Handler) GetPortalPrivacyMaskingSettings(c *gin.Context) {
-	user, ok := h.portalKeyAccess(c)
+	user, ok := h.portalFeatureAccess(c, portalaccess.PrivacyMasking)
 	if !ok {
 		return
 	}
@@ -71,7 +72,7 @@ func (h *Handler) GetPortalPrivacyMaskingSettings(c *gin.Context) {
 // PostPortalPrivacyMaskingPreview masks a text under the rules that apply to
 // the user, without the tenant's words, rules and "never mask" list.
 func (h *Handler) PostPortalPrivacyMaskingPreview(c *gin.Context) {
-	user, ok := h.portalKeyAccess(c)
+	user, ok := h.portalFeatureAccess(c, portalaccess.PrivacyMasking)
 	if !ok {
 		return
 	}
@@ -95,7 +96,7 @@ func (h *Handler) PostPortalPrivacyMaskingPreview(c *gin.Context) {
 
 // portalMaskScope is the signed-in user's records.
 func (h *Handler) portalMaskScope(c *gin.Context) (contentmoderation.MaskScope, bool) {
-	user, ok := h.portalKeyAccess(c)
+	user, ok := h.portalFeatureAccess(c, portalaccess.PrivacyMasking)
 	if !ok {
 		return contentmoderation.MaskScope{}, false
 	}

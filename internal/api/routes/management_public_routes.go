@@ -33,6 +33,8 @@ func registerPublicManagementRoutes(engine *gin.Engine, h *managementhandlers.Ha
 		pub.POST("/usage/summary", h.GetPublicUsageSummary)
 		// How the service is doing, for the tenants that publish it.
 		pub.POST("/service-status", h.PostPublicServiceStatus)
+		// Codex quota handed out ahead of schedule, for the users allowed to know.
+		pub.POST("/quota-resets", h.PostPublicQuotaResets)
 		registerPublicBillingRoutes(pub, h)
 	}
 }

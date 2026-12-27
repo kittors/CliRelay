@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	apikeysettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/apikey"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 )
@@ -163,7 +164,7 @@ func (h *Handler) PostEndUserAPIKeyPeriodSpendingReset(c *gin.Context) {
 }
 
 func (h *Handler) PostPortalAPIKeyPeriodSpendingReset(c *gin.Context) {
-	user, ok := h.portalKeyAccess(c)
+	user, ok := h.portalFeatureAccess(c, portalaccess.ManageKeys)
 	if !ok {
 		return
 	}

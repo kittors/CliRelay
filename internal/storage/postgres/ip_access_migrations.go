@@ -90,6 +90,9 @@ func laterRuntimeMigrations() []Migration {
 		// Request paths of the removed CC Switch presets, kept as path routes. See
 		// ccswitch_route_migrations.go.
 		{Version: "202612250001_ccswitch_routes_to_path_routes", SQL: ccSwitchRoutesToPathRoutesSQL},
+		// The last reading of the page that follows Codex quota resets. See
+		// quota_reset_migrations.go.
+		{Version: "202612270001_quota_reset_feed", SQL: quotaResetFeedSQL},
 	}
 }
 

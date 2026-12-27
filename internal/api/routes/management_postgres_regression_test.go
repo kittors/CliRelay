@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	managementhandlers "github.com/router-for-me/CLIProxyAPI/v6/internal/api/handlers/management"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
 	postgresstore "github.com/router-for-me/CLIProxyAPI/v6/internal/storage/postgres"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/testutil/postgrestest"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
@@ -143,6 +144,11 @@ func TestManagementAPIPostgresDataStackRegression(t *testing.T) {
 	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/service-status", `{"api_key":"sk-test-postgres-route"}`, http.StatusOK, `"enabled":false`)
 	client.expectStatus(t, http.MethodPut, "/v0/management/service-status", `{"enabled":true,"show_pools":true}`, http.StatusOK)
 	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/service-status", `{"api_key":"sk-test-postgres-route"}`, http.StatusOK, `"hours"`)
+	client.expectBodyContains(t, http.MethodGet, "/v0/management/portal-access", "", http.StatusOK, `"id":"quota-resets"`)
+	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/quota-resets", `{"api_key":"sk-test-postgres-route"}`, http.StatusOK, `"enabled":false`)
+	client.expectStatus(t, http.MethodPut, "/v0/management/portal-access", `{"default":{"quota-resets":true}}`, http.StatusOK)
+	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/quota-resets", `{"api_key":"sk-test-postgres-route"}`, http.StatusOK, `"enabled":true`)
+	client.expectBodyContains(t, http.MethodGet, "/v0/management/quota-resets", "", http.StatusOK, `"reading":true`)
 	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/usage/summary", `{"api_key":"sk-test-postgres-route","days":1}`, http.StatusOK, `"total_calls":1`)
 
 	client.expectStatus(t, http.MethodDelete, "/v0/management/api-key-entries?key=sk-test-postgres-route&delete_logs=true", "", http.StatusOK)
@@ -211,6 +217,10 @@ func setupPostgresManagementClient(t *testing.T) postgresManagementClient {
 
 	usage.CloseDB()
 	t.Cleanup(usage.CloseDB)
+	// The handler keeps the portal account service it builds on first use, which
+	// holds the database of the test that used it first.
+	enduser.SetDefault(nil)
+	t.Cleanup(func() { enduser.SetDefault(nil) })
 	if err := usage.InitPostgres(config.PostgresConfig{
 		DSN:          dsn,
 		MaxOpenConns: 8,

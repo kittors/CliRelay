@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/servicestatus"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	log "github.com/sirupsen/logrus"
@@ -48,11 +49,13 @@ func (h *Handler) PostPublicServiceStatus(c *gin.Context) {
 	if !ok {
 		return
 	}
-	// The other lookups answer an unknown key with empty figures. This one would
-	// answer with the state of the tenant an unknown key falls back to, which is
-	// nobody's business but that tenant's.
-	if subject.EndUserID == "" && (subject.APIKeyRow == nil || subject.APIKeyRow.Disabled) {
+	if !subject.known() {
 		writeError(c, http.StatusUnauthorized, "invalid_api_key", "Invalid API key：该密钥不存在或已停用")
+		return
+	}
+	allowed, err := h.publicSubjectAllowed(c, subject, portalaccess.ServiceStatus)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
 		return
 	}
 	response, err := h.serviceStatus(c.Request.Context(), subject.TenantID)
@@ -60,6 +63,10 @@ func (h *Handler) PostPublicServiceStatus(c *gin.Context) {
 		log.WithError(err).Warn("service status: could not be computed")
 		writeError(c, http.StatusInternalServerError, "service_status_failed", "服务状态暂时无法计算，请稍后重试")
 		return
+	}
+	if !allowed {
+		// The notice is addressed to everyone, whatever else they may see.
+		response = serviceStatusResponse{Notice: response.Notice, NoticeAt: response.NoticeAt}
 	}
 	c.JSON(http.StatusOK, response)
 }

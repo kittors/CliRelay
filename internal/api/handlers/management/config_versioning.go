@@ -321,13 +321,18 @@ type configCapabilities struct {
 	// ServiceStatus: the /service-status routes (what the portal shows about the
 	// service) and /v0/management/public/service-status.
 	ServiceStatus bool `json:"service-status"`
+	// PortalAccess: GET/PUT /portal-access (which portal features each permission
+	// profile gets) and portal_features in GET /v0/portal/auth/me.
+	PortalAccess bool `json:"portal-access"`
+	// QuotaResets: GET /quota-resets and /v0/management/public/quota-resets.
+	QuotaResets bool `json:"quota-resets"`
 }
 
 func newConfigResponse(cfg *config.Config, versions map[string]int64) configResponse {
 	return configResponse{
 		Config:                 cfg,
 		RuntimeSettingVersions: versions,
-		Capabilities:           configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true},
+		Capabilities:           configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, QuotaResets: true},
 	}
 }
 

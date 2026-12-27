@@ -34,3 +34,26 @@ func (s *Service) ListUserBriefs(ctx context.Context, tenantID string) ([]UserBr
 	}
 	return out, rows.Err()
 }
+
+// CountUsersByProfile returns how many portal accounts of a tenant are bound to
+// each permission profile; "" counts the ones bound to none.
+func (s *Service) CountUsersByProfile(ctx context.Context, tenantID string) (map[string]int, error) {
+	if err := requireUUID(tenantID); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT COALESCE(permission_profile_id, ''), COUNT(*) FROM end_users WHERE tenant_id = ? GROUP BY COALESCE(permission_profile_id, '')`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var profileID string
+		var accounts int
+		if err := rows.Scan(&profileID, &accounts); err != nil {
+			return nil, err
+		}
+		out[profileID] += accounts
+	}
+	return out, rows.Err()
+}

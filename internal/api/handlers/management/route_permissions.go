@@ -357,8 +357,8 @@ func permissionForManagementRequest(method, path string) string {
 	// thresholds. Sending a test message is a POST, so it takes the write
 	// permission: it makes the server call out to an address the caller chose.
 	case relative == "/alerts" || strings.HasPrefix(relative, "/alerts/"),
-		// What the tenant's portal users are shown about the service.
-		relative == "/service-status":
+		// What the tenant's portal users are shown, and which of them get what.
+		relative == "/service-status", relative == "/quota-resets", relative == "/portal-access":
 		if write {
 			return "tenant_settings.write"
 		}

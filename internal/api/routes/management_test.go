@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 441; got != want {
+	if got, want := len(routes), 445; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -223,6 +223,9 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		// must not change which permission applies.
 		{http.MethodGet, "/v0/management/service-status", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/service-status", "tenant_settings.write"},
+		{http.MethodGet, "/v0/management/quota-resets", "tenant_settings.read"},
+		{http.MethodGet, "/v0/management/portal-access", "tenant_settings.read"},
+		{http.MethodPut, "/v0/management/portal-access", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/loop-guard", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/loop-guard", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/loop-guard/keys/key-1", "api_keys.read"},
@@ -550,6 +553,8 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/logs",
 		"GET /v0/management/logs-max-total-size-mb",
 		"GET /v0/management/service-status",
+		"GET /v0/management/quota-resets",
+		"GET /v0/management/portal-access",
 		"GET /v0/management/loop-guard",
 		"GET /v0/management/loop-guard/keys/:id",
 		"GET /v0/management/max-retry-interval",
@@ -698,6 +703,7 @@ func expectedManagementRoutes() []string {
 		"POST /v0/management/proxy-pool/:id/adopt",
 		"POST /v0/management/public/usage",
 		"POST /v0/management/public/service-status",
+		"POST /v0/management/public/quota-resets",
 		"POST /v0/management/public/usage/chart-data",
 		"POST /v0/management/public/usage/logs",
 		"POST /v0/management/public/usage/logs/:id/content",
@@ -741,6 +747,7 @@ func expectedManagementRoutes() []string {
 		"PUT /v0/management/logging-to-file",
 		"PUT /v0/management/logs-max-total-size-mb",
 		"PUT /v0/management/service-status",
+		"PUT /v0/management/portal-access",
 		"PUT /v0/management/loop-guard",
 		"PUT /v0/management/loop-guard/keys/:id",
 		"PUT /v0/management/max-retry-interval",
