@@ -58,8 +58,13 @@ func (s *Service) registerOpenAICompatModels(
 	compatDisplayName string,
 	compatDetected bool,
 ) bool {
-	if s == nil || s.cfg == nil {
+	if s == nil {
 		return false
+	}
+	// A nil config (the owning tenant's is not loaded) matches no channel below.
+	cfg := s.configForAuth(auth)
+	if cfg == nil {
+		cfg = &config.Config{}
 	}
 
 	providerKey := provider
@@ -101,8 +106,8 @@ func (s *Service) registerOpenAICompatModels(
 		}
 	}
 
-	for i := range s.cfg.OpenAICompatibility {
-		compat := &s.cfg.OpenAICompatibility[i]
+	for i := range cfg.OpenAICompatibility {
+		compat := &cfg.OpenAICompatibility[i]
 		if !strings.EqualFold(compat.Name, compatName) {
 			continue
 		}
@@ -136,7 +141,7 @@ func (s *Service) registerOpenAICompatModels(
 			if providerKey == "" {
 				providerKey = "openai-compatibility"
 			}
-			GlobalModelRegistry().RegisterClient(auth.ID, providerKey, applyModelPrefixes(ms, auth.Prefix, s.cfg.ForceModelPrefix))
+			GlobalModelRegistry().RegisterClient(auth.ID, providerKey, applyModelPrefixes(ms, auth.Prefix, cfg.ForceModelPrefix))
 		} else {
 			GlobalModelRegistry().UnregisterClient(auth.ID)
 		}

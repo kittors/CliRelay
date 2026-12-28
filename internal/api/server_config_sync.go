@@ -327,9 +327,11 @@ func onlyNonProviderLists(keys []string) bool {
 	return true
 }
 
+// needsModelRefresh reports whether keys shape registered model lists. Provider
+// lists do too: a channel carries the models it serves.
 func needsModelRefresh(keys []string) bool {
 	for _, key := range keys {
-		if runtimeconfig.ReloadScopeForKey(key) == runtimeconfig.ReloadWithModels {
+		if runtimeconfig.IsProviderListKey(key) || runtimeconfig.ReloadScopeForKey(key) == runtimeconfig.ReloadWithModels {
 			return true
 		}
 	}
