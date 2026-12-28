@@ -132,6 +132,13 @@ func parseXAIBilling(body []byte, key, _ string, _ int64) []usage.QuotaWindowDTO
 	return parseXAIMonthlyBilling(body)
 }
 
+// xaiProductSharePrefix marks what one product took out of the weekly pool.
+const xaiProductSharePrefix = "product:"
+
+func isProductShare(quotaKey string) bool {
+	return strings.HasPrefix(quotaKey, xaiProductSharePrefix)
+}
+
 func parseXAIWeeklyBilling(body []byte) []usage.QuotaWindowDTO {
 	weekly, ok := xaiauth.ParseWeeklyBilling(body)
 	if !ok {
@@ -156,7 +163,7 @@ func parseXAIWeeklyBilling(body []byte) []usage.QuotaWindowDTO {
 		}
 		remaining := product.RemainingPercent
 		window := usage.QuotaWindowDTO{
-			QuotaKey: "product:" + name, QuotaLabel: "xai_quota.product_usage_named::" + name,
+			QuotaKey: xaiProductSharePrefix + name, QuotaLabel: "xai_quota.product_usage_named::" + name,
 			Percent: &remaining, Value: formatPercent(remaining),
 		}
 		// Attributable products carry the weekly window so the projection can pick

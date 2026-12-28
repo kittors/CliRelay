@@ -99,6 +99,20 @@ func TestUsageBoardOnStoredData(t *testing.T) {
 		t.Fatalf("account = %+v, want 28%% of its running week used", account)
 	}
 
+	// One account by its subject, with its whole history; a stranger's is not there.
+	for asked, want := range map[string]int{subject: 1, "authsub_somebody_else": 0} {
+		var one aiaccountstatus.UsageBoard
+		getUsageBoard(t, router, "/ai-accounts/usage-board?view=overview&days=90&account="+asked, &one)
+		if len(one.Accounts) != want || len(one.Days) != 90 || (want == 1 && one.Accounts[0].Subject != subject) {
+			t.Errorf("account %q: %d accounts over %d days, want %d over 90", asked, len(one.Accounts), len(one.Days), want)
+		}
+	}
+	// The overview is cached apart from the full board.
+	var overview aiaccountstatus.UsageBoard
+	if getUsageBoard(t, router, "/ai-accounts/usage-board?view=overview", &overview); len(overview.Accounts) != 2 {
+		t.Errorf("overview lists %d accounts, want 2", len(overview.Accounts))
+	}
+
 	// Another tenant has no accounts, and does not get the cached answer.
 	var other aiaccountstatus.UsageBoard
 	if body := getUsageBoard(t, usageBoardRouter(&Handler{authManager: manager}, "tenant-without-accounts"), "/ai-accounts/usage-board", &other); !strings.Contains(body, `"accounts":[]`) {
