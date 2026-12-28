@@ -231,7 +231,7 @@ func Build(in Input) Status {
 
 	pools := map[string][]Pool{}
 	for i := range in.Accounts {
-		vendor, ok := vendorOfProvider(in.Accounts[i].Provider)
+		vendor, ok := VendorOfProvider(in.Accounts[i].Provider)
 		if !ok {
 			continue
 		}
@@ -351,7 +351,7 @@ func overall(vendors []Vendor) State {
 func accountsByVendor(accounts []alerting.AccountSample) []alerting.AccountSample {
 	out := make([]alerting.AccountSample, 0, len(accounts))
 	for _, account := range accounts {
-		vendor, ok := vendorOfProvider(account.Provider)
+		vendor, ok := VendorOfProvider(account.Provider)
 		if !ok {
 			continue
 		}

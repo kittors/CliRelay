@@ -171,6 +171,8 @@ func TestMaskClientNamesTheCodingAgents(t *testing.T) {
 		"GeminiCLI/0.9.0 (darwin; arm64)":          "gemini-cli",
 		"opencode/0.15.3":                          "opencode",
 		"Mozilla/5.0 Cursor/1.7":                   "cursor",
+		"Plume":                                    "plume",
+		"Lyra/0.9.34":                              "lyra",
 		"curl/8.7.1":                               "other",
 	} {
 		if got := MaskClient(ua); got != want {

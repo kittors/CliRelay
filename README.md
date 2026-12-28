@@ -137,7 +137,7 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 
 | Server nodes | Privacy masking |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/server-nodes.png" width="100%" alt="Two server nodes and the database, each on one card" /> | <img src="docs/images/readme-showcase/privacy-masking.png" width="100%" alt="Masked values by client and channel, with a list of recent requests" /> |
+| <img src="docs/images/readme-showcase/server-nodes.png" width="100%" alt="Two server nodes and the database, each on one card" /> | <img src="docs/images/readme-showcase/privacy-masking.png" width="100%" alt="Masked values flowing from clients to channels, with a list of recent requests" /> |
 
 - **Monitor center** answers four questions at a glance: is it healthy, is it slow, what is failing, and where is traffic going.
   - The health score combines success rate, the share of traffic on failing channels and P95 latency against the previous period, and explains each check.
@@ -248,7 +248,7 @@ People who only use the gateway never need the control panel. CliRelay serves th
 
 | Requests | My keys |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/portal-requests.png" width="100%" alt="Portal request list with an opened receipt and its retry steps" /> | <img src="docs/images/readme-showcase/portal-keys.png" width="100%" alt="Portal keys as cards with their limits and spend" /> |
+| <img src="docs/images/readme-showcase/portal-requests.png" width="100%" alt="Portal request list with an opened receipt and its retry steps" /> | <img src="docs/images/readme-showcase/portal-keys.png" width="100%" alt="Portal keys as key tags, each with its own security print, limits and spend" /> |
 
 | Plans and top-ups | On a phone |
 | :-- | :-- |
@@ -257,10 +257,11 @@ People who only use the gateway never need the control panel. CliRelay serves th
 - **What is left** in each quota window, when it resets, and whether it lasts at the current pace.
 - **Whether the service is working**, per upstream and over the last 24 hours, with an optional notice from you. The board names no account and no channel. It is off by default; turn it on with *Portal Accounts → Portal status and notice*.
 - **Codex quota resets**: when the account pool last got its quota back ahead of schedule, and when the next refill is due.
+- **How the account pool refills**, once you allow it: how much of the weekly quota went each day, when it was reset, and what comes back over the next seven days, per upstream. Shares only.
 - **Every request** with its tokens, time to first token, cost and retries.
-- **Keys they manage themselves**: create, limit, rotate and disable.
+- **Keys they manage themselves**: create, limit, rotate and disable. Many keys can be stacked on one ring and leafed through.
 - **A phone layout of its own**: the page keeps itself up to date and refreshes on a pull; accounts, language and theme sit in a side sheet behind the avatar.
-- **You decide what they see.** *Portal Accounts → Portal features* switches the status board, quota resets, key management, privacy masking and billing on or off per permission profile; sensitive words are granted per account. Billing collects WeChat Pay and Alipay payments through XunhuPay.
+- **You decide what they see.** *Portal Accounts → Portal features* switches the status board, quota resets, reset periods of the account pools, key management, privacy masking and billing on or off per permission profile; sensitive words are granted per account. Billing collects WeChat Pay and Alipay payments through XunhuPay.
 
 To let someone in, create an account under *Portal Accounts → New user* and share the address, username and password.
 

@@ -137,7 +137,7 @@ flowchart LR
 
 | 服务器节点 | 隐私脱敏 |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/server-nodes.png" width="100%" alt="两台服务器节点和数据库，各一张卡片" /> | <img src="docs/images/readme-showcase/privacy-masking.png" width="100%" alt="按客户端和渠道统计的脱敏数量，以及最近的请求" /> |
+| <img src="docs/images/readme-showcase/server-nodes.png" width="100%" alt="两台服务器节点和数据库，各一张卡片" /> | <img src="docs/images/readme-showcase/privacy-masking.png" width="100%" alt="敏感内容从客户端流向渠道的示意，以及最近的请求" /> |
 
 - **监控中心**一眼回答四个问题：健不健康、慢不慢、哪里在失败、流量去了哪里。
   - 健康评分综合成功率、失败渠道承接的流量占比、P95 延迟相对上一周期的变化，并逐项给出诊断。
@@ -248,7 +248,7 @@ flowchart LR
 
 | 请求记录 | 我的 Key |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/portal-requests.png" width="100%" alt="门户请求记录，展开的小票里有重试步骤" /> | <img src="docs/images/readme-showcase/portal-keys.png" width="100%" alt="门户里的 Key 卡片，带限额与花费" /> |
+| <img src="docs/images/readme-showcase/portal-requests.png" width="100%" alt="门户请求记录，展开的小票里有重试步骤" /> | <img src="docs/images/readme-showcase/portal-keys.png" width="100%" alt="门户里的 Key 标签牌，每张有自己的防伪底纹，带限额与花费" /> |
 
 | 套餐与充值 | 手机上 |
 | :-- | :-- |
@@ -257,10 +257,11 @@ flowchart LR
 - **还剩多少**：每个额度窗口的剩余、何时重置、照现在的速度够不够用到重置。
 - **服务是否正常**：各上游现在能不能用、过去 24 小时怎么样，还可以放一条你写的公告。这里不会出现账号和渠道的名字。默认关闭，在「门户账号 → 门户状态与公告」里打开。
 - **Codex 额度重置**：账号池上次是什么时候提前回满的，下一次预计什么时候。
+- **账号池怎么恢复**（需要你先放开）：按上游厂商看周额度每天用掉多少、哪天重置过、未来七天会恢复多少，只显示百分比。
 - **每一条请求**的 token、首 token 时间、费用和重试。
-- **自己管理 Key**：新建、限额、轮换、停用。
+- **自己管理 Key**：新建、限额、轮换、停用。Key 多的时候可以收成一摞挂在环上，一张张翻。
 - **手机端单独设计**：页面自己保持最新，往下拉可以立刻刷新；账号、语言和主题都收在侧边栏里，点头像打开。
-- **能看到什么由你定**：在「门户账号 → 门户功能」里按权限模板开关服务状态、额度重置、自己管理 Key、隐私脱敏和计费；敏感词按账号授权。计费通过虎皮椒收取微信和支付宝付款。
+- **能看到什么由你定**：在「门户账号 → 门户功能」里按权限模板开关服务状态、额度重置、账号池重置周期、自己管理 Key、隐私脱敏和计费；敏感词按账号授权。计费通过虎皮椒收取微信和支付宝付款。
 
 要让某个人用上，在「门户账号 → 新建用户」里建好账号，把地址、用户名和密码发给对方。
 
