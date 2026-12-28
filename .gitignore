@@ -54,6 +54,8 @@ GEMINI.md
 
 # Tool runtime/generated content
 node_modules/
+website/.vitepress/dist/
+website/.vitepress/cache/
 tools*/**/node_modules/
 tools*/**/.profiles/
 tools*/**/data/

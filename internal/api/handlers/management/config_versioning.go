@@ -299,7 +299,7 @@ type configResponse struct {
 	Capabilities           configCapabilities `json:"capabilities"`
 }
 
-// configCapabilities says which config-page tools this backend has. The panel
+// configCapabilities says which optional tools this backend has. The panel
 // follows the latest codeProxy release, not this binary, so it offers a tool
 // only when the backend it talks to says so.
 type configCapabilities struct {
@@ -328,11 +328,17 @@ type configCapabilities struct {
 	QuotaResets bool `json:"quota-resets"`
 }
 
+// currentCapabilities is what this build declares, in GET /config and in
+// GET /v0/auth/me.
+func currentCapabilities() configCapabilities {
+	return configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, QuotaResets: true}
+}
+
 func newConfigResponse(cfg *config.Config, versions map[string]int64) configResponse {
 	return configResponse{
 		Config:                 cfg,
 		RuntimeSettingVersions: versions,
-		Capabilities:           configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, QuotaResets: true},
+		Capabilities:           currentCapabilities(),
 	}
 }
 

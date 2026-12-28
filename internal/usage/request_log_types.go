@@ -132,6 +132,9 @@ type FilterOptions struct {
 	// their request counts.
 	ClientNames      []string         `json:"client_names"`
 	ClientNameCounts map[string]int64 `json:"client_name_counts"`
+	// Totals lets the panel rank the long facets by requests or by cost. A
+	// response without it comes from a backend that cannot rank by cost.
+	Totals FacetTotals `json:"totals"`
 }
 
 // ChannelFilterOption is one selectable channel in request-log filters.
@@ -144,6 +147,9 @@ type ChannelFilterOption struct {
 	AuthType      string `json:"auth_type,omitempty"` // "oauth" | "api"
 	AuthIndex     string `json:"auth_index,omitempty"`
 	AuthSubjectID string `json:"auth_subject_id,omitempty"`
+	// Total follows the option while historical identities are folded together;
+	// it is published in FilterOptions.Totals.
+	Total FacetTotal `json:"-"`
 }
 
 // LogStats holds aggregated stats over the filtered result set.

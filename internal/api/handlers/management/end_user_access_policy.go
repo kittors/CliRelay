@@ -219,7 +219,7 @@ func bindKeyMutation(c *gin.Context) (keyMutationBody, enduser.KeyPatch, bool) {
 // 以前面板为了复制要拉整个租户的 /api-key-entries（全部明文），现在只取一把。
 func (h *Handler) GetEndUserAPIKeySecret(c *gin.Context) {
 	principal, _ := principalFromContext(c)
-	if !principal.Has("api_keys.read") && !principal.Has("end_users.read") && !principal.PlatformAdmin {
+	if !principal.Has("api_keys.reveal") {
 		identityError(c, identity.ErrPermissionDenied)
 		return
 	}

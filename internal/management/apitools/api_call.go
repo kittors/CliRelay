@@ -122,6 +122,14 @@ func (s *Service) APICall(ctx context.Context, body APICallRequest) (int, any) {
 				map[string]any{"auth_index": authIndex},
 			)
 		}
+		if !tokenTargetAllowed(auth, parsedURL, allowlist) {
+			log.WithFields(log.Fields{
+				"auth_id":  auth.ID,
+				"provider": auth.Provider,
+				"host":     parsedURL.Hostname(),
+			}).Warn("management APICall refused to send an account token to a host outside its provider")
+			return http.StatusBadRequest, tokenTargetError(auth, parsedURL)
+		}
 		if !tokenResolved {
 			token, tokenErr = s.ResolveTokenForAuth(ctx, auth)
 			tokenResolved = true

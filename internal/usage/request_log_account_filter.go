@@ -17,7 +17,7 @@ import (
 // single option (the account's default key as representative, the account's
 // display name, summed counts), which is how the management UI lists them.
 // The "__system__" entry counts the rows that carry no key at all (system calls).
-func queryDistinctAPIKeyIDs(db *sql.DB, params LogQueryParams) ([]string, map[string]string, map[string]int64, error) {
+func queryDistinctAPIKeyIDs(db *sql.DB, params LogQueryParams) ([]string, map[string]string, map[string]FacetTotal, error) {
 	tenantID := normalizeTenantID(params.TenantID)
 	currentByID := currentAPIKeyRowsByIDForTenant(tenantID)
 	where, args := buildWhereClause(params)
@@ -31,7 +31,8 @@ func queryDistinctAPIKeyIDs(db *sql.DB, params LogQueryParams) ([]string, map[st
 			trim(coalesce(api_key_id, '')) AS key_id,
 			COALESCE(NULLIF(MAX(api_key_name), ''), '') AS snapshot_name,
 			COALESCE(MAX(api_key), '') AS sample_key,
-			COUNT(*) AS request_count
+			COUNT(*) AS request_count,
+			COALESCE(SUM(cost), 0) AS request_cost
 		FROM request_logs
 		`+where+` trim(coalesce(api_key_id, '')) <> ''
 		GROUP BY key_id
@@ -45,11 +46,11 @@ func queryDistinctAPIKeyIDs(db *sql.DB, params LogQueryParams) ([]string, map[st
 
 	values := make([]string, 0)
 	names := make(map[string]string)
-	counts := make(map[string]int64)
+	totals := make(map[string]FacetTotal)
 	for rows.Next() {
 		var id, snapshotName, sampleKey string
-		var requestCount int64
-		if err := rows.Scan(&id, &snapshotName, &sampleKey, &requestCount); err != nil {
+		var total FacetTotal
+		if err := rows.Scan(&id, &snapshotName, &sampleKey, &total.Requests, &total.Cost); err != nil {
 			log.Warnf("usage: distinct api_key_id scan failed: %v", err)
 			return nil, nil, nil, err
 		}
@@ -71,7 +72,7 @@ func queryDistinctAPIKeyIDs(db *sql.DB, params LogQueryParams) ([]string, map[st
 			name = maskedKeyLabelForFacet(sampleKey)
 		}
 		values = append(values, id)
-		counts[id] = requestCount
+		totals[id] = totals[id].plus(total)
 		if name != "" {
 			names[id] = name
 		}
@@ -81,21 +82,21 @@ func queryDistinctAPIKeyIDs(db *sql.DB, params LogQueryParams) ([]string, map[st
 	}
 
 	if params.CollapseAccountKeys {
-		values, names, counts = collapseAccountKeyOptions(tenantID, values, names, counts, currentByID)
+		values, names, totals = collapseAccountKeyOptions(tenantID, values, names, totals, currentByID)
 	}
 
-	var systemCount int64
+	var system FacetTotal
 	if err := db.QueryRow(
-		"SELECT COUNT(*) FROM request_logs"+where+" "+systemRequestLogPredicate(), args...,
-	).Scan(&systemCount); err != nil {
+		"SELECT COUNT(*), COALESCE(SUM(cost), 0) FROM request_logs"+where+" "+systemRequestLogPredicate(), args...,
+	).Scan(&system.Requests, &system.Cost); err != nil {
 		log.Warnf("usage: distinct system call count failed: %v", err)
 		return nil, nil, nil, fmt.Errorf("usage: distinct system call count: %w", err)
 	}
-	if systemCount > 0 {
+	if system.Requests > 0 {
 		values = append(values, SystemRequestLogFilterValue)
-		counts[SystemRequestLogFilterValue] = systemCount
+		totals[SystemRequestLogFilterValue] = system
 	}
-	return values, names, counts, nil
+	return values, names, totals, nil
 }
 
 // collapseAccountKeyOptions folds the options of keys owned by one end-user
@@ -106,13 +107,13 @@ func collapseAccountKeyOptions(
 	tenantID string,
 	ids []string,
 	names map[string]string,
-	counts map[string]int64,
+	totals map[string]FacetTotal,
 	currentByID map[string]APIKeyRow,
-) ([]string, map[string]string, map[string]int64) {
+) ([]string, map[string]string, map[string]FacetTotal) {
 	repByEndUser, nameByEndUser := accountFilterRepresentatives(tenantID)
 	outIDs := make([]string, 0, len(ids))
 	outNames := make(map[string]string, len(names))
-	outCounts := make(map[string]int64, len(counts))
+	outTotals := make(map[string]FacetTotal, len(totals))
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
 		value := id
@@ -130,7 +131,7 @@ func collapseAccountKeyOptions(
 			}
 		}
 		// Sum before deduping: every retained log of the account must be counted.
-		outCounts[value] += counts[id]
+		outTotals[value] = outTotals[value].plus(totals[id])
 		if _, ok := seen[value]; ok {
 			if name != "" && outNames[value] == "" {
 				outNames[value] = name
@@ -143,7 +144,7 @@ func collapseAccountKeyOptions(
 			outNames[value] = name
 		}
 	}
-	return outIDs, outNames, outCounts
+	return outIDs, outNames, outTotals
 }
 
 // accountFilterRepresentatives picks one filter value per end-user: the id of the

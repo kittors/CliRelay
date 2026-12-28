@@ -17,6 +17,8 @@ func registerManagementAuthRoutes(group *gin.RouterGroup, h *managementhandlers.
 	group.GET("/video-generation/models", h.ListVideoGenerationModels)
 	group.POST("/video-generation/test", h.PostVideoGenerationTest)
 	group.GET("/video-generation/test/:task_id", h.GetVideoGenerationTestTask)
+	// The editable settings of one account, without its credential.
+	group.GET("/auth-files/settings", h.GetAuthFileSettings)
 	group.GET("/auth-files/download", h.DownloadAuthFile)
 	group.POST("/auth-files", h.UploadAuthFile)
 	group.DELETE("/auth-files", h.DeleteAuthFile)

@@ -97,7 +97,11 @@ func (h *Handler) apiKeySettingsForTenant(tenantID string, extra ...apikeysettin
 // api-keys (legacy simple list — now backed by the database)
 func (h *Handler) GetAPIKeys(c *gin.Context) {
 	setVersionHeader(c, usage.ConfigCollectionVersion(configsync.DomainAPIKeys, effectiveTenantID(c)))
-	c.JSON(200, gin.H{"api-keys": h.apiKeySettings(c).EnabledKeys()})
+	keys := h.apiKeySettings(c).EnabledKeys()
+	if redactsFor(c, "api_keys.reveal") {
+		keys = maskAPIKeys(keys)
+	}
+	c.JSON(200, gin.H{"api-keys": keys})
 }
 
 func (h *Handler) PutAPIKeys(c *gin.Context) {
@@ -116,6 +120,9 @@ func (h *Handler) PutAPIKeys(c *gin.Context) {
 			return
 		}
 		arr = obj.Items
+	}
+	if rejectMaskedAPIKeys(c, arr...) {
+		return
 	}
 	if err := h.apiKeySettings(c).ReplaceKeys(arr); err != nil {
 		writeConfigSaveError(c, "保存 API Key 列表失败", err)
@@ -139,6 +146,9 @@ func (h *Handler) PatchAPIKeys(c *gin.Context) {
 	}
 	if body.Old == nil || body.New == nil {
 		writeMissingFieldError(c, "old/new", "更新 API Key 必须同时提供 old（原密钥）和 new（新密钥）字段")
+		return
+	}
+	if rejectMaskedAPIKeys(c, *body.New) {
 		return
 	}
 	if err := h.apiKeySettings(c).PatchKey(*body.Old, *body.New); err != nil {
@@ -243,6 +253,11 @@ func (h *Handler) GetAPIKeyEntries(c *gin.Context) {
 	if err != nil {
 		writeInternalError(c, "查询 API Key 条目列表", err)
 		return
+	}
+	if redactsFor(c, "api_keys.reveal") {
+		for i := range entries {
+			entries[i].Key = maskKey(entries[i].Key)
+		}
 	}
 	setVersionHeader(c, version)
 	c.JSON(200, gin.H{"api-key-entries": entries})
@@ -401,6 +416,11 @@ func (h *Handler) PutAPIKeyEntries(c *gin.Context) {
 		}
 		arr = obj.Items
 	}
+	for _, entry := range arr {
+		if rejectMaskedAPIKeys(c, entry.Key) {
+			return
+		}
+	}
 	if err := h.apiKeySettings(c).ReplaceEntries(arr); err != nil {
 		if writeConfigConflict(c, err) {
 			return
@@ -432,6 +452,9 @@ func (h *Handler) PatchAPIKeyEntry(c *gin.Context) {
 	}
 	if body.Value == nil {
 		writeMissingFieldError(c, "value", "请提供包含要修改字段的 value 对象")
+		return
+	}
+	if body.Value.Key != nil && rejectMaskedAPIKeys(c, *body.Value.Key) {
 		return
 	}
 	if err := h.apiKeySettings(c).PatchEntry(body.ID, body.Index, body.Match, *body.Value); err != nil {

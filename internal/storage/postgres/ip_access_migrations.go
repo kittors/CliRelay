@@ -99,6 +99,9 @@ func laterRuntimeMigrations() []Migration {
 		// Prices operators set, and the state of the automatic price refresh. See
 		// model_price_refresh_migrations.go.
 		{Version: "202612270003_model_price_refresh", SQL: modelPriceRefreshSQL},
+		// What an admin changed on a system menu, put back on top of the catalog
+		// at every start. See menu_override_migrations.go.
+		{Version: "202612280001_menu_overrides", SQL: menuOverridesSQL},
 	}
 }
 

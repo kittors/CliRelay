@@ -64,6 +64,7 @@ func (s *Service) ManagementLogs(input ManagementLogQueryInput) (map[string]any,
 		maps.authMetaBySubject,
 	)
 	filters.Channels = channelLabelsFromOptions(filters.ChannelOptions)
+	filters.Totals.Channels = channelTotalsFromOptions(filters.ChannelOptions)
 
 	if result.Items == nil {
 		result.Items = make([]usage.LogRow, 0)
