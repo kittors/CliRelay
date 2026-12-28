@@ -160,7 +160,7 @@ func TestAuthFileSettingsLeaveTheCredentialOut(t *testing.T) {
 // be replaced by asterisks.
 func TestMaskedAPIKeysAreNotStored(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	masked := maskKey("sk-0123456789abcdef")
+	masked := maskKey("sk-XXXX0123456789abcdef")
 	h := &Handler{cfg: &config.Config{}}
 	for name, call := range map[string]struct {
 		handler gin.HandlerFunc
@@ -168,7 +168,7 @@ func TestMaskedAPIKeysAreNotStored(t *testing.T) {
 		body    string
 	}{
 		"replace keys":    {h.PutAPIKeys, http.MethodPut, `["` + masked + `"]`},
-		"rename key":      {h.PatchAPIKeys, http.MethodPatch, `{"old":"sk-0123456789abcdef","new":"` + masked + `"}`},
+		"rename key":      {h.PatchAPIKeys, http.MethodPatch, `{"old":"sk-XXXX0123456789abcdef","new":"` + masked + `"}`},
 		"replace entries": {h.PutAPIKeyEntries, http.MethodPut, `[{"id":"k1","key":"` + masked + `","name":"n"}]`},
 		"patch entry":     {h.PatchAPIKeyEntry, http.MethodPatch, `{"id":"k1","value":{"key":"` + masked + `"}}`},
 	} {
