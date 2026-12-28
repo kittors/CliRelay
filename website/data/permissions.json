@@ -1,0 +1,278 @@
+{
+  "platform.tenants.read": {
+    "zh": "查看租户",
+    "en": "View tenants"
+  },
+  "platform.tenants.create": {
+    "zh": "创建租户",
+    "en": "Create tenants"
+  },
+  "platform.tenants.update": {
+    "zh": "更新租户",
+    "en": "Update tenants"
+  },
+  "platform.tenants.switch": {
+    "zh": "切换租户",
+    "en": "Switch tenants"
+  },
+  "platform.users.manage": {
+    "zh": "管理后台成员",
+    "en": "Manage admin members"
+  },
+  "platform.roles.manage": {
+    "zh": "管理后台角色",
+    "en": "Manage admin roles"
+  },
+  "platform.audit.read": {
+    "zh": "查看审计日志",
+    "en": "View audit logs"
+  },
+  "platform.audit.delete": {
+    "zh": "删除审计日志",
+    "en": "Delete audit logs"
+  },
+  "platform.menus.read": {
+    "zh": "查看菜单",
+    "en": "View menus"
+  },
+  "platform.menus.update": {
+    "zh": "更新菜单",
+    "en": "Update menus"
+  },
+  "system.status.read": {
+    "zh": "查看系统状态",
+    "en": "View system status"
+  },
+  "system.logs.read": {
+    "zh": "查看系统日志",
+    "en": "View system logs"
+  },
+  "system.logs.delete": {
+    "zh": "删除系统日志",
+    "en": "Delete system logs"
+  },
+  "system.config.read": {
+    "zh": "查看系统配置",
+    "en": "View system configuration"
+  },
+  "system.config.write": {
+    "zh": "修改系统配置",
+    "en": "Change system configuration"
+  },
+  "system.update.manage": {
+    "zh": "管理系统更新",
+    "en": "Manage system updates"
+  },
+  "tenant.users.read": {
+    "zh": "查看后台成员",
+    "en": "View admin members"
+  },
+  "tenant.users.create": {
+    "zh": "创建后台成员",
+    "en": "Create admin members"
+  },
+  "tenant.users.update": {
+    "zh": "更新后台成员",
+    "en": "Update admin members"
+  },
+  "tenant.users.delete": {
+    "zh": "删除后台成员",
+    "en": "Delete admin members"
+  },
+  "tenant.users.reset_password": {
+    "zh": "重置成员密码",
+    "en": "Reset member passwords"
+  },
+  "tenant.users.assign_roles": {
+    "zh": "给成员分配角色",
+    "en": "Assign roles to members"
+  },
+  "tenant.roles.read": {
+    "zh": "查看后台角色",
+    "en": "View admin roles"
+  },
+  "tenant.roles.create": {
+    "zh": "创建后台角色",
+    "en": "Create admin roles"
+  },
+  "tenant.roles.update": {
+    "zh": "更新后台角色",
+    "en": "Update admin roles"
+  },
+  "tenant.roles.delete": {
+    "zh": "删除后台角色",
+    "en": "Delete admin roles"
+  },
+  "tenant.audit.read": {
+    "zh": "查看审计日志",
+    "en": "View audit logs"
+  },
+  "tenant.audit.delete": {
+    "zh": "删除审计日志",
+    "en": "Delete audit logs"
+  },
+  "dashboard.read": {
+    "zh": "查看仪表盘",
+    "en": "View dashboard"
+  },
+  "monitor.read": {
+    "zh": "查看运行监控",
+    "en": "View monitoring"
+  },
+  "request_logs.read": {
+    "zh": "查看请求日志",
+    "en": "View request logs"
+  },
+  "request_logs.content.read": {
+    "zh": "查看请求正文",
+    "en": "Read request bodies"
+  },
+  "request_logs.delete": {
+    "zh": "清空请求日志",
+    "en": "Clear request logs"
+  },
+  "content_moderation.read": {
+    "zh": "查看内容审核",
+    "en": "View content moderation"
+  },
+  "content_moderation.write": {
+    "zh": "修改内容审核",
+    "en": "Change content moderation"
+  },
+  "content_moderation.test": {
+    "zh": "测试内容审核",
+    "en": "Test content moderation"
+  },
+  "providers.read": {
+    "zh": "查看 AI 供应商",
+    "en": "View AI providers"
+  },
+  "providers.write": {
+    "zh": "修改 AI 供应商",
+    "en": "Change AI providers"
+  },
+  "providers.test": {
+    "zh": "用渠道发测试请求",
+    "en": "Send test requests through channels"
+  },
+  "auth_files.read": {
+    "zh": "查看 AI 账号",
+    "en": "View AI accounts"
+  },
+  "auth_files.export": {
+    "zh": "下载账号凭据",
+    "en": "Download account credentials"
+  },
+  "auth_files.write": {
+    "zh": "修改 AI 账号",
+    "en": "Change AI accounts"
+  },
+  "auth_files.oauth": {
+    "zh": "用网页授权添加账号",
+    "en": "Add accounts by signing in"
+  },
+  "api_keys.read": {
+    "zh": "查看 API Key",
+    "en": "View API keys"
+  },
+  "api_keys.reveal": {
+    "zh": "查看 Key 明文",
+    "en": "See API keys in full"
+  },
+  "api_keys.write": {
+    "zh": "修改 API Key",
+    "en": "Change API keys"
+  },
+  "end_users.read": {
+    "zh": "查看门户用户",
+    "en": "View portal users"
+  },
+  "end_users.write": {
+    "zh": "修改门户用户",
+    "en": "Change portal users"
+  },
+  "api_key_profiles.read": {
+    "zh": "查看额度模板",
+    "en": "View quota templates"
+  },
+  "api_key_profiles.write": {
+    "zh": "修改额度模板",
+    "en": "Change quota templates"
+  },
+  "models.read": {
+    "zh": "查看模型",
+    "en": "View models"
+  },
+  "models.write": {
+    "zh": "修改模型",
+    "en": "Change models"
+  },
+  "image_generation.read": {
+    "zh": "查看图像生成",
+    "en": "View image generation"
+  },
+  "image_generation.write": {
+    "zh": "修改图像生成",
+    "en": "Change image generation"
+  },
+  "image_generation.test": {
+    "zh": "测试图像生成",
+    "en": "Test image generation"
+  },
+  "video_generation.read": {
+    "zh": "查看视频生成",
+    "en": "View video generation"
+  },
+  "video_generation.write": {
+    "zh": "修改视频生成",
+    "en": "Change video generation"
+  },
+  "video_generation.test": {
+    "zh": "测试视频生成",
+    "en": "Test video generation"
+  },
+  "routing.read": {
+    "zh": "查看渠道分组与路由",
+    "en": "View channel groups and routing"
+  },
+  "routing.write": {
+    "zh": "修改渠道分组与路由",
+    "en": "Change channel groups and routing"
+  },
+  "proxies.read": {
+    "zh": "查看出站代理",
+    "en": "View outbound proxies"
+  },
+  "proxies.write": {
+    "zh": "修改出站代理",
+    "en": "Change outbound proxies"
+  },
+  "proxies.test": {
+    "zh": "测试出站代理",
+    "en": "Test outbound proxies"
+  },
+  "billing.read": {
+    "zh": "查看支付与收款",
+    "en": "View billing"
+  },
+  "billing.write": {
+    "zh": "修改支付与收款",
+    "en": "Change billing"
+  },
+  "tenant_settings.read": {
+    "zh": "查看租户设置",
+    "en": "View tenant settings"
+  },
+  "tenant_settings.write": {
+    "zh": "修改租户设置",
+    "en": "Change tenant settings"
+  },
+  "platform.ip_access.read": {
+    "zh": "查看 IP 访问控制",
+    "en": "View IP access control"
+  },
+  "platform.ip_access.write": {
+    "zh": "修改 IP 访问控制",
+    "en": "Change IP access control"
+  }
+}

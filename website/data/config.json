@@ -1,0 +1,114 @@
+[
+  {
+    "zh": "服务监听",
+    "en": "Server",
+    "keys": {
+      "host": { "zh": "监听的地址。留空是所有网卡，只给本机用就填 `127.0.0.1`。", "en": "Address to listen on. Empty means every interface; `127.0.0.1` keeps it local." },
+      "port": { "zh": "端口。API、管理面板和用户门户都在这一个端口上。", "en": "Port. The API, the admin panel and the user portal all share it." },
+      "tls": { "zh": "直接提供 HTTPS 用的证书。前面有 nginx 的话不用配。", "en": "Certificate for serving HTTPS directly. Not needed behind nginx." },
+      "main-api-read-timeout-seconds": { "zh": "最多等客户端多少秒把请求传完。网络慢、图片多时调大。", "en": "How long a client may take to send its request. Raise it for slow links and large images." },
+      "request-body": { "zh": "单个请求最大多少 MB，多大以上先存到临时文件。", "en": "Largest request in MB, and the size above which a body goes to a temporary file." },
+      "cors-allow-origins": { "zh": "允许哪些网页或浏览器扩展从别的域名调用接口。同域名的始终可以。", "en": "Web pages and extensions on other origins that may call the API. The same host is always allowed." },
+      "trusted-proxies": { "zh": "信任哪些反向代理转来的真实 IP。只填自己的代理，见[反向代理](/deploy/reverse-proxy)。", "en": "Reverse proxies whose forwarded client IP is trusted. List only your own; see [Reverse proxy](/en/deploy/reverse-proxy)." },
+      "timezone": { "zh": "「今天」从几点算起。中国用 `Asia/Shanghai`，留空是服务器时区。", "en": "Decides where a day starts, for example `Asia/Shanghai`. Empty uses the server's time zone." },
+      "auth-dir": { "zh": "上游账号的登录凭据放在哪。Docker 里由环境变量 `AUTH_PATH` 决定。", "en": "Where upstream logins are kept. In Docker the `AUTH_PATH` variable decides." }
+    }
+  },
+  {
+    "zh": "数据库",
+    "en": "Data stores",
+    "keys": {
+      "postgres": { "zh": "PostgreSQL 的地址和连接数。Docker Compose 安装会自动填好。", "en": "PostgreSQL address and connection limits. Docker Compose fills this in." },
+      "redis": { "zh": "Redis 的地址。只放可以重建的数据。", "en": "Redis address. Holds only what can be rebuilt." },
+      "db-resilience": { "zh": "数据库断开时，日志先存在哪、额度检查最多沿用多久以前的用量。", "en": "Where request logs wait while the database is away, and how old a usage reading may be." }
+    }
+  },
+  {
+    "zh": "管理与更新",
+    "en": "Management and updates",
+    "keys": {
+      "remote-management": { "zh": "管理密钥、能不能从别的机器用、要不要提供面板、面板从哪个仓库更新、登录限流。", "en": "The management key, whether it works from other machines, whether to serve the panel and from which repository, and login throttling." },
+      "auto-update": { "zh": "检查更新的开关和渠道，见[升级](/deploy/upgrade)。", "en": "Update checks and their channel; see [Upgrades](/en/deploy/upgrade)." },
+      "account-status-refresh": { "zh": "后台多久重新读取一次每个 AI 账号的额度。", "en": "How often the quota of every AI account is read again in the background." }
+    }
+  },
+  {
+    "zh": "访问控制",
+    "en": "Access",
+    "keys": {
+      "api-keys": { "zh": "只在数据库里还没有任何 Key 时导入一次，之后请在面板里管理。", "en": "Imported once, while the database holds no keys. Manage keys in the panel afterwards." },
+      "api-key-entries": { "zh": "同上，可以带名称、限额和渠道范围。", "en": "The same, with a name, limits and channel scope." },
+      "allow-unauthenticated": { "zh": "一把 Key 都没有时，允许不带 Key 调用。**对外提供服务时不要打开。**", "en": "Lets requests through without a key while none exist. **Keep it off on anything reachable.**" },
+      "ws-auth": { "zh": "`/v1/ws` 要不要 Key。", "en": "Whether `/v1/ws` needs a key." },
+      "force-model-prefix": { "zh": "不带前缀的模型名，只用没有前缀的渠道。", "en": "Model names without a prefix only use channels without one." }
+    }
+  },
+  {
+    "zh": "转发与重试",
+    "en": "Forwarding and retries",
+    "keys": {
+      "routing": { "zh": "只在第一次启动时导入，之后在「渠道分组」页改，见[渠道分组与调度](/admin/routing)。", "en": "Imported on the first start only. Change it on the Channel Groups page; see [Channel groups](/en/admin/routing)." },
+      "request-retry": { "zh": "失败后最多再试几次。", "en": "How many times a failed request is tried again." },
+      "max-retry-interval": { "zh": "账号在冷却时，最多等它几秒再试。", "en": "The longest wait, in seconds, for a cooling account before retrying." },
+      "disable-cooling": { "zh": "账号返回 429、408 或 5xx 时不暂停它。账号和渠道可以单独设。", "en": "Keeps accounts in rotation after a 429, 408 or 5xx. Accounts and channels can override it." },
+      "quota-exceeded": { "zh": "账号额度用完时，自动换项目或者换预览模型。", "en": "What to switch to when an account runs out: another project or a preview model." },
+      "account-concurrency": { "zh": "所有账号都到并发上限时，请求最多排队多久。", "en": "How long a request queues when every account is at its concurrency limit." },
+      "proxy-url": { "zh": "所有上游请求走的代理。单个账号可以在「出站代理」里另设。", "en": "Proxy for all upstream traffic. Accounts can use their own from Outbound Proxies." },
+      "insecure-skip-verify": { "zh": "不检查上游的证书。只在内网自签证书时用。", "en": "Skips upstream certificate checks. Only for self-signed certificates on a private network." },
+      "ca-cert": { "zh": "检查上游证书用的 CA 文件。", "en": "CA file for checking upstream certificates." },
+      "passthrough-headers": { "zh": "把上游的响应头转给客户端。", "en": "Passes upstream response headers on to the client." },
+      "streaming": { "zh": "流式输出的保活间隔，以及还没开始输出时能重试几次。", "en": "Keep-alive interval for streams, and retries allowed before output starts." },
+      "nonstream-keepalive-interval": { "zh": "非流式请求每隔几秒发一个空行，防止中间的代理断开。0 是关闭。", "en": "Seconds between blank lines on non-streaming replies, so proxies do not hang up. 0 turns it off." },
+      "payload": { "zh": "按模型给发往上游的请求添加、覆盖或移除参数。", "en": "Adds, overrides or removes parameters in upstream requests, by model." }
+    }
+  },
+  {
+    "zh": "日志与性能",
+    "en": "Logging and performance",
+    "keys": {
+      "request-log-storage": { "zh": "要不要保存请求正文、保存多久、最多多大。默认不保存。", "en": "Whether request bodies are stored, for how long and up to what size. Off by default." },
+      "logging-to-file": { "zh": "日志写到文件，而不是标准输出。", "en": "Writes logs to files instead of standard output." },
+      "logs-max-total-size-mb": { "zh": "日志目录最多占多少 MB，超出就删最旧的。0 是不限制。", "en": "Size cap of the log directory in MB; the oldest files go first. 0 means no cap." },
+      "error-logs-max-files": { "zh": "错误日志最多留几个文件。", "en": "How many error log files are kept." },
+      "debug": { "zh": "输出详细日志。排查问题时临时打开。", "en": "Verbose logs. Turn it on only while troubleshooting." },
+      "pprof": { "zh": "性能分析接口，只监听本机。", "en": "Profiling endpoint. Keep it on localhost." },
+      "commercial-mode": { "zh": "高并发时关掉一部分耗内存的功能。", "en": "Turns off memory-hungry features under heavy load." },
+      "usage-statistics-enabled": { "zh": "在内存里再汇总一份用量。面板的统计来自数据库，不靠它。", "en": "An extra in-memory usage summary. The panel reads the database and does not need it." },
+      "system-stats-cache-seconds": { "zh": "数据库大小这类统计缓存多少秒。", "en": "How long expensive figures such as database size are cached." },
+      "system-stats-websocket-max-age-seconds": { "zh": "系统监控的实时连接多久换一次。", "en": "How often the live system monitor connection is renewed." }
+    }
+  },
+  {
+    "zh": "上游",
+    "en": "Upstreams",
+    "note": {
+      "zh": "这些都可以在「AI 供应商」页上添加，不用写在文件里。",
+      "en": "All of these can be added on the AI Providers page instead of in the file."
+    },
+    "keys": {
+      "gemini-api-key": { "zh": "Gemini 的 API Key。", "en": "Gemini API keys." },
+      "codex-api-key": { "zh": "Codex 的 API Key。", "en": "Codex API keys." },
+      "claude-api-key": { "zh": "Claude 的 API Key，也可以是兼容 Claude 接口的服务。", "en": "Claude API keys, including services that speak the Claude API." },
+      "opencode-go-api-key": { "zh": "OpenCode Go 的 API Key。", "en": "OpenCode Go API keys." },
+      "openai-compatibility": { "zh": "任何兼容 OpenAI 接口的服务。", "en": "Any service that speaks the OpenAI API." },
+      "vertex-api-key": { "zh": "Vertex AI，以及兼容它的服务。", "en": "Vertex AI and services compatible with it." },
+      "ampcode": { "zh": "Amp CLI 的上游地址、Key 和模型映射。", "en": "Upstream address, key and model mapping for the Amp CLI." },
+      "antigravity": { "zh": "Antigravity 要改写的敏感词。", "en": "Words to disguise for Antigravity." },
+      "claude-header-defaults": { "zh": "客户端没带时，发给 Claude 的默认请求头。", "en": "Headers sent to Claude when the client brings none." },
+      "oauth-clients": { "zh": "换成自己的 OAuth 客户端。一般不用填。", "en": "Your own OAuth clients. Rarely needed." },
+      "oauth-model-alias": { "zh": "给订阅账号的模型起别名。", "en": "Aliases for models of subscription accounts." },
+      "oauth-excluded-models": { "zh": "订阅账号里不想提供的模型。", "en": "Models of subscription accounts to leave out." }
+    }
+  },
+  {
+    "zh": "Codex 专用",
+    "en": "Codex only",
+    "keys": {
+      "codex-image-base-model": { "zh": "生图请求由哪个对话模型承载。留空自动选。", "en": "Chat model that carries image requests. Empty picks one." },
+      "codex-request-zstd": { "zh": "压缩发往 ChatGPT 的请求，默认打开。", "en": "Compresses requests to ChatGPT. On by default." },
+      "codex-upstream-incremental": { "zh": "每一轮只发新增的内容，省上行流量。默认关闭。", "en": "Sends only what a turn adds, to save upload traffic. Off by default." },
+      "codex-image-files": { "zh": "重复的截图只上传一次。默认关闭。", "en": "Uploads a repeated screenshot once. Off by default." },
+      "responses-websocket": { "zh": "客户端用 WebSocket 连进来时的开关和上限。", "en": "Switch and limits for clients that connect over WebSocket." }
+    }
+  }
+]
