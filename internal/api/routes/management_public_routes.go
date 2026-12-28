@@ -35,6 +35,8 @@ func registerPublicManagementRoutes(engine *gin.Engine, h *managementhandlers.Ha
 		pub.POST("/service-status", h.PostPublicServiceStatus)
 		// Codex quota handed out ahead of schedule, for the users allowed to know.
 		pub.POST("/quota-resets", h.PostPublicQuotaResets)
+		// How the account pools renew, for the users allowed to know.
+		pub.POST("/reset-periods", h.PostPublicResetPeriods)
 		registerPublicBillingRoutes(pub, h)
 	}
 }

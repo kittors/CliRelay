@@ -9,7 +9,7 @@ import (
 func TestSettingsStartWithWhatThePortalAlreadyHad(t *testing.T) {
 	var none Settings
 	for _, feature := range Features() {
-		if want := feature != QuotaResets; none.Allowed("", feature) != want || none.Allowed("any", feature) != want {
+		if want := feature != QuotaResets && feature != ResetPeriods; none.Allowed("", feature) != want || none.Allowed("any", feature) != want {
 			t.Errorf("%s: %v before the tenant decides, want %v", feature, !want, want)
 		}
 	}

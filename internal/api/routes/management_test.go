@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 447; got != want {
+	if got, want := len(routes), 448; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -711,6 +711,7 @@ func expectedManagementRoutes() []string {
 		"POST /v0/management/public/usage",
 		"POST /v0/management/public/service-status",
 		"POST /v0/management/public/quota-resets",
+		"POST /v0/management/public/reset-periods",
 		"POST /v0/management/public/usage/chart-data",
 		"POST /v0/management/public/usage/logs",
 		"POST /v0/management/public/usage/logs/:id/content",

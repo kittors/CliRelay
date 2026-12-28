@@ -25,6 +25,9 @@ const (
 	// QuotaResets is the news of Codex quota handed out ahead of schedule
 	// (package quotareset).
 	QuotaResets Feature = "quota-resets"
+	// ResetPeriods is how the account pools renew: what each day took and which
+	// day brings how much back (package poolperiods).
+	ResetPeriods Feature = "reset-periods"
 	// ServiceStatus is how the upstreams are doing. The tenant also has to
 	// publish it (package servicestatus).
 	ServiceStatus Feature = "service-status"
@@ -38,10 +41,12 @@ const (
 )
 
 // builtin is what applies until a tenant decides. Everything that was in the
-// portal before this package stays; only the news from outside starts off,
-// because it makes the server read somebody else's page.
+// portal before this package stays. The news from outside starts off because it
+// makes the server read somebody else's page, the reset periods because they say
+// how hard the tenant's accounts are used.
 var builtin = map[Feature]bool{
 	QuotaResets:    false,
+	ResetPeriods:   false,
 	ServiceStatus:  true,
 	ManageKeys:     true,
 	PrivacyMasking: true,
@@ -50,7 +55,7 @@ var builtin = map[Feature]bool{
 
 // Features lists every feature in the order the panel shows them.
 func Features() []Feature {
-	return []Feature{QuotaResets, ServiceStatus, ManageKeys, PrivacyMasking, Billing}
+	return []Feature{QuotaResets, ResetPeriods, ServiceStatus, ManageKeys, PrivacyMasking, Billing}
 }
 
 // Settings is what a tenant has decided. The zero value is the built-in default.
