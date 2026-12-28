@@ -24,7 +24,11 @@ func (m *Manager) SetConfigForTenant(tenantID string, cfg *sdkconfig.Config) {
 	for id, snapshot := range current {
 		next[id] = snapshot
 	}
-	next[tenantID] = newRuntimeConfigSnapshot(cfg)
+	snapshot := newRuntimeConfigSnapshot(cfg)
+	if tenantID != defaultTenantID {
+		snapshot.source = cfg
+	}
+	next[tenantID] = snapshot
 	m.runtimeConfig.Store(next)
 	if cfg != nil {
 		m.SetOAuthModelAliasForTenant(tenantID, cfg.OAuthModelAlias)
@@ -32,6 +36,16 @@ func (m *Manager) SetConfigForTenant(tenantID string, cfg *sdkconfig.Config) {
 		m.SetOAuthModelAliasForTenant(tenantID, nil)
 	}
 	m.rebuildAPIKeyModelAliasFromRuntimeConfig()
+}
+
+// TenantConfig returns the config last set for a tenant with SetConfigForTenant,
+// or nil when none was. Callers must treat it as read-only. It is always nil for
+// the default tenant: its config is live and edited in place by its owner.
+func (m *Manager) TenantConfig(tenantID string) *sdkconfig.Config {
+	if m == nil {
+		return nil
+	}
+	return m.currentRuntimeConfigForTenant(tenantID).source
 }
 
 func (m *Manager) lookupAPIKeyUpstreamModel(authID, requestedModel string) string {

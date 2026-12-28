@@ -42,7 +42,8 @@ func (s *Service) backfillAntigravityModels(source *coreauth.Auth, primaryModels
 				authKind = "apikey"
 			}
 		}
-		excluded := s.oauthExcludedModels("antigravity", authKind)
+		cfg := s.configForAuth(candidate)
+		excluded := oauthExcludedModels(cfg, "antigravity", authKind)
 		if candidate.Attributes != nil {
 			if val, ok := candidate.Attributes["excluded_models"]; ok && strings.TrimSpace(val) != "" {
 				excluded = strings.Split(val, ",")
@@ -50,12 +51,12 @@ func (s *Service) backfillAntigravityModels(source *coreauth.Auth, primaryModels
 		}
 
 		models := applyExcludedModels(primaryModels, excluded)
-		models = applyOAuthModelAlias(s.cfg, "antigravity", authKind, models)
+		models = applyOAuthModelAlias(cfg, "antigravity", authKind, models)
 		if len(models) == 0 {
 			continue
 		}
 
-		reg.RegisterClient(candidateID, "antigravity", applyModelPrefixes(models, candidate.Prefix, s.cfg != nil && s.cfg.ForceModelPrefix))
+		reg.RegisterClient(candidateID, "antigravity", applyModelPrefixes(models, candidate.Prefix, cfg != nil && cfg.ForceModelPrefix))
 		log.Debugf("antigravity models backfilled for auth %s using primary model list", candidateID)
 	}
 }

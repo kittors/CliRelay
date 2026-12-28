@@ -192,3 +192,59 @@ func TestGetConfigIncludesProcessGlobalTogglesForPlatformAdminInTenantContext(t 
 		}
 	}
 }
+
+// Saving a channel changes which models are routable. The system tenant learns
+// that through its config reload; every other tenant has to be told explicitly,
+// or a new channel's models stay unroutable until the process restarts.
+func TestSavingTenantChannelReRegistersItsModels(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	usage.CloseDB()
+	if err := usage.InitDB(filepath.Join(t.TempDir(), "usage.db"), config.RequestLogStorageConfig{}, time.UTC); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(usage.CloseDB)
+
+	const tenantID = "00000000-0000-0000-0000-00000000000a"
+	manager := coreauth.NewManager(nil, nil, nil)
+	h := &Handler{cfg: &config.Config{}, authManager: manager}
+	keys := h.ProviderKeys()
+	for _, tc := range []struct {
+		name, body string
+		put        gin.HandlerFunc
+		// Registration runs from the notification on, so it must already see the change.
+		visible func(*config.Config) bool
+	}{
+		{
+			name: "openai-compatibility", put: keys.PutOpenAICompat,
+			body:    `[{"name":"Vendor","base-url":"https://vendor.example.com/v1","api-key-entries":[{"api-key":"k"}],"models":[{"name":"vendor/large","alias":"large"}]}]`,
+			visible: func(cfg *config.Config) bool { return len(cfg.OpenAICompatibility) == 1 },
+		},
+		{
+			name: "oauth-model-alias", put: keys.PutOAuthModelAlias,
+			body:    `{"qwen":[{"name":"qwen3-coder-plus","alias":"coder"}]}`,
+			visible: func(cfg *config.Config) bool { return len(cfg.OAuthModelAlias["qwen"]) == 1 },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var notified []string
+			h.SetModelConfigMutatedHook(func(tenant string) {
+				notified = append(notified, tenant)
+				if cfg := manager.TenantConfig(tenant); cfg == nil || !tc.visible(cfg) {
+					t.Errorf("tenant config at notification does not hold the saved change: %+v", cfg)
+				}
+			})
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Set(managementPrincipalKey, identity.Principal{EffectiveTenant: identity.Tenant{ID: tenantID}})
+			c.Request = httptest.NewRequest(http.MethodPut, "/v0/management/"+tc.name, bytes.NewBufferString(tc.body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			tc.put(c)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("PUT status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if len(notified) != 1 || notified[0] != tenantID {
+				t.Fatalf("model re-registration requested for %v, want once for %s", notified, tenantID)
+			}
+		})
+	}
+}

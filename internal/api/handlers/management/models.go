@@ -360,8 +360,17 @@ func (h *ModelsHandler) runModelPriceRefresh(ctx context.Context, c *gin.Context
 // registration is tenant-scoped, every tenant must be able to trigger it, or a
 // newly added model id would stay unroutable until the next refresh cycle.
 func (h *ModelsHandler) notifyModelConfigMutated(c *gin.Context) {
-	if h == nil || h.Handler == nil || h.onModelConfigMutated == nil {
+	if h == nil || h.Handler == nil {
 		return
 	}
-	h.onModelConfigMutated(effectiveTenantID(c))
+	h.notifyModelsChanged(effectiveTenantID(c))
+}
+
+// notifyModelsChanged asks the runtime to re-register the models of one tenant's
+// credentials after a change that shapes them.
+func (h *Handler) notifyModelsChanged(tenantID string) {
+	if h == nil || h.onModelConfigMutated == nil {
+		return
+	}
+	h.onModelConfigMutated(tenantID)
 }

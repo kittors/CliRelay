@@ -89,6 +89,8 @@ func (h *ProviderKeysHandler) persistProviderSettings(c *gin.Context) bool {
 		h.mu.Unlock()
 	} else if h.authManager != nil {
 		serviceapp.SyncConfigDerivedAuthsForTenant(h.cfg, h.authManager, tenantID)
+		// The system tenant re-registers through onConfigMutated below.
+		h.notifyModelsChanged(tenantID)
 	}
 	if errCleanup := h.cleanupRemovedProviderModerationBindings(c.Request.Context(), c, tenantID, cfg); errCleanup != nil {
 		payload["warning"] = fmt.Sprintf("provider saved but content moderation binding cleanup failed: %v", errCleanup)

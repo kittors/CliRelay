@@ -80,10 +80,10 @@ func TestOAuthExcludedModels_IgnoresAPIKeyAuth(t *testing.T) {
 		},
 	}
 
-	if got := service.oauthExcludedModels("claude", "apikey"); got != nil {
+	if got := oauthExcludedModels(service.cfg, "claude", "apikey"); got != nil {
 		t.Fatalf("oauthExcludedModels for apikey = %#v, want nil", got)
 	}
-	got := service.oauthExcludedModels("claude", "oauth")
+	got := oauthExcludedModels(service.cfg, "claude", "oauth")
 	if len(got) != 1 || got[0] != "claude-*" {
 		t.Fatalf("oauthExcludedModels for oauth = %#v, want [claude-*]", got)
 	}
