@@ -282,7 +282,7 @@ func enrichChannelFilterOptions(
 	// the option identity so selecting it matches every historical subject row.
 	// Collapse pure name-only rows when the same label already has auth-backed options.
 	out := make([]usage.ChannelFilterOption, 0, len(options))
-	seenValue := make(map[string]struct{}, len(options))
+	seenValue := make(map[string]int, len(options))
 	authBackedLabels := make(map[string]struct{})
 
 	resolveSubject := func(option usage.ChannelFilterOption, authIndex string) string {
@@ -446,10 +446,11 @@ func enrichChannelFilterOptions(
 		}
 
 		dedupeKey := strings.ToLower(value)
-		if _, ok := seenValue[dedupeKey]; ok {
+		if at, ok := seenValue[dedupeKey]; ok {
+			out[at].Total.Add(option.Total)
 			continue
 		}
-		seenValue[dedupeKey] = struct{}{}
+		seenValue[dedupeKey] = len(out)
 
 		out = append(out, usage.ChannelFilterOption{
 			Value:         value,
@@ -458,6 +459,7 @@ func enrichChannelFilterOptions(
 			AuthType:      normalizeAuthType(authType),
 			AuthIndex:     authIndex,
 			AuthSubjectID: subjectID,
+			Total:         option.Total,
 		})
 	}
 

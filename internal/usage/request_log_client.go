@@ -111,9 +111,9 @@ func appendClientNameCondition(conditions []string, args []interface{}, names []
 // queryDistinctClientNames lists the clients of the filtered window with their
 // request counts, most requests first, ClientNameUnknown standing for the rows
 // without one.
-func queryDistinctClientNames(db *sql.DB, params LogQueryParams) ([]string, map[string]int64, error) {
+func queryDistinctClientNames(db *sql.DB, params LogQueryParams) ([]string, map[string]FacetTotal, error) {
 	where, args := buildWhereClause(params)
-	q := "SELECT client_name, COUNT(*) AS requests FROM request_logs" + where +
+	q := "SELECT client_name, COUNT(*) AS requests, COALESCE(SUM(cost), 0) FROM request_logs" + where +
 		fmt.Sprintf(" GROUP BY client_name ORDER BY requests DESC, client_name LIMIT %d", clientNameFacetLimit)
 	rows, err := db.Query(q, args...)
 	if err != nil {
@@ -123,21 +123,21 @@ func queryDistinctClientNames(db *sql.DB, params LogQueryParams) ([]string, map[
 	defer rows.Close()
 
 	names := make([]string, 0)
-	counts := make(map[string]int64)
+	totals := make(map[string]FacetTotal)
 	for rows.Next() {
 		var name string
-		var requests int64
-		if err := rows.Scan(&name, &requests); err != nil {
+		var total FacetTotal
+		if err := rows.Scan(&name, &total.Requests, &total.Cost); err != nil {
 			return nil, nil, fmt.Errorf("usage: distinct client_name scan: %w", err)
 		}
 		if name == "" {
 			name = ClientNameUnknown
 		}
 		names = append(names, name)
-		counts[name] = requests
+		totals[name] = total
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("usage: distinct client_name rows: %w", err)
 	}
-	return names, counts, nil
+	return names, totals, nil
 }

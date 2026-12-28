@@ -200,20 +200,24 @@ func QueryFiltersForLogs(params LogQueryParams) (FilterOptions, error) {
 			GuardKinds:       make([]string, 0),
 			ClientNames:      make([]string, 0),
 			ClientNameCounts: make(map[string]int64),
+			Totals:           newFacetTotals(),
 		}, nil
 	}
 
 	params = normalizeLogQueryParams(params)
-	keyIDs, keyIDNames, keyIDCounts, err := queryDistinctAPIKeyIDs(db, params.withoutFacet("api_key_id"))
+	totals := newFacetTotals()
+	keyIDs, keyIDNames, keyTotals, err := queryDistinctAPIKeyIDs(db, params.withoutFacet("api_key_id"))
 	if err != nil {
 		log.Warnf("usage: query distinct api key ids failed: %v", err)
 		return FilterOptions{}, err
 	}
-	models, err := queryDistinct(db, "model", params.withoutFacet("model"))
+	totals.APIKeyIDs = keyTotals
+	models, modelTotals, err := queryModelFacet(db, params.withoutFacet("model"))
 	if err != nil {
 		log.Warnf("usage: query distinct models failed: %v", err)
 		return FilterOptions{}, err
 	}
+	totals.Models = modelTotals
 	channelRows, err := queryDistinctChannelRows(db, params.withoutFacet("channel"))
 	if err != nil {
 		log.Warnf("usage: query distinct channels failed: %v", err)
@@ -228,14 +232,16 @@ func QueryFiltersForLogs(params LogQueryParams) (FilterOptions, error) {
 	if err != nil {
 		return FilterOptions{}, err
 	}
-	clientNames, clientNameCounts, err := queryDistinctClientNames(db, params.withoutFacet("client_name"))
+	clientNames, clientTotals, err := queryDistinctClientNames(db, params.withoutFacet("client_name"))
 	if err != nil {
 		return FilterOptions{}, err
 	}
+	totals.ClientNames = clientTotals
 
 	channelNames := make([]string, 0, len(channelRows))
 	seenNames := make(map[string]struct{}, len(channelRows))
 	for _, row := range channelRows {
+		totals.Channels[row.Value] = totals.Channels[row.Value].plus(row.Total)
 		name := strings.TrimSpace(row.Label)
 		if name == "" {
 			name = strings.TrimSpace(row.Value)
@@ -254,14 +260,15 @@ func QueryFiltersForLogs(params LogQueryParams) (FilterOptions, error) {
 	return FilterOptions{
 		APIKeyIDs:        keyIDs,
 		APIKeyIDNames:    keyIDNames,
-		APIKeyIDCounts:   keyIDCounts,
+		APIKeyIDCounts:   facetRequestCounts(keyTotals),
 		Models:           models,
 		Channels:         channelNames,
 		ChannelOptions:   channelRows,
 		Statuses:         statuses,
 		GuardKinds:       guardKinds,
 		ClientNames:      clientNames,
-		ClientNameCounts: clientNameCounts,
+		ClientNameCounts: facetRequestCounts(clientTotals),
+		Totals:           totals,
 	}, nil
 }
 
@@ -661,139 +668,4 @@ func buildWhereClause(params LogQueryParams) (string, []interface{}) {
 		return "", nil
 	}
 	return " WHERE " + strings.Join(conditions, " AND "), args
-}
-
-func queryDistinct(db *sql.DB, column string, params LogQueryParams) ([]string, error) {
-	where, args := buildWhereClause(params)
-	q := fmt.Sprintf("SELECT DISTINCT %s FROM request_logs%s ORDER BY %s", column, where, column)
-	rows, err := db.Query(q, args...)
-	if err != nil {
-		log.Warnf("usage: distinct %s query failed: %v", column, err)
-		return nil, fmt.Errorf("usage: distinct %s: %w", column, err)
-	}
-	defer rows.Close()
-
-	result := make([]string, 0)
-	for rows.Next() {
-		var v string
-		if err := rows.Scan(&v); err != nil {
-			log.Warnf("usage: distinct %s scan failed: %v", column, err)
-			return nil, err
-		}
-		if v != "" {
-			result = append(result, v)
-		}
-	}
-	return result, nil
-}
-
-// queryDistinctChannelRows returns account-level channel options.
-// Rows with auth_subject_id collapse onto one option (provider-scoped account).
-// Orphan rows without subject keep auth_index/channel_name legacy options.
-func queryDistinctChannelRows(db *sql.DB, params LogQueryParams) ([]ChannelFilterOption, error) {
-	where, args := buildWhereClause(params)
-	// Aggregate channel_name/auth_index with MAX so PostgreSQL accepts subject-level
-	// collapse (only subject is a real grouping key when subject is non-empty).
-	q := `
-		SELECT
-			trim(coalesce(auth_subject_id, '')) AS auth_subject_id,
-			MAX(trim(coalesce(channel_name, ''))) AS channel_name,
-			MAX(trim(coalesce(auth_index, ''))) AS auth_index,
-			MAX(trim(coalesce(source, ''))) AS source,
-			MAX(trim(coalesce(model, ''))) AS model
-		FROM request_logs` + where + `
-		GROUP BY
-			trim(coalesce(auth_subject_id, '')),
-			CASE
-				WHEN trim(coalesce(auth_subject_id, '')) <> '' THEN ''
-				ELSE trim(coalesce(channel_name, ''))
-			END,
-			CASE
-				WHEN trim(coalesce(auth_subject_id, '')) <> '' THEN ''
-				ELSE trim(coalesce(auth_index, ''))
-			END
-		ORDER BY channel_name, auth_subject_id, auth_index`
-	rows, err := db.Query(q, args...)
-	if err != nil {
-		log.Warnf("usage: distinct channel rows query failed: %v", err)
-		return nil, fmt.Errorf("usage: distinct channel rows: %w", err)
-	}
-	defer rows.Close()
-
-	result := make([]ChannelFilterOption, 0)
-	seenSubject := make(map[string]struct{})
-	for rows.Next() {
-		var subjectID, channelName, authIndex, source, model string
-		if err := rows.Scan(&subjectID, &channelName, &authIndex, &source, &model); err != nil {
-			log.Warnf("usage: distinct channel rows scan failed: %v", err)
-			return nil, err
-		}
-		subjectID = strings.TrimSpace(subjectID)
-		channelName = strings.TrimSpace(channelName)
-		authIndex = strings.TrimSpace(authIndex)
-		source = strings.TrimSpace(source)
-		model = strings.TrimSpace(model)
-		if subjectID == "" && channelName == "" && authIndex == "" {
-			continue
-		}
-		provider, authType := InferChannelDisplayMeta(channelName, source, model, "")
-		if subjectID != "" {
-			if _, ok := seenSubject[subjectID]; ok {
-				continue
-			}
-			seenSubject[subjectID] = struct{}{}
-			label := channelName
-			if label == "" {
-				label = subjectID
-			}
-			result = append(result, ChannelFilterOption{
-				Value:         subjectID,
-				Label:         label,
-				AuthIndex:     authIndex,
-				AuthSubjectID: subjectID,
-				Provider:      provider,
-				AuthType:      authType,
-			})
-			continue
-		}
-		label := channelName
-		if label == "" {
-			label = authIndex
-		}
-		value := authIndex
-		if value == "" {
-			value = channelName
-		}
-		result = append(result, ChannelFilterOption{
-			Value:     value,
-			Label:     label,
-			AuthIndex: authIndex,
-			Provider:  provider,
-			AuthType:  authType,
-		})
-	}
-	return result, rows.Err()
-}
-
-func queryDistinctStatuses(db *sql.DB, params LogQueryParams) ([]string, error) {
-	where, args := buildWhereClause(params)
-	rows, err := db.Query("SELECT DISTINCT failed FROM request_logs"+where+" ORDER BY failed", args...)
-	if err != nil {
-		return nil, fmt.Errorf("usage: distinct statuses: %w", err)
-	}
-	defer rows.Close()
-
-	result := make([]string, 0, 2)
-	for rows.Next() {
-		var failed int
-		if err := rows.Scan(&failed); err != nil {
-			return nil, err
-		}
-		if failed == 0 {
-			result = append(result, "success")
-		} else {
-			result = append(result, "failed")
-		}
-	}
-	return result, rows.Err()
 }
