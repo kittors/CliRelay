@@ -7,10 +7,56 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"clirelay.local/updater/protocol"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 )
+
+func TestBuildUpdateCheckWarnsOnPanelRepositoryMismatch(t *testing.T) {
+	panelDir := t.TempDir()
+	t.Setenv("MANAGEMENT_PANEL_DIR", panelDir)
+	t.Setenv(UpdaterTokenEnv, "")
+	metadata := `{"commit":"ccb42fd","repository":"https://github.com/kittors/codeProxy"}`
+	if err := os.WriteFile(filepath.Join(panelDir, "panel-meta.json"), []byte(metadata), 0o644); err != nil {
+		t.Fatalf("write panel metadata: %v", err)
+	}
+
+	const legacyRepo = "router-for-me/Cli-Proxy-API-Management-Center"
+	cfg := &config.Config{}
+	cfg.AutoUpdate.Enabled = true
+	cfg.AutoUpdate.Channel = "main"
+	cfg.RemoteManagement.PanelGitHubRepository = "https://github.com/" + legacyRepo
+	service := New(cfg, Dependencies{
+		CurrentCommit: "aff5245",
+		FetchBranchCommit: func(_ context.Context, _ *http.Client, repo, channel string) (BranchCommitInfo, error) {
+			if repo == legacyRepo {
+				return BranchCommitInfo{SHA: "98adea3"}, nil
+			}
+			return BranchCommitInfo{SHA: "aff5245"}, nil
+		},
+		FetchLatestReleaseInfo: func(context.Context, *http.Client, string) (ReleaseInfo, error) {
+			return ReleaseInfo{}, nil
+		},
+		FetchSuccessfulWorkflowRun: func(context.Context, *http.Client, string, string, string) (WorkflowRunInfo, error) {
+			return WorkflowRunInfo{HeadSHA: "aff5245"}, nil
+		},
+	})
+
+	resp, err := service.BuildUpdateCheck(context.Background())
+	if err != nil {
+		t.Fatalf("BuildUpdateCheck() error = %v", err)
+	}
+	if resp.UpdateAvailable {
+		t.Fatal("unexpected Docker update for a commit from a different panel repository")
+	}
+	if !strings.Contains(resp.Message, "kittors/codeProxy") || !strings.Contains(resp.Message, legacyRepo) {
+		t.Fatalf("Message = %q, want both panel repositories", resp.Message)
+	}
+}
 
 func TestTriggerUpdateForwardsVersionAndReleaseMetadata(t *testing.T) {
 	updater := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
