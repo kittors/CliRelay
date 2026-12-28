@@ -18,6 +18,11 @@ type runtimeConfigSnapshot struct {
 	BedrockKey          []runtimeBedrockKeyConfig
 	VertexCompatAPIKey  []runtimeAPIKeyModelConfig
 	OpenAICompatibility []runtimeOpenAICompatibilityConfig
+
+	// source is the full config a non-default tenant was set with; see
+	// TenantConfig. It is never set for the default tenant, whose live config is
+	// edited in place.
+	source *sdkconfig.Config
 }
 
 type runtimeRoutingConfigSnapshot struct {

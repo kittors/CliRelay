@@ -14,6 +14,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/configsync"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/runtimeconfig"
 	settingsstore "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
 )
 
@@ -226,6 +227,12 @@ func (h *Handler) commitConfig(c *gin.Context, tenantID string, cfg *config.Conf
 		if h.authManager != nil {
 			h.authManager.SetConfigForTenant(tenantID, cfg)
 			serviceapp.RebindTenantExecutors(h.cfg, h.authManager, tenantID, nil)
+			for _, key := range keys {
+				if runtimeconfig.ReloadScopeForKey(key) == runtimeconfig.ReloadWithModels {
+					h.notifyModelsChanged(tenantID)
+					break
+				}
+			}
 		}
 		c.JSON(http.StatusOK, response)
 		return true

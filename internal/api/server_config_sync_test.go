@@ -238,6 +238,35 @@ func TestClusterConfigChangesReachThePeer(t *testing.T) {
 	}
 }
 
+func TestTenantChannelSavedOnOneNodeReRegistersModelsOnThePeer(t *testing.T) {
+	setupClusterTestDB(t)
+	hub := cluster.NewMemoryHub()
+	nodeA, nodeB := newClusterTestNode(t, hub, "a"), newClusterTestNode(t, hub, "b")
+
+	const tenantID = "00000000-0000-0000-0000-0000000000d1"
+	nodeA.as(func() {
+		fresh := usage.FreshRuntimeConfig(nodeA.server.cfg, tenantID)
+		fresh.OpenAICompatibility = []proxyconfig.OpenAICompatibility{{
+			Name:          "Vendor",
+			BaseURL:       "https://vendor.example.com/v1",
+			APIKeyEntries: []proxyconfig.OpenAICompatibilityAPIKey{{APIKey: "k"}},
+			Models:        []proxyconfig.OpenAICompatibilityModel{{Name: "vendor/large", Alias: "large"}},
+		}}
+		if _, err := usage.CommitRuntimeSettings(context.Background(), tenantID, fresh, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	nodeB.waitIdle(t)
+
+	if _, models := nodeB.counts(); len(models) != 1 || models[0] != tenantID {
+		t.Fatalf("node B model refreshes = %v, want once for %s", models, tenantID)
+	}
+	tenantCfg := nodeB.server.handlers.AuthManager.TenantConfig(tenantID)
+	if tenantCfg == nil || len(tenantCfg.OpenAICompatibility) != 1 {
+		t.Fatalf("node B tenant config = %+v, want the saved channel", tenantCfg)
+	}
+}
+
 func TestClusterResyncReloadsOnlyWhatChanged(t *testing.T) {
 	setupClusterTestDB(t)
 	hub := cluster.NewMemoryHub()

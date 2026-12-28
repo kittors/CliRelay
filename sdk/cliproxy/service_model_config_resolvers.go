@@ -7,8 +7,26 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/config"
 )
 
+// configForAuth returns the configuration of the tenant that owns auth, which is
+// where its channel, model aliases and exclusions are defined. The platform's
+// configuration holds only the platform's channels: looking a tenant's channel
+// up there either finds nothing (its models are never registered) or finds an
+// unrelated platform channel of the same name. A credential the platform shares
+// with a tenant still belongs to the platform. It is nil when the owning
+// tenant's configuration is not loaded; callers must not fall back to s.cfg.
+func (s *Service) configForAuth(auth *coreauth.Auth) *config.Config {
+	if s == nil {
+		return nil
+	}
+	if auth == nil || coreauth.NormalizedTenantID(auth.TenantID) == coreauth.NormalizedTenantID("") {
+		return s.cfg
+	}
+	return s.coreManager.TenantConfig(auth.TenantID)
+}
+
 func (s *Service) resolveConfigClaudeKey(auth *coreauth.Auth) *config.ClaudeKey {
-	if auth == nil || s.cfg == nil {
+	cfg := s.configForAuth(auth)
+	if auth == nil || cfg == nil {
 		return nil
 	}
 	var attrKey, attrBase string
@@ -16,8 +34,8 @@ func (s *Service) resolveConfigClaudeKey(auth *coreauth.Auth) *config.ClaudeKey 
 		attrKey = strings.TrimSpace(auth.Attributes["api_key"])
 		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
 	}
-	for i := range s.cfg.ClaudeKey {
-		entry := &s.cfg.ClaudeKey[i]
+	for i := range cfg.ClaudeKey {
+		entry := &cfg.ClaudeKey[i]
 		cfgKey := strings.TrimSpace(entry.APIKey)
 		cfgBase := strings.TrimSpace(entry.BaseURL)
 		if attrKey != "" && attrBase != "" {
@@ -36,8 +54,8 @@ func (s *Service) resolveConfigClaudeKey(auth *coreauth.Auth) *config.ClaudeKey 
 		}
 	}
 	if attrKey != "" {
-		for i := range s.cfg.ClaudeKey {
-			entry := &s.cfg.ClaudeKey[i]
+		for i := range cfg.ClaudeKey {
+			entry := &cfg.ClaudeKey[i]
 			if strings.EqualFold(strings.TrimSpace(entry.APIKey), attrKey) {
 				return entry
 			}
@@ -47,7 +65,8 @@ func (s *Service) resolveConfigClaudeKey(auth *coreauth.Auth) *config.ClaudeKey 
 }
 
 func (s *Service) resolveConfigGeminiKey(auth *coreauth.Auth) *config.GeminiKey {
-	if auth == nil || s.cfg == nil {
+	cfg := s.configForAuth(auth)
+	if auth == nil || cfg == nil {
 		return nil
 	}
 	var attrKey, attrBase string
@@ -55,8 +74,8 @@ func (s *Service) resolveConfigGeminiKey(auth *coreauth.Auth) *config.GeminiKey 
 		attrKey = strings.TrimSpace(auth.Attributes["api_key"])
 		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
 	}
-	for i := range s.cfg.GeminiKey {
-		entry := &s.cfg.GeminiKey[i]
+	for i := range cfg.GeminiKey {
+		entry := &cfg.GeminiKey[i]
 		cfgKey := strings.TrimSpace(entry.APIKey)
 		cfgBase := strings.TrimSpace(entry.BaseURL)
 		if attrKey != "" && strings.EqualFold(cfgKey, attrKey) {
@@ -73,7 +92,8 @@ func (s *Service) resolveConfigGeminiKey(auth *coreauth.Auth) *config.GeminiKey 
 }
 
 func (s *Service) resolveConfigBedrockKey(auth *coreauth.Auth) *config.BedrockKey {
-	if auth == nil || s.cfg == nil {
+	cfg := s.configForAuth(auth)
+	if auth == nil || cfg == nil {
 		return nil
 	}
 	var attrKey, attrAccessKeyID, attrBase, attrRegion, attrMode string
@@ -87,8 +107,8 @@ func (s *Service) resolveConfigBedrockKey(auth *coreauth.Auth) *config.BedrockKe
 	if attrMode == "apikey" || attrMode == "api_key" {
 		attrMode = "api-key"
 	}
-	for i := range s.cfg.BedrockKey {
-		entry := &s.cfg.BedrockKey[i]
+	for i := range cfg.BedrockKey {
+		entry := &cfg.BedrockKey[i]
 		cfgMode := strings.ToLower(strings.TrimSpace(entry.AuthMode))
 		if cfgMode == "" {
 			cfgMode = "sigv4"
@@ -128,15 +148,16 @@ func (s *Service) resolveConfigBedrockKey(auth *coreauth.Auth) *config.BedrockKe
 }
 
 func (s *Service) resolveConfigOpenCodeGoKey(auth *coreauth.Auth) *config.OpenCodeGoKey {
-	if auth == nil || s.cfg == nil {
+	cfg := s.configForAuth(auth)
+	if auth == nil || cfg == nil {
 		return nil
 	}
 	var attrKey string
 	if auth.Attributes != nil {
 		attrKey = strings.TrimSpace(auth.Attributes["api_key"])
 	}
-	for i := range s.cfg.OpenCodeGoKey {
-		entry := &s.cfg.OpenCodeGoKey[i]
+	for i := range cfg.OpenCodeGoKey {
+		entry := &cfg.OpenCodeGoKey[i]
 		if attrKey != "" && strings.EqualFold(strings.TrimSpace(entry.APIKey), attrKey) {
 			return entry
 		}
@@ -145,7 +166,8 @@ func (s *Service) resolveConfigOpenCodeGoKey(auth *coreauth.Auth) *config.OpenCo
 }
 
 func (s *Service) resolveConfigClineKey(auth *coreauth.Auth) *config.ClineKey {
-	if auth == nil || s.cfg == nil {
+	cfg := s.configForAuth(auth)
+	if auth == nil || cfg == nil {
 		return nil
 	}
 	var attrKey, attrBase string
@@ -153,8 +175,8 @@ func (s *Service) resolveConfigClineKey(auth *coreauth.Auth) *config.ClineKey {
 		attrKey = strings.TrimSpace(auth.Attributes["api_key"])
 		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
 	}
-	for i := range s.cfg.ClineKey {
-		entry := &s.cfg.ClineKey[i]
+	for i := range cfg.ClineKey {
+		entry := &cfg.ClineKey[i]
 		cfgKey := strings.TrimSpace(entry.APIKey)
 		cfgBase := strings.TrimSpace(entry.BaseURL)
 		if cfgBase == "" {
@@ -174,7 +196,8 @@ func (s *Service) resolveConfigClineKey(auth *coreauth.Auth) *config.ClineKey {
 }
 
 func (s *Service) resolveConfigOllamaCloudKey(auth *coreauth.Auth) *config.OllamaCloudKey {
-	if auth == nil || s.cfg == nil {
+	cfg := s.configForAuth(auth)
+	if auth == nil || cfg == nil {
 		return nil
 	}
 	var attrKey, attrBase string
@@ -182,8 +205,8 @@ func (s *Service) resolveConfigOllamaCloudKey(auth *coreauth.Auth) *config.Ollam
 		attrKey = strings.TrimSpace(auth.Attributes["api_key"])
 		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
 	}
-	for i := range s.cfg.OllamaCloudKey {
-		entry := &s.cfg.OllamaCloudKey[i]
+	for i := range cfg.OllamaCloudKey {
+		entry := &cfg.OllamaCloudKey[i]
 		cfgKey := strings.TrimSpace(entry.APIKey)
 		cfgBase := strings.TrimSpace(entry.BaseURL)
 		if cfgBase == "" {
@@ -203,7 +226,8 @@ func (s *Service) resolveConfigOllamaCloudKey(auth *coreauth.Auth) *config.Ollam
 }
 
 func (s *Service) resolveConfigCommandCodeKey(auth *coreauth.Auth) *config.CommandCodeKey {
-	if auth == nil || s.cfg == nil {
+	cfg := s.configForAuth(auth)
+	if auth == nil || cfg == nil {
 		return nil
 	}
 	var attrKey, attrBase string
@@ -211,8 +235,8 @@ func (s *Service) resolveConfigCommandCodeKey(auth *coreauth.Auth) *config.Comma
 		attrKey = strings.TrimSpace(auth.Attributes["api_key"])
 		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
 	}
-	for i := range s.cfg.CommandCodeKey {
-		entry := &s.cfg.CommandCodeKey[i]
+	for i := range cfg.CommandCodeKey {
+		entry := &cfg.CommandCodeKey[i]
 		cfgKey := strings.TrimSpace(entry.APIKey)
 		cfgBase := strings.TrimSpace(entry.BaseURL)
 		if cfgBase == "" {
@@ -232,7 +256,8 @@ func (s *Service) resolveConfigCommandCodeKey(auth *coreauth.Auth) *config.Comma
 }
 
 func (s *Service) resolveConfigVertexCompatKey(auth *coreauth.Auth) *config.VertexCompatKey {
-	if auth == nil || s.cfg == nil {
+	cfg := s.configForAuth(auth)
+	if auth == nil || cfg == nil {
 		return nil
 	}
 	var attrKey, attrBase string
@@ -240,8 +265,8 @@ func (s *Service) resolveConfigVertexCompatKey(auth *coreauth.Auth) *config.Vert
 		attrKey = strings.TrimSpace(auth.Attributes["api_key"])
 		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
 	}
-	for i := range s.cfg.VertexCompatAPIKey {
-		entry := &s.cfg.VertexCompatAPIKey[i]
+	for i := range cfg.VertexCompatAPIKey {
+		entry := &cfg.VertexCompatAPIKey[i]
 		cfgKey := strings.TrimSpace(entry.APIKey)
 		cfgBase := strings.TrimSpace(entry.BaseURL)
 		if attrKey != "" && strings.EqualFold(cfgKey, attrKey) {
@@ -255,8 +280,8 @@ func (s *Service) resolveConfigVertexCompatKey(auth *coreauth.Auth) *config.Vert
 		}
 	}
 	if attrKey != "" {
-		for i := range s.cfg.VertexCompatAPIKey {
-			entry := &s.cfg.VertexCompatAPIKey[i]
+		for i := range cfg.VertexCompatAPIKey {
+			entry := &cfg.VertexCompatAPIKey[i]
 			if strings.EqualFold(strings.TrimSpace(entry.APIKey), attrKey) {
 				return entry
 			}
@@ -266,7 +291,8 @@ func (s *Service) resolveConfigVertexCompatKey(auth *coreauth.Auth) *config.Vert
 }
 
 func (s *Service) resolveConfigCodexKey(auth *coreauth.Auth) *config.CodexKey {
-	if auth == nil || s.cfg == nil {
+	cfg := s.configForAuth(auth)
+	if auth == nil || cfg == nil {
 		return nil
 	}
 	var attrKey, attrBase string
@@ -274,8 +300,8 @@ func (s *Service) resolveConfigCodexKey(auth *coreauth.Auth) *config.CodexKey {
 		attrKey = strings.TrimSpace(auth.Attributes["api_key"])
 		attrBase = strings.TrimSpace(auth.Attributes["base_url"])
 	}
-	for i := range s.cfg.CodexKey {
-		entry := &s.cfg.CodexKey[i]
+	for i := range cfg.CodexKey {
+		entry := &cfg.CodexKey[i]
 		cfgKey := strings.TrimSpace(entry.APIKey)
 		cfgBase := strings.TrimSpace(entry.BaseURL)
 		if attrKey != "" && strings.EqualFold(cfgKey, attrKey) {
@@ -291,8 +317,7 @@ func (s *Service) resolveConfigCodexKey(auth *coreauth.Auth) *config.CodexKey {
 	return nil
 }
 
-func (s *Service) oauthExcludedModels(provider, authKind string) []string {
-	cfg := s.cfg
+func oauthExcludedModels(cfg *config.Config, provider, authKind string) []string {
 	if cfg == nil {
 		return nil
 	}
