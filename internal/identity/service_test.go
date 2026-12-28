@@ -126,16 +126,10 @@ func TestMenuCatalogReferencesExistingParents(t *testing.T) {
 			t.Fatalf("duplicate menu code %q", menu.Code)
 		}
 		if menu.ParentCode != "" {
-			parent, ok := seen[menu.ParentCode]
-			if !ok {
+			// A page keeps its address when it moves to another group, so its
+			// path need not sit under the group's.
+			if _, ok := seen[menu.ParentCode]; !ok {
 				t.Fatalf("menu %s references parent %s before it is declared", menu.Code, menu.ParentCode)
-			}
-			// Nested menus under directories must form secondary routes under the parent path.
-			if parent.Type == "directory" && parent.Path != "" && menu.Type == "menu" {
-				prefix := strings.TrimRight(parent.Path, "/")
-				if menu.Path != prefix && !strings.HasPrefix(menu.Path, prefix+"/") {
-					t.Fatalf("menu %s path %q is not nested under parent path %q", menu.Code, menu.Path, prefix)
-				}
 			}
 		}
 		if menu.Type == "directory" {
@@ -179,16 +173,19 @@ func TestMenuCatalogReferencesExistingParents(t *testing.T) {
 	if plaza.Component != "model-plaza" {
 		t.Fatalf("models.plaza component = %q, want model-plaza", plaza.Component)
 	}
-	if plaza.PermissionCode != "system.status.read" {
-		t.Fatalf("models.plaza permission = %q, want system.status.read", plaza.PermissionCode)
+	// A tenant role can hold the permission of every page in the tenant's menu.
+	// models.plaza once asked for a platform permission, which no tenant role
+	// can be given.
+	if plaza.PermissionCode != "models.read" {
+		t.Fatalf("models.plaza permission = %q, want models.read", plaza.PermissionCode)
 	}
-	// Content moderation is an access/credential concern, while its stable code preserves existing references.
+	// Content moderation is about what portal users send; its stable code preserves existing references.
 	moderation, ok := seen[ContentModerationMenuCode]
 	if !ok {
 		t.Fatalf("%s menu is missing", ContentModerationMenuCode)
 	}
-	if moderation.ParentCode != "group.access" {
-		t.Fatalf("%s parent = %q, want group.access", ContentModerationMenuCode, moderation.ParentCode)
+	if moderation.ParentCode != "group.portal" {
+		t.Fatalf("%s parent = %q, want group.portal", ContentModerationMenuCode, moderation.ParentCode)
 	}
 	if moderation.Path != "/access/content-moderation" {
 		t.Fatalf("%s path = %q, want /access/content-moderation", ContentModerationMenuCode, moderation.Path)
@@ -201,6 +198,60 @@ func TestMenuCatalogReferencesExistingParents(t *testing.T) {
 	for _, code := range retiredMenuCodes {
 		if menu, ok := seen[code]; ok {
 			t.Fatalf("retired menu is still in the catalog: %+v", menu)
+		}
+	}
+}
+
+// A page in a menu group tenants see must be reachable by some tenant role.
+func TestTenantMenusAskForTenantPermissions(t *testing.T) {
+	scopes := make(map[string]string, len(PermissionCatalog))
+	for _, permission := range PermissionCatalog {
+		scopes[permission.Code] = permission.Scope
+	}
+	for _, menu := range MenuCatalog {
+		if menu.PermissionCode == "" {
+			continue
+		}
+		scope, known := scopes[menu.PermissionCode]
+		if !known {
+			t.Errorf("menu %s asks for %q, which is not in the catalog", menu.Code, menu.PermissionCode)
+		}
+		switch menu.ParentCode {
+		case "group.portal", "group.access", "group.models":
+			if scope != "tenant" {
+				t.Errorf("menu %s in %s asks for the platform permission %q", menu.Code, menu.ParentCode, menu.PermissionCode)
+			}
+		}
+	}
+}
+
+func TestBuiltinTenantRolesHoldKnownTenantPermissions(t *testing.T) {
+	scopes := make(map[string]string, len(PermissionCatalog))
+	for _, permission := range PermissionCatalog {
+		scopes[permission.Code] = permission.Scope
+	}
+	for _, role := range BuiltinTenantRoles {
+		held := make(map[string]bool, len(role.Permissions))
+		for _, code := range role.Permissions {
+			if scopes[code] != "tenant" {
+				t.Errorf("role %s holds %q, which is not a tenant permission", role.Code, code)
+			}
+			if held[code] {
+				t.Errorf("role %s lists %q twice", role.Code, code)
+			}
+			held[code] = true
+		}
+		for _, code := range []string{"auth_files.export", "tenant.roles.update", "tenant.users.assign_roles", "tenant_settings.write"} {
+			if held[code] {
+				t.Errorf("role %s holds %s, which belongs to the tenant admin", role.Code, code)
+			}
+		}
+		if role.Code == RoleTenantViewer {
+			for code := range held {
+				if !strings.HasSuffix(code, ".read") || code == "request_logs.content.read" {
+					t.Errorf("the viewer role can do more than look: %s", code)
+				}
+			}
 		}
 	}
 }

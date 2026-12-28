@@ -77,7 +77,7 @@ PostgreSQL 15+ is the source of truth for runtime data. Redis 7+ holds caches, l
 | 💳 **Control spend** | Client keys grouped under portal accounts, reusable permission templates, limits on cost, requests and tokens per 5 hours, day, week, month or in total, per-model limits, RPM, TPM and concurrency, per-model pricing, and optional self-service plans and top-ups paid with WeChat Pay or Alipay. |
 | 🙋 **A page for your users** | A portal that shows what is left, where it went and whether the service is working, on a computer or a phone. Anyone holding a key can check it without signing in. |
 | 🛡️ **Mind what leaves** | Privacy masking swaps keys, tokens, passwords and personal data for placeholders on the way out and restores them in the reply. Sensitive-word rules, IP access rules with automatic bans, and loop protection guard the rest. |
-| 🏛️ **Built for teams** | Tenants, users, roles, `resource.action` permissions, a curated menu per tenant and an audit trail for security-sensitive changes. |
+| 🏛️ **Built for teams** | Tenants, admin members, ready-made roles for operations, channels, finance and read-only access, custom roles down to `resource.action`, and an audit trail for security-sensitive changes. The menu follows each member's permissions. |
 | 🖥️ **Operate from the browser** | A `/manage` control panel to add accounts with guided sign-in or credential import, edit config visually, manage models and pricing, and check for updates, in English, Simplified Chinese and Russian. |
 | 🌐 **Grow past one machine** | Several nodes can share one PostgreSQL, take over from each other and roll out updates one at a time. |
 
@@ -231,7 +231,7 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 
 - **Config** edits the running configuration through grouped forms with inline validation, or as YAML in the source editor; a recommended low-resource profile tunes small hosts in one click.
 - **System info** shows the API and management endpoints, backend and panel versions, and checks for updates.
-- **Menu management** curates which entries a tenant sees and which permission each requires.
+- **Menu management** sets the order, names and visibility of the menu for the whole installation, and which permission each entry requires.
 
 ## A page for your users
 

@@ -235,6 +235,9 @@ func (s *Service) AssignUserRoles(ctx context.Context, actor Principal, tenantID
 	if err = ensureNotTenantAdmin(ctx, tx, tenantID, userID); err != nil {
 		return err
 	}
+	if err = ensureMayManageUser(ctx, tx, actor, userID); err != nil {
+		return err
+	}
 	if err = ensureRolesDelegable(ctx, tx, actor, tenantID, roleIDs); err != nil {
 		return err
 	}
@@ -270,10 +273,10 @@ func (s *Service) ReplaceRoleUsers(ctx context.Context, actor Principal, tenantI
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var roleTenant string
+	var roleTenant, roleCode string
 	var protected bool
 	var currentVersion int64
-	if err = tx.QueryRowContext(ctx, `SELECT tenant_id,system_protected,version FROM roles WHERE id=? FOR UPDATE`, roleID).Scan(&roleTenant, &protected, &currentVersion); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT tenant_id,code,system_protected,version FROM roles WHERE id=? FOR UPDATE`, roleID).Scan(&roleTenant, &roleCode, &protected, &currentVersion); err != nil {
 		return err
 	}
 	if roleTenant != tenantID {
@@ -282,7 +285,9 @@ func (s *Service) ReplaceRoleUsers(ctx context.Context, actor Principal, tenantI
 	if currentVersion != version {
 		return ErrVersionConflict
 	}
-	if protected {
+	// Who holds a ready-made role is the tenant's to decide; only the
+	// administrator roles keep their members out of this bulk edit.
+	if protected && !isBuiltinTenantRole(roleCode) {
 		return ErrProtectedResource
 	}
 	if err = ensureRolesDelegable(ctx, tx, actor, tenantID, []string{roleID}); err != nil {

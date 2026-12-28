@@ -15,9 +15,7 @@ var PermissionCatalog = []PermissionSeed{
 	{Code: "platform.tenants.create", Name: "Create tenants", Scope: "platform", Resource: "tenants", Action: "create", Sensitive: true},
 	{Code: "platform.tenants.update", Name: "Update tenants", Scope: "platform", Resource: "tenants", Action: "update", Sensitive: true},
 	{Code: "platform.tenants.switch", Name: "Switch tenant", Scope: "platform", Resource: "tenants", Action: "switch", Sensitive: true},
-	{Code: "platform.users.read", Name: "Read users across tenants", Scope: "platform", Resource: "users", Action: "read"},
 	{Code: "platform.users.manage", Name: "Manage users across tenants", Scope: "platform", Resource: "users", Action: "manage", Sensitive: true},
-	{Code: "platform.roles.read", Name: "Read roles across tenants", Scope: "platform", Resource: "roles", Action: "read"},
 	{Code: "platform.roles.manage", Name: "Manage roles across tenants", Scope: "platform", Resource: "roles", Action: "manage", Sensitive: true},
 	{Code: "platform.audit.read", Name: "Read platform audit logs", Scope: "platform", Resource: "audit", Action: "read", Sensitive: true},
 	{Code: "platform.audit.delete", Name: "Delete platform audit logs", Scope: "platform", Resource: "audit", Action: "delete", Sensitive: true},
@@ -30,7 +28,6 @@ var PermissionCatalog = []PermissionSeed{
 	{Code: "system.config.read", Name: "Read system configuration", Scope: "platform", Resource: "system_config", Action: "read", Sensitive: true},
 	{Code: "system.config.write", Name: "Write system configuration", Scope: "platform", Resource: "system_config", Action: "write", Sensitive: true},
 	{Code: "system.update.manage", Name: "Manage system updates", Scope: "platform", Resource: "system_update", Action: "manage", Sensitive: true},
-	{Code: "tenant.profile.read", Name: "Read tenant profile", Scope: "tenant", Resource: "tenant_profile", Action: "read"},
 	{Code: "tenant.users.read", Name: "Read tenant users", Scope: "tenant", Resource: "users", Action: "read"},
 	{Code: "tenant.users.create", Name: "Create tenant users", Scope: "tenant", Resource: "users", Action: "create", Sensitive: true},
 	{Code: "tenant.users.update", Name: "Update tenant users", Scope: "tenant", Resource: "users", Action: "update", Sensitive: true},
@@ -54,10 +51,15 @@ var PermissionCatalog = []PermissionSeed{
 	{Code: "providers.read", Name: "Read providers", Scope: "tenant", Resource: "providers", Action: "read"},
 	{Code: "providers.write", Name: "Write providers", Scope: "tenant", Resource: "providers", Action: "write", Sensitive: true},
 	{Code: "providers.test", Name: "Test providers", Scope: "tenant", Resource: "providers", Action: "test", Sensitive: true},
+	// The list, the status and the usage of accounts. The credentials themselves
+	// take auth_files.export.
 	{Code: "auth_files.read", Name: "Read auth files", Scope: "tenant", Resource: "auth_files", Action: "read", Sensitive: true},
+	{Code: "auth_files.export", Name: "Download account credentials", Scope: "tenant", Resource: "auth_files", Action: "export", Sensitive: true},
 	{Code: "auth_files.write", Name: "Write auth files", Scope: "tenant", Resource: "auth_files", Action: "write", Sensitive: true},
 	{Code: "auth_files.oauth", Name: "Start OAuth flows", Scope: "tenant", Resource: "auth_files", Action: "oauth", Sensitive: true},
+	// Keys as masks. The key itself takes api_keys.reveal.
 	{Code: "api_keys.read", Name: "Read API keys", Scope: "tenant", Resource: "api_keys", Action: "read", Sensitive: true},
+	{Code: "api_keys.reveal", Name: "Reveal API keys in plain text", Scope: "tenant", Resource: "api_keys", Action: "reveal", Sensitive: true},
 	{Code: "api_keys.write", Name: "Write API keys", Scope: "tenant", Resource: "api_keys", Action: "write", Sensitive: true},
 	{Code: "end_users.read", Name: "Read end users", Scope: "tenant", Resource: "end_users", Action: "read", Sensitive: true},
 	{Code: "end_users.write", Name: "Write end users", Scope: "tenant", Resource: "end_users", Action: "write", Sensitive: true},
@@ -76,6 +78,8 @@ var PermissionCatalog = []PermissionSeed{
 	{Code: "proxies.read", Name: "Read proxies", Scope: "tenant", Resource: "proxies", Action: "read", Sensitive: true},
 	{Code: "proxies.write", Name: "Write proxies", Scope: "tenant", Resource: "proxies", Action: "write", Sensitive: true},
 	{Code: "proxies.test", Name: "Test proxies", Scope: "tenant", Resource: "proxies", Action: "test", Sensitive: true},
+	{Code: "billing.read", Name: "Read billing", Scope: "tenant", Resource: "billing", Action: "read"},
+	{Code: "billing.write", Name: "Write billing", Scope: "tenant", Resource: "billing", Action: "write", Sensitive: true},
 	{Code: "tenant_settings.read", Name: "Read tenant settings", Scope: "tenant", Resource: "tenant_settings", Action: "read"},
 	{Code: "tenant_settings.write", Name: "Write tenant settings", Scope: "tenant", Resource: "tenant_settings", Action: "write", Sensitive: true},
 	// Platform scope: the allow/deny list gates the process itself, before any
@@ -84,9 +88,42 @@ var PermissionCatalog = []PermissionSeed{
 	{Code: "platform.ip_access.write", Name: "Write IP access control", Scope: "platform", Resource: "ip_access", Action: "write", Sensitive: true},
 }
 
+// retiredPermissionCodes are permissions earlier builds seeded that no route
+// ever checked: ticking one in the role editor did nothing. Bootstrap deletes
+// their rows.
+var retiredPermissionCodes = []string{
+	"platform.users.read",
+	"platform.roles.read",
+	"tenant.profile.read",
+}
+
+// permissionSplit names the permission a new one was split from.
+type permissionSplit struct {
+	New  string
+	From string
+}
+
+// permissionSplits lists permissions that took over part of what an older one
+// allowed. The start that first adds the new code grants it to the roles that
+// hold the old one, so an upgrade takes nothing away; later starts leave the
+// roles alone, so unticking the new permission sticks.
+//
+// Reading does not carry over to the two that hand out secrets: a role that
+// could only look keeps looking, and no longer downloads credentials or reads
+// keys in plain text.
+var permissionSplits = []permissionSplit{
+	// The product entry moved from the API Keys page to the portal accounts page.
+	{New: "end_users.read", From: "api_keys.read"},
+	{New: "end_users.write", From: "api_keys.write"},
+	{New: "auth_files.export", From: "auth_files.write"},
+	{New: "api_keys.reveal", From: "api_keys.write"},
+	{New: "billing.read", From: "tenant_settings.read"},
+	{New: "billing.write", From: "tenant_settings.write"},
+}
+
 func menuCodeForPermission(permission PermissionSeed) string {
 	switch permission.Resource {
-	case "tenants", "tenant_profile":
+	case "tenants":
 		return "governance.tenants"
 	case "users":
 		return "governance.users"
@@ -120,6 +157,8 @@ func menuCodeForPermission(permission PermissionSeed) string {
 		return "access.api-keys"
 	case "end_users":
 		return "access.end-users"
+	case "billing":
+		return "access.billing"
 	case "api_key_profiles":
 		return "system.api-key-permissions"
 	case "models":

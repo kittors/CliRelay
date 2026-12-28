@@ -56,7 +56,7 @@ func (h *Handler) GetProxyPool(c *gin.Context) {
 	items := make([]proxyPoolAPIEntry, 0, len(entries))
 	for _, entry := range entries {
 		items = append(items, proxyPoolAPIEntry{
-			ProxyPoolEntry: entry,
+			ProxyPoolEntry: proxyPoolEntryFor(c, entry),
 			MaskedURL:      maskProxyPoolURL(entry.URL),
 		})
 	}

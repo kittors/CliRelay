@@ -535,7 +535,7 @@ func TestAPICallReconcilesCodexWhamUsagePlanType(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Host != "93.184.216.34" {
+		if r.Host != "chatgpt.com" {
 			t.Fatalf("unexpected proxy host: %s", r.Host)
 		}
 		if r.URL.Path != "/backend-api/wham/usage" {
@@ -575,7 +575,7 @@ func TestAPICallReconcilesCodexWhamUsagePlanType(t *testing.T) {
 	requestBody, err := json.Marshal(map[string]any{
 		"authIndex": registered.Index,
 		"method":    "GET",
-		"url":       "http://93.184.216.34/backend-api/wham/usage",
+		"url":       "http://chatgpt.com/backend-api/wham/usage",
 		"header": map[string]string{
 			"Authorization": "Bearer $TOKEN$",
 		},

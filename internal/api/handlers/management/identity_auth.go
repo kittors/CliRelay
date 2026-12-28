@@ -95,7 +95,8 @@ func (h *Handler) recordManagementAuditWithDenial(c *gin.Context, principal iden
 	}
 	write := c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead
 	sensitiveRead := strings.Contains(relative, "/content") || strings.Contains(relative, "/egress") ||
-		strings.Contains(relative, "/export") || strings.Contains(relative, "/download")
+		strings.Contains(relative, "/export") || strings.Contains(relative, "/download") ||
+		strings.HasSuffix(relative, "/secret")
 	// Derived from the status in every case, including denials: those are recorded
 	// after the response, so the code is real rather than gin's unwritten default.
 	var result string

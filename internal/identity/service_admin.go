@@ -288,6 +288,9 @@ func (s *Service) UpdateUserStatus(ctx context.Context, actor Principal, tenantI
 		return User{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = ensureMayManageUser(ctx, tx, actor, userID); err != nil {
+		return User{}, err
+	}
 	if status != "active" {
 		if err = ensureNotLastTenantAdmin(ctx, tx, tenantID, userID); err != nil {
 			return User{}, err
@@ -338,6 +341,9 @@ func (s *Service) DeleteUser(ctx context.Context, actor Principal, tenantID, use
 	}
 	defer func() { _ = tx.Rollback() }()
 	if err = ensureNotTenantAdmin(ctx, tx, tenantID, userID); err != nil {
+		return err
+	}
+	if err = ensureMayManageUser(ctx, tx, actor, userID); err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id=? AND tenant_id=?`, userID, tenantID)
@@ -442,12 +448,8 @@ func ensureTargetUserResettable(ctx context.Context, tx *sql.Tx, actor Principal
 	if err := ensureNotTenantAdminLocked(ctx, tx, tenantID, userID); err != nil {
 		return err
 	}
-	var hasPlatformRole bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.scope='platform')`, userID).Scan(&hasPlatformRole); err != nil {
+	if err := ensureMayManageUser(ctx, tx, actor, userID); err != nil {
 		return err
-	}
-	if hasPlatformRole {
-		return ErrPermissionDenied
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT rp.permission_code FROM user_roles ur JOIN roles r ON r.id=ur.role_id JOIN role_permissions rp ON rp.role_id=r.id WHERE ur.user_id=? AND r.tenant_id=?`, userID, tenantID)
 	if err != nil {
@@ -468,6 +470,23 @@ func ensureTargetUserResettable(ctx context.Context, tx *sql.Tx, actor Principal
 		return err
 	}
 	return rows.Err()
+}
+
+// ensureMayManageUser keeps everyone but a platform administrator from
+// disabling, deleting, demoting or resetting an account that holds a platform
+// role.
+func ensureMayManageUser(ctx context.Context, tx *sql.Tx, actor Principal, userID string) error {
+	if actor.PlatformAdmin {
+		return nil
+	}
+	var hasPlatformRole bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.scope='platform')`, userID).Scan(&hasPlatformRole); err != nil {
+		return err
+	}
+	if hasPlatformRole {
+		return ErrPermissionDenied
+	}
+	return nil
 }
 
 func ensureNotTenantAdmin(ctx context.Context, tx *sql.Tx, tenantID, userID string) error {
@@ -492,16 +511,19 @@ func ensureNotTenantAdminLocked(ctx context.Context, tx *sql.Tx, tenantID, userI
 	return nil
 }
 
+// ensureNotLastTenantAdmin keeps the last active administrator of a tenant in
+// place. It counts the administrator roles by code: the ready-made roles are
+// system_protected as well, and a viewer is no administrator.
 func ensureNotLastTenantAdmin(ctx context.Context, tx *sql.Tx, tenantID, userID string) error {
 	var targetIsAdmin bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.tenant_id=? AND r.system_protected=true)`, userID, tenantID).Scan(&targetIsAdmin); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id WHERE ur.user_id=? AND r.tenant_id=? AND r.system_protected=true AND r.code IN ('tenant_admin','platform_super_admin'))`, userID, tenantID).Scan(&targetIsAdmin); err != nil {
 		return err
 	}
 	if !targetIsAdmin {
 		return nil
 	}
 	var activeAdmins int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT u.id) FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.tenant_id=? AND u.status='active' AND r.system_protected=true`, tenantID).Scan(&activeAdmins); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(DISTINCT u.id) FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id WHERE u.tenant_id=? AND u.status='active' AND r.system_protected=true AND r.code IN ('tenant_admin','platform_super_admin')`, tenantID).Scan(&activeAdmins); err != nil {
 		return err
 	}
 	if activeAdmins <= 1 {
