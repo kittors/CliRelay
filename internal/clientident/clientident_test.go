@@ -28,6 +28,8 @@ func TestIdentify(t *testing.T) {
 		{"python requests", "python-requests/2.34.2", nil, "python-requests", "2.34.2"},
 		{"aiohttp", "Python/3.12 aiohttp/3.14.1", nil, "python", "3.12"},
 		{"bare node fetch", "node", nil, "node", ""},
+		{"plume", "Plume", nil, "plume", ""},
+		{"lyra", "Lyra/0.9.34", nil, "lyra", "0.9.34"},
 		{"translator app", "Bob/1.21.0 (com.hezongyidev.Bob; build:260; macOS 27.0.1) Alamofire/5.6.2", nil, "bob", "1.21.0"},
 		{"browser", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36", nil, Browser, ""},
 

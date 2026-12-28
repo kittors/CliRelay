@@ -178,4 +178,28 @@ func checkQueryConsumerDays(t *testing.T) {
 	if other, _, err := QueryConsumerDays("bbbbbbbb-0000-0000-0000-000000000002", "2026-12-01"); err != nil || len(other) != 0 {
 		t.Fatalf("another tenant sees %+v (%v)", other, err)
 	}
+
+	// One caller's own part: everything a user sent, or only what a key did.
+	for _, ask := range []struct {
+		tenant, user, key string
+		want              []string
+	}{
+		{usageBoardTenant, "u1", "", []string{"authsub_a 30 0.3", "authsub_b 30 0.3"}},
+		{usageBoardTenant, "", "k1", []string{"authsub_a 10 0.1", "authsub_b 30 0.3"}},
+		{usageBoardTenant, "", "k3", nil},
+		{usageBoardTenant, "", "", nil},
+		{"bbbbbbbb-0000-0000-0000-000000000002", "u1", "", nil},
+	} {
+		own, err := QuerySubjectDays(ask.tenant, ask.user, ask.key, "2026-12-18")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, day := range own {
+			got = append(got, fmt.Sprintf("%s %d %v", day.Subject, day.Requests, day.Cost))
+		}
+		if !reflect.DeepEqual(got, ask.want) {
+			t.Errorf("user %q key %q: %q, want %q", ask.user, ask.key, got, ask.want)
+		}
+	}
 }

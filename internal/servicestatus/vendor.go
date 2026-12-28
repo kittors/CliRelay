@@ -69,9 +69,9 @@ var providerVendors = map[string]string{
 	"minimax":     VendorMiniMax,
 }
 
-// vendorOfProvider names the family of an account's provider; ok is false for a
+// VendorOfProvider names the family of an account's provider; ok is false for a
 // provider that is not one of ours or serves many families.
-func vendorOfProvider(provider string) (string, bool) {
+func VendorOfProvider(provider string) (string, bool) {
 	vendor, ok := providerVendors[strings.ToLower(strings.TrimSpace(provider))]
 	return vendor, ok
 }

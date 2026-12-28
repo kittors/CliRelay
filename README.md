@@ -260,7 +260,7 @@ People who only use the gateway never need the control panel. CliRelay serves th
 - **Every request** with its tokens, time to first token, cost and retries.
 - **Keys they manage themselves**: create, limit, rotate and disable.
 - **A phone layout of its own**: the page keeps itself up to date and refreshes on a pull; accounts, language and theme sit in a side sheet behind the avatar.
-- **You decide what they see.** *Portal Accounts → Portal features* switches the status board, quota resets, key management, privacy masking and billing on or off per permission profile; sensitive words are granted per account. Billing collects WeChat Pay and Alipay payments through XunhuPay.
+- **You decide what they see.** *Portal Accounts → Portal features* switches the status board, quota resets, reset periods of the account pools, key management, privacy masking and billing on or off per permission profile; sensitive words are granted per account. Billing collects WeChat Pay and Alipay payments through XunhuPay.
 
 To let someone in, create an account under *Portal Accounts → New user* and share the address, username and password.
 

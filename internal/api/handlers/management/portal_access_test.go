@@ -69,6 +69,7 @@ func TestPortalFeaturesFollowThePermissionProfile(t *testing.T) {
 	router.GET("/portal/billing", h.GetPortalBillingOverview)
 	router.POST("/public/quota-resets", h.PostPublicQuotaResets)
 	router.POST("/public/service-status", h.PostPublicServiceStatus)
+	router.POST("/public/reset-periods", h.PostPublicResetPeriods)
 	admin := router.Group("", func(c *gin.Context) {
 		c.Set(managementPrincipalKey, identity.Principal{EffectiveTenant: identity.Tenant{ID: tenant}})
 	})
@@ -105,8 +106,12 @@ func TestPortalFeaturesFollowThePermissionProfile(t *testing.T) {
 	want("resets by default", code, body, http.StatusOK, `{"enabled":false}`)
 	code, body = call(http.MethodPost, "/public/quota-resets", "", `{"api_key":"sk-nobody-has-this"}`)
 	want("resets for an unknown key", code, body, http.StatusUnauthorized)
+	code, body = call(http.MethodPost, "/public/reset-periods", "cpt_alice-access", `{}`)
+	want("periods by default", code, body, http.StatusOK, `{"enabled":false}`)
+	code, body = call(http.MethodPost, "/public/reset-periods", "", `{"api_key":"sk-nobody-has-this"}`)
+	want("periods for an unknown key", code, body, http.StatusUnauthorized)
 
-	code, body = call(http.MethodPut, "/portal-access", "", `{"default":{"manage-keys":false,"privacy-masking":false,"billing":false,"service-status":false},"profiles":{"gold":{"quota-resets":true,"manage-keys":true},"gone":{"billing":true}}}`)
+	code, body = call(http.MethodPut, "/portal-access", "", `{"default":{"manage-keys":false,"privacy-masking":false,"billing":false,"service-status":false},"profiles":{"gold":{"quota-resets":true,"reset-periods":true,"manage-keys":true},"gone":{"billing":true}}}`)
 	want("save", code, body, http.StatusOK)
 	var view portalAccessResponse
 	if err := json.Unmarshal([]byte(body), &view); err != nil {
@@ -141,6 +146,8 @@ func TestPortalFeaturesFollowThePermissionProfile(t *testing.T) {
 	for key, allowed := range map[string]string{"sk-alice-access": "true", "sk-loose-access": "true", "sk-plain-access": "false"} {
 		code, body = call(http.MethodPost, "/public/quota-resets", "", `{"api_key":"`+key+`"}`)
 		want("resets for "+key, code, body, http.StatusOK, `"enabled":`+allowed)
+		code, body = call(http.MethodPost, "/public/reset-periods", "", `{"api_key":"`+key+`"}`)
+		want("periods for "+key, code, body, http.StatusOK, `"enabled":`+allowed)
 	}
 
 	// A published status is withheld from Bob, the notice is not.

@@ -60,17 +60,11 @@ func (h *Handler) GetAIAccountUsageBoard(c *gin.Context) {
 	tenantID := effectiveTenantID(c)
 	options := aiaccountstatus.UsageBoardOptions{Days: usageBoardDays(c), Overview: c.Query("view") == "overview"}
 	subject := strings.TrimSpace(c.Query("account"))
-	accounts := func() []aiaccountstatus.UsageBoardAccount {
-		all := usageBoardAccounts(h.currentAuthManager(), tenantID)
-		if subject == "" {
-			return all
-		}
-		return slices.DeleteFunc(all, func(account aiaccountstatus.UsageBoardAccount) bool { return account.Subject != subject })
-	}
 	if subject != "" {
 		// Not cached: the key would be whatever the caller sent, and one account is
 		// cheap to read.
-		board, err := aiaccountstatus.BuildUsageBoard(accounts(), options, time.Now())
+		only := slices.DeleteFunc(usageBoardAccounts(h.currentAuthManager(), tenantID), func(account aiaccountstatus.UsageBoardAccount) bool { return account.Subject != subject })
+		board, err := aiaccountstatus.BuildUsageBoard(only, options, time.Now())
 		if err != nil {
 			writeUsageBoardFailure(c, "ai account usage board", err)
 			return
@@ -78,15 +72,21 @@ func (h *Handler) GetAIAccountUsageBoard(c *gin.Context) {
 		c.JSON(http.StatusOK, board)
 		return
 	}
-	key := usageBoardCacheKey(tenantID, options.Days) + "|" + strconv.FormatBool(options.Overview)
-	board, err := h.boardCache.get(c.Request.Context(), key, time.Now(), func(_ context.Context, now time.Time) (aiaccountstatus.UsageBoard, error) {
-		return aiaccountstatus.BuildUsageBoard(accounts(), options, now)
-	})
+	board, err := h.usageBoard(c.Request.Context(), tenantID, options)
 	if err != nil {
 		writeUsageBoardFailure(c, "ai account usage board", err)
 		return
 	}
 	c.JSON(http.StatusOK, board)
+}
+
+// usageBoard is the board of all the tenant's accounts, shared for a moment by
+// everybody who asks: the operators here and the portal's reset periods.
+func (h *Handler) usageBoard(ctx context.Context, tenantID string, options aiaccountstatus.UsageBoardOptions) (aiaccountstatus.UsageBoard, error) {
+	key := usageBoardCacheKey(tenantID, options.Days) + "|" + strconv.FormatBool(options.Overview)
+	return h.boardCache.get(ctx, key, time.Now(), func(_ context.Context, now time.Time) (aiaccountstatus.UsageBoard, error) {
+		return aiaccountstatus.BuildUsageBoard(usageBoardAccounts(h.currentAuthManager(), tenantID), options, now)
+	})
 }
 
 // GetDailyConsumers serves GET /usage/daily-consumers?days=14.
