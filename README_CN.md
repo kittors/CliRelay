@@ -125,7 +125,7 @@ flowchart LR
 
 | 监控中心：流量与可靠性趋势 | 监控中心：排行、流量流向与活跃时段 |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/monitor-center-trends.png" width="100%" alt="流量与可靠性趋势、延迟分布与失败分析" /> | <img src="docs/images/readme-showcase/monitor-center-flow.png" width="100%" alt="渠道健康、门户用户排行、流量流向与星期×小时热力图" /> |
+| <img src="docs/images/readme-showcase/monitor-center-trends.png" width="100%" alt="流量与可靠性趋势、延迟分布与失败分析" /> | <img src="docs/images/readme-showcase/monitor-center-flow.png" width="100%" alt="模型排行、从门户用户到渠道的流量流向，以及活跃时段" /> |
 
 | 仪表盘 | 请求日志 |
 | :-- | :-- |

@@ -125,7 +125,7 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 
 | Monitor center: traffic and reliability over time | Monitor center: rankings, traffic flow and active hours |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/monitor-center-trends.png" width="100%" alt="Traffic and reliability trend, latency distribution and failure analysis" /> | <img src="docs/images/readme-showcase/monitor-center-flow.png" width="100%" alt="Channel health, portal user ranking, traffic flow and weekday-hour heatmap" /> |
+| <img src="docs/images/readme-showcase/monitor-center-trends.png" width="100%" alt="Traffic and reliability trend, latency distribution and failure analysis" /> | <img src="docs/images/readme-showcase/monitor-center-flow.png" width="100%" alt="Model ranking, traffic flow from portal users to channels, and active hours" /> |
 
 | Dashboard | Request logs |
 | :-- | :-- |
