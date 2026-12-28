@@ -60,7 +60,7 @@ func TestBuildUsageBoard(t *testing.T) {
 		{Subject: "authsub_claude", Name: "main", Provider: "claude"},
 		{Subject: "authsub_off", Name: "off", Provider: "codex", Disabled: true},
 		{Subject: "authsub_new", Name: "new", Provider: "codex"},
-	}, 7, now)
+	}, UsageBoardOptions{Days: 7}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,8 +119,78 @@ func TestBuildUsageBoard(t *testing.T) {
 	}
 }
 
+// xAI splits its weekly pool by product. The split is not a second allowance,
+// so the account has one week, not the same week twice.
+func TestBuildUsageBoardListsTheXAIWeekOnce(t *testing.T) {
+	initWindowSpendServiceDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	quotas := parseXAIWeeklyBilling([]byte(`{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY",` +
+		`"start":"` + now.Add(-24*time.Hour).Format(time.RFC3339) + `","end":"` + now.Add(6*24*time.Hour).Format(time.RFC3339) + `"},` +
+		`"creditUsagePercent":38,"productUsage":[{"product":"GrokBuild","usagePercent":38}]}}`))
+	if len(quotas) != 2 || quotas[1].WindowSeconds != quotas[0].WindowSeconds {
+		t.Fatalf("quotas = %+v, want the pool and a share of it over the same week", quotas)
+	}
+	upsertWindows(t, "authsub_grok", "xai", quotas...)
+	for _, quota := range quotas {
+		recordShare(t, "authsub_grok", "xai", quota.QuotaKey, quota.WindowSeconds, *quota.ResetAt, now.Add(-time.Minute), 62)
+	}
+
+	board, err := BuildUsageBoard([]UsageBoardAccount{{Subject: "authsub_grok", Name: "grok", Provider: "xai"}}, UsageBoardOptions{Days: 7}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	windows := board.Accounts[0].Windows
+	if len(windows) != 1 || windows[0].Key != "weekly_limit" || len(windows[0].Periods) != 1 {
+		t.Fatalf("windows = %+v, want the weekly pool alone", windows)
+	}
+}
+
+// The list of accounts draws no five-hour periods, so the overview does not carry
+// them, except the latest one of an account that has no longer window.
+func TestBuildUsageBoardOverview(t *testing.T) {
+	initWindowSpendServiceDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	const week, fiveHours = int64(604800), int64(18000)
+	left := 60.0
+	weekReset, reset := now.Add(3*24*time.Hour), now.Add(2*time.Hour)
+	short := usage.QuotaWindowDTO{QuotaKey: "five_hour", QuotaLabel: "5h", Percent: &left, ResetAt: &reset, WindowSeconds: fiveHours}
+	upsertWindows(t, "authsub_both", "claude", short,
+		usage.QuotaWindowDTO{QuotaKey: "seven_day", QuotaLabel: "Weekly", Percent: &left, ResetAt: &weekReset, WindowSeconds: week})
+	upsertWindows(t, "authsub_short", "claude", short)
+	recordShare(t, "authsub_both", "claude", "seven_day", week, weekReset, now.Add(-time.Minute), left)
+	for _, subject := range []string{"authsub_both", "authsub_short"} {
+		for _, ago := range []time.Duration{10 * time.Hour, 5 * time.Hour, 0} {
+			recordShare(t, subject, "claude", "five_hour", fiveHours, reset.Add(-ago), now.Add(-ago-time.Minute), left)
+		}
+	}
+	accounts := []UsageBoardAccount{
+		{Subject: "authsub_both", Name: "both", Provider: "claude"},
+		{Subject: "authsub_short", Name: "short", Provider: "claude"},
+	}
+	for _, tc := range []struct {
+		overview                 bool
+		week, shortOfBoth, alone int
+	}{{false, 1, 3, 3}, {true, 1, 0, 1}} {
+		board, err := BuildUsageBoard(accounts, UsageBoardOptions{Days: 7, Overview: tc.overview}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		both, alone := board.Accounts[0], board.Accounts[1]
+		if got := len(boardWindow(t, both, "seven_day").Periods); got != tc.week {
+			t.Errorf("overview %v: %d weeks, want %d", tc.overview, got, tc.week)
+		}
+		if periods := boardWindow(t, both, "five_hour").Periods; len(periods) != tc.shortOfBoth || periods == nil {
+			t.Errorf("overview %v: %d short periods next to a week, want %d in a list", tc.overview, len(periods), tc.shortOfBoth)
+		}
+		periods := boardWindow(t, alone, "five_hour").Periods
+		if len(periods) != tc.alone || periods[len(periods)-1].EndedAt != nil {
+			t.Errorf("overview %v: periods = %+v, want %d with the running one last", tc.overview, periods, tc.alone)
+		}
+	}
+}
+
 func TestBuildUsageBoardWithoutAccounts(t *testing.T) {
-	board, err := BuildUsageBoard(nil, 14, time.Now())
+	board, err := BuildUsageBoard(nil, UsageBoardOptions{Days: 14}, time.Now())
 	if err != nil || len(board.Days) != 14 || board.Accounts == nil || len(board.Accounts) != 0 {
 		t.Fatalf("board = %+v (%v), want fourteen days and no accounts", board, err)
 	}

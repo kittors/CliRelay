@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,11 +53,34 @@ func usageBoardDays(c *gin.Context) int {
 	return min(days, usageBoardMaxDays)
 }
 
-// GetAIAccountUsageBoard serves GET /ai-accounts/usage-board?days=14.
+// GetAIAccountUsageBoard serves GET /ai-accounts/usage-board?days=14. With
+// view=overview it is the list of accounts, without the periods of windows
+// shorter than a day; with account=<subject> it is that account alone.
 func (h *Handler) GetAIAccountUsageBoard(c *gin.Context) {
-	tenantID, days := effectiveTenantID(c), usageBoardDays(c)
-	board, err := h.boardCache.get(c.Request.Context(), usageBoardCacheKey(tenantID, days), time.Now(), func(_ context.Context, now time.Time) (aiaccountstatus.UsageBoard, error) {
-		return aiaccountstatus.BuildUsageBoard(usageBoardAccounts(h.currentAuthManager(), tenantID), days, now)
+	tenantID := effectiveTenantID(c)
+	options := aiaccountstatus.UsageBoardOptions{Days: usageBoardDays(c), Overview: c.Query("view") == "overview"}
+	subject := strings.TrimSpace(c.Query("account"))
+	accounts := func() []aiaccountstatus.UsageBoardAccount {
+		all := usageBoardAccounts(h.currentAuthManager(), tenantID)
+		if subject == "" {
+			return all
+		}
+		return slices.DeleteFunc(all, func(account aiaccountstatus.UsageBoardAccount) bool { return account.Subject != subject })
+	}
+	if subject != "" {
+		// Not cached: the key would be whatever the caller sent, and one account is
+		// cheap to read.
+		board, err := aiaccountstatus.BuildUsageBoard(accounts(), options, time.Now())
+		if err != nil {
+			writeUsageBoardFailure(c, "ai account usage board", err)
+			return
+		}
+		c.JSON(http.StatusOK, board)
+		return
+	}
+	key := usageBoardCacheKey(tenantID, options.Days) + "|" + strconv.FormatBool(options.Overview)
+	board, err := h.boardCache.get(c.Request.Context(), key, time.Now(), func(_ context.Context, now time.Time) (aiaccountstatus.UsageBoard, error) {
+		return aiaccountstatus.BuildUsageBoard(accounts(), options, now)
 	})
 	if err != nil {
 		writeUsageBoardFailure(c, "ai account usage board", err)

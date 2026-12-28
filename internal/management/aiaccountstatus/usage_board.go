@@ -89,10 +89,20 @@ func boardTotals(totals usage.UsageTotals) *UsageBoardTotals {
 	return &UsageBoardTotals{Requests: totals.Requests, Failures: totals.Failures, Tokens: totals.Tokens, Cost: totals.Cost}
 }
 
-// BuildUsageBoard reports on the accounts over the last days local days, today
+// UsageBoardOptions says how much of the board is wanted.
+type UsageBoardOptions struct {
+	Days int
+	// Overview leaves out the periods of windows shorter than a day. A five-hour
+	// window goes through some four hundred of them in ninety days: with hundreds
+	// of accounts they are nearly all of the answer, and the list of accounts
+	// draws none of them.
+	Overview bool
+}
+
+// BuildUsageBoard reports on the accounts over the last local days, today
 // included. Disabled accounts that used nothing in that time are left out.
-func BuildUsageBoard(accounts []UsageBoardAccount, days int, now time.Time) (UsageBoard, error) {
-	board := UsageBoard{GeneratedAt: now.UTC(), Days: usage.LocalDayKeys(days), Accounts: []UsageBoardAccountView{}}
+func BuildUsageBoard(accounts []UsageBoardAccount, options UsageBoardOptions, now time.Time) (UsageBoard, error) {
+	board := UsageBoard{GeneratedAt: now.UTC(), Days: usage.LocalDayKeys(options.Days), Accounts: []UsageBoardAccountView{}}
 	if len(accounts) == 0 || len(board.Days) == 0 {
 		return board, nil
 	}
@@ -137,7 +147,8 @@ func BuildUsageBoard(accounts []UsageBoardAccount, days int, now time.Time) (Usa
 		if account.Disabled && !used {
 			continue
 		}
-		for _, window := range boardWindows(account.Provider, status[account.Subject].Quotas) {
+		windows := boardWindows(account.Provider, status[account.Subject].Quotas)
+		for _, window := range windows {
 			var own []usage.AIAccountQuotaPeriod
 			for _, period := range periods[account.Subject] {
 				if period.QuotaKey == window.Key {
@@ -150,6 +161,9 @@ func BuildUsageBoard(accounts []UsageBoardAccount, days int, now time.Time) (Usa
 				own, counted = usage.AttachCycleTotals(window.Key, own, cycles[account.Subject], now)
 			}
 			window.Used = dailyShares(board.Days, own)
+			if options.Overview && window.WindowSeconds < daySeconds {
+				own = overviewPeriods(windows, own)
+			}
 			window.Periods = make([]UsageBoardPeriod, len(own))
 			for i, period := range own {
 				window.Periods[i] = boardPeriod(period)
@@ -171,6 +185,18 @@ func BuildUsageBoard(accounts []UsageBoardAccount, days int, now time.Time) (Usa
 		board.Accounts = append(board.Accounts, view)
 	}
 	return board, fillPeriodUsage(pending, now)
+}
+
+const daySeconds = int64(24 * time.Hour / time.Second)
+
+// overviewPeriods is what the overview keeps of a window shorter than a day:
+// nothing next to a longer one, the latest period when it is all the account has.
+func overviewPeriods(windows []UsageBoardWindow, own []usage.AIAccountQuotaPeriod) []usage.AIAccountQuotaPeriod {
+	longer := slices.ContainsFunc(windows, func(window UsageBoardWindow) bool { return window.WindowSeconds >= daySeconds })
+	if longer || len(own) == 0 {
+		return nil
+	}
+	return own[len(own)-1:]
 }
 
 // pendingPeriodUsage is a period whose requests still have to be added up; they
@@ -212,10 +238,15 @@ func isPrimaryWeeklyWindow(provider, key string) bool {
 
 // boardWindows picks the windows worth a history: the ones that renew, the main
 // one first and then the longer before the shorter.
+//
+// xAI reports the weekly pool and, next to it, how much of that same pool each
+// product took. Those shares carry the pool's period (see parseXAIWeeklyBilling)
+// but are not allowances of their own: listed here, an account whose traffic is
+// all Grok Build would show the same week twice.
 func boardWindows(provider string, quotas []usage.QuotaWindowDTO) []UsageBoardWindow {
 	out := make([]UsageBoardWindow, 0, len(quotas))
 	for _, quota := range quotas {
-		if usage.TracksQuotaHistory(quota) {
+		if usage.TracksQuotaHistory(quota) && !isProductShare(quota.QuotaKey) {
 			out = append(out, UsageBoardWindow{Key: quota.QuotaKey, Label: quota.QuotaLabel, WindowSeconds: quota.WindowSeconds})
 		}
 	}
@@ -235,7 +266,7 @@ func boardPeriod(period usage.AIAccountQuotaPeriod) UsageBoardPeriod {
 	view := UsageBoardPeriod{
 		StartedAt: period.StartedAt.UTC(), DueAt: period.DueAt.UTC(), Early: period.Early(), UsedPercent: period.UsedPercent,
 	}
-	if period.WindowSeconds > int64(24*time.Hour/time.Second) {
+	if period.WindowSeconds > daySeconds {
 		view.UsedByDay = period.UsedByDay
 	}
 	if !period.EndedAt.IsZero() {
