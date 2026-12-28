@@ -195,9 +195,9 @@ func (s *Service) currentFrontendState() (string, string, string) {
 		if meta.Commit != "" {
 			commit = meta.Commit
 		}
-		if meta.Repository != "" {
-			repo = NormalizeGitHubRepository(meta.Repository)
-		}
+		// Not NormalizeGitHubRepository: its fallback would turn an unknown source into a
+		// known, different one and report a mismatch that is not there.
+		repo = parseGitHubRepository(meta.Repository)
 	}
 
 	return CurrentFrontendDisplayVersion(version, ref, commit), strings.TrimSpace(commit), repo

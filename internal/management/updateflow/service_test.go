@@ -58,6 +58,105 @@ func TestBuildUpdateCheckWarnsOnPanelRepositoryMismatch(t *testing.T) {
 	}
 }
 
+// The published image is built with FRONTEND_REPOSITORY=https://github.com/kittors/codeProxy.git
+// and records that value verbatim, so the default configuration already spells the same
+// repository two ways. Every spelling here must keep the panel comparison running.
+func TestBuildUpdateCheckComparesPanelCommitForSameRepository(t *testing.T) {
+	tests := []struct {
+		name       string
+		repository string
+		configured string
+	}{
+		{"published image metadata", "https://github.com/kittors/codeProxy.git", config.DefaultPanelGitHubRepository},
+		{"configured clone URL", "https://github.com/kittors/codeProxy", "https://github.com/kittors/codeProxy.git"},
+		{"ssh checkout", "git@github.com:kittors/codeProxy.git", config.DefaultPanelGitHubRepository},
+		{"different case", "https://github.com/Kittors/codeproxy.git", config.DefaultPanelGitHubRepository},
+		{"trailing slash", "https://github.com/kittors/codeProxy.git/", config.DefaultPanelGitHubRepository},
+		{"repository not recorded", "", config.DefaultPanelGitHubRepository},
+		{"repository not recognizable", "codeProxy", config.DefaultPanelGitHubRepository},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service := newPanelSourceTestService(t, tt.repository, tt.configured, "aff5245")
+
+			resp, err := service.BuildUpdateCheck(context.Background())
+			if err != nil {
+				t.Fatalf("BuildUpdateCheck() error = %v", err)
+			}
+			if !resp.UpdateAvailable {
+				t.Fatalf("UpdateAvailable = false (message %q), want the newer panel commit to be offered", resp.Message)
+			}
+			if resp.LatestUICommit != "98adea3" {
+				t.Fatalf("LatestUICommit = %q, want the panel source head", resp.LatestUICommit)
+			}
+			if resp.Message != "" {
+				t.Fatalf("Message = %q, want none", resp.Message)
+			}
+		})
+	}
+}
+
+// A backend update is still offered on a mismatch, and what it hands the updater as the
+// UI target must not come from the other repository: the run reports that target back to
+// the panel once it completes.
+func TestBuildUpdateCheckKeepsUITargetOnPanelRepositoryMismatch(t *testing.T) {
+	service := newPanelSourceTestService(t,
+		"https://github.com/kittors/codeProxy.git",
+		"https://github.com/router-for-me/Cli-Proxy-API-Management-Center",
+		"0000000",
+	)
+
+	resp, err := service.BuildUpdateCheck(context.Background())
+	if err != nil {
+		t.Fatalf("BuildUpdateCheck() error = %v", err)
+	}
+	if !resp.UpdateAvailable || resp.LatestCommit != "aff5245" {
+		t.Fatalf("UpdateAvailable = %v, LatestCommit = %q, want the backend update", resp.UpdateAvailable, resp.LatestCommit)
+	}
+	if resp.LatestUIVersion != resp.CurrentUIVersion || resp.LatestUICommit != "ccb42fd" || resp.LatestUICommitURL != "" {
+		t.Fatalf("UI target = %q %q %q, want the running panel", resp.LatestUIVersion, resp.LatestUICommit, resp.LatestUICommitURL)
+	}
+	if !strings.Contains(resp.Message, "https://github.com/kittors/codeProxy ") {
+		t.Fatalf("Message = %q, want the repository URL to put in the config", resp.Message)
+	}
+}
+
+// newPanelSourceTestService runs panel commit ccb42fd built from repository. Every panel
+// source has 98adea3 at its head and the backend has aff5245.
+func newPanelSourceTestService(t *testing.T, repository, configured, currentCommit string) *Service {
+	t.Helper()
+	panelDir := t.TempDir()
+	t.Setenv("MANAGEMENT_PANEL_DIR", panelDir)
+	t.Setenv(UpdaterTokenEnv, "")
+	metadata, err := json.Marshal(map[string]string{"commit": "ccb42fd", "repository": repository})
+	if err != nil {
+		t.Fatalf("marshal panel metadata: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(panelDir, "panel-meta.json"), metadata, 0o644); err != nil {
+		t.Fatalf("write panel metadata: %v", err)
+	}
+
+	cfg := &config.Config{}
+	cfg.AutoUpdate.Enabled = true
+	cfg.AutoUpdate.Channel = "main"
+	cfg.RemoteManagement.PanelGitHubRepository = configured
+	return New(cfg, Dependencies{
+		CurrentCommit: currentCommit,
+		FetchBranchCommit: func(_ context.Context, _ *http.Client, repo, _ string) (BranchCommitInfo, error) {
+			if repo == "kittors/CliRelay" {
+				return BranchCommitInfo{SHA: "aff5245"}, nil
+			}
+			return BranchCommitInfo{SHA: "98adea3", HTMLURL: "https://github.com/" + repo + "/commit/98adea3"}, nil
+		},
+		FetchLatestReleaseInfo: func(context.Context, *http.Client, string) (ReleaseInfo, error) {
+			return ReleaseInfo{}, nil
+		},
+		FetchSuccessfulWorkflowRun: func(context.Context, *http.Client, string, string, string) (WorkflowRunInfo, error) {
+			return WorkflowRunInfo{HeadSHA: "aff5245"}, nil
+		},
+	})
+}
+
 func TestTriggerUpdateForwardsVersionAndReleaseMetadata(t *testing.T) {
 	updater := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/update" {
