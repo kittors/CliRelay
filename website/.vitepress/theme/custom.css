@@ -1,0 +1,27 @@
+/* 颜色取自标志：海蓝做主色，橙色只用来提醒。 */
+:root {
+  --vp-c-brand-1: #1a50dc;
+  --vp-c-brand-2: #2f6bf2;
+  --vp-c-brand-3: #2f6bf2;
+  --vp-c-brand-soft: rgb(63 130 255 / 14%);
+  --vp-home-hero-name-color: #1a50dc;
+}
+
+.dark {
+  --vp-c-brand-1: #8ab4ff;
+  --vp-c-brand-2: #5c95ff;
+  --vp-c-brand-3: #2f6bf2;
+  --vp-c-brand-soft: rgb(92 149 255 / 18%);
+  --vp-home-hero-name-color: #8ab4ff;
+}
+
+/* 截图是浅色界面，加一圈细边，在白底和深色下都看得出边界。 */
+.vp-doc img {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+}
+
+/* 权限码、配置项这类长表：第一列是代码，不折行；放不下就横向滚动。 */
+.vp-doc td:first-child code {
+  white-space: nowrap;
+}

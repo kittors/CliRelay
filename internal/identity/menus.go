@@ -83,15 +83,21 @@ type MenuInput struct {
 //
 // Information architecture (operator-facing):
 // 仪表盘 — overview
-// 运行观测 — live health, request traces, runtime logs
-// 接入与凭证 — upstream providers, AI OAuth accounts, client API keys, key profiles
-// 模型与调度 — model plaza, catalog, image models, routing groups, outbound proxies
-// 组织与权限 — tenants, users, roles, audit
-// 系统设置 — global config, menu management
+// 运行观测 — live health, usage, request traces, runtime logs
+// 门户与用户 — the people who use the gateway: accounts, quota templates, what the portal shows, billing
+// 上游接入 — where requests go: providers, AI accounts, outbound proxies
+// 模型与调度 — model plaza, catalog, image and video models, routing groups
+// 后台与租户 — the people who run it: tenants, members, roles, audit
+// 系统设置 — global config, alerts, menu management
 // 系统信息 — host/runtime status (top-level leaf, pinned last)
+//
+// Codes and paths are fixed once released: roles, bookmarks and older panels
+// refer to them. Moving a page to another group changes its ParentCode only, so
+// a path does not always start with the path of its group.
 var MenuCatalog = []MenuSeed{
 	{Code: "dashboard", Type: "menu", Path: "/dashboard", Component: "dashboard", LabelKey: "shell.nav_dashboard", Icon: "layout-dashboard", PermissionCode: "dashboard.read", SortOrder: 10},
 	{Code: "group.runtime", Type: "directory", Path: "/runtime", Component: "Layout", LabelKey: "shell.nav_group_runtime", Icon: "activity", SortOrder: 20},
+	{Code: "group.portal", Type: "directory", Path: "/portal-users", Component: "Layout", LabelKey: "shell.nav_group_portal", Icon: "user-round", SortOrder: 25},
 	{Code: "group.access", Type: "directory", Path: "/access", Component: "Layout", LabelKey: "shell.nav_group_access", Icon: "bot", SortOrder: 30},
 	{Code: "group.models", Type: "directory", Path: "/models", Component: "Layout", LabelKey: "shell.nav_group_models", Icon: "layers", SortOrder: 40},
 	{Code: "group.governance", Type: "directory", Path: "/governance", Component: "Layout", LabelKey: "shell.nav_group_governance", Icon: "users-round", SortOrder: 50},
@@ -107,30 +113,33 @@ var MenuCatalog = []MenuSeed{
 	// Privacy masking's records and settings; the same people as content moderation's see them.
 	{Code: "runtime.privacy-masking", ParentCode: "group.runtime", Type: "menu", Path: "/runtime/privacy-masking", Component: "privacy-masking", LabelKey: "shell.nav_privacy_masking", Icon: "shield-check", PermissionCode: "content_moderation.read", SortOrder: 25},
 	{Code: "runtime.logs", ParentCode: "group.runtime", Type: "menu", Path: "/runtime/logs", Component: "logs", LabelKey: "shell.nav_logs", Icon: "file-text", PermissionCode: "system.logs.read", SortOrder: 30},
-	// Access & credentials (upstream AI + client keys)
+	// Portal & users: everything about the people who use the gateway
+	{Code: "access.end-users", ParentCode: "group.portal", Type: "menu", Path: "/access/end-users", Component: "end-users", LabelKey: "shell.nav_end_users", Icon: "user-round", PermissionCode: "end_users.read", SortOrder: 10},
+	// Stable code kept; quota templates belong with the accounts they are bound to.
+	{Code: "system.api-key-permissions", ParentCode: "group.portal", Type: "menu", Path: "/access/api-key-permissions", Component: "api-key-permissions", LabelKey: "shell.nav_api_key_permissions", Icon: "gauge", PermissionCode: "api_key_profiles.read", SortOrder: 20},
+	// What the portal shows: features per template, service status and notices, access freezes.
+	{Code: "access.portal-settings", ParentCode: "group.portal", Type: "menu", Path: "/access/portal-settings", Component: "portal-settings", LabelKey: "shell.nav_portal_settings", Icon: "layout-grid", PermissionCode: "tenant_settings.read", SortOrder: 30},
+	// Stable code kept for existing menu references; content moderation judges what users send.
+	{Code: ContentModerationMenuCode, ParentCode: "group.portal", Type: "menu", Path: "/access/content-moderation", Component: "content-moderation", LabelKey: "shell.nav_content_moderation", Icon: "shield-alert", PermissionCode: "content_moderation.read", SortOrder: 40},
+	{Code: "access.billing", ParentCode: "group.portal", Type: "menu", Path: "/access/billing", Component: "billing", LabelKey: "shell.nav_billing", Icon: "wallet", PermissionCode: "billing.read", SortOrder: 50},
+	// API Keys page remains routable for user-scoped deep links, but sidebar entry is hidden:
+	// product entry is「门户用户」with multi-key management under each user.
+	{Code: "access.api-keys", ParentCode: "group.portal", Type: "menu", Path: "/access/api-keys", Component: "api-keys", LabelKey: "shell.nav_api_keys", Icon: "sparkles", PermissionCode: "api_keys.read", SortOrder: 60, HideMenu: true},
+	// Upstream access: where requests go
 	{Code: "access.providers", ParentCode: "group.access", Type: "menu", Path: "/access/ai-providers", Component: "providers", LabelKey: "shell.nav_ai_providers", Icon: "bot", PermissionCode: "providers.read", SortOrder: 10},
 	// Stable code kept for role/menu bindings; path lives under /access as AI OAuth accounts.
 	{Code: "system.account-security", ParentCode: "group.access", Type: "menu", Path: "/access/ai-accounts", Component: "account-security", LabelKey: "shell.nav_ai_accounts", Icon: "key-round", PermissionCode: "auth_files.read", SortOrder: 20},
-	// API Keys page remains routable for user-scoped deep links, but sidebar entry is hidden:
-	// product entry is「用户账号」with multi-key management under each user.
-	{Code: "access.api-keys", ParentCode: "group.access", Type: "menu", Path: "/access/api-keys", Component: "api-keys", LabelKey: "shell.nav_api_keys", Icon: "sparkles", PermissionCode: "api_keys.read", SortOrder: 30, HideMenu: true},
-	{Code: "access.end-users", ParentCode: "group.access", Type: "menu", Path: "/access/end-users", Component: "end-users", LabelKey: "shell.nav_end_users", Icon: "user-round", PermissionCode: "end_users.read", SortOrder: 25},
-	{Code: "access.billing", ParentCode: "group.access", Type: "menu", Path: "/access/billing", Component: "billing", LabelKey: "shell.nav_billing", Icon: "wallet", PermissionCode: "tenant_settings.read", SortOrder: 35},
-	// Stable code kept; API Key permission profiles belong with client credentials.
-	{Code: "system.api-key-permissions", ParentCode: "group.access", Type: "menu", Path: "/access/api-key-permissions", Component: "api-key-permissions", LabelKey: "shell.nav_api_key_permissions", Icon: "shield-check", PermissionCode: "api_key_profiles.read", SortOrder: 40},
-	// Stable code kept for existing menu references; content moderation belongs with access credentials.
-	{Code: ContentModerationMenuCode, ParentCode: "group.access", Type: "menu", Path: "/access/content-moderation", Component: "content-moderation", LabelKey: "shell.nav_content_moderation", Icon: "shield-alert", PermissionCode: "content_moderation.read", SortOrder: 45},
-	// Models & routing
-	// Tenant-visible available models (same permission as former System Info model list).
-	{Code: "models.plaza", ParentCode: "group.models", Type: "menu", Path: "/models/plaza", Component: "model-plaza", LabelKey: "shell.nav_model_plaza", Icon: "store", PermissionCode: "system.status.read", SortOrder: 5},
+	{Code: "models.proxies", ParentCode: "group.access", Type: "menu", Path: "/models/proxies", Component: "proxies", LabelKey: "shell.nav_proxies", Icon: "network", PermissionCode: "proxies.read", SortOrder: 30},
+	// Models & routing. The plaza, image and video pages read tenant routes, so
+	// they are bound to tenant permissions: on a platform one no tenant ever saw them.
+	{Code: "models.plaza", ParentCode: "group.models", Type: "menu", Path: "/models/plaza", Component: "model-plaza", LabelKey: "shell.nav_model_plaza", Icon: "store", PermissionCode: "models.read", SortOrder: 5},
 	{Code: "models.catalog", ParentCode: "group.models", Type: "menu", Path: "/models/catalog", Component: "models", LabelKey: "shell.nav_models", Icon: "cpu", PermissionCode: "models.read", SortOrder: 10},
-	{Code: "models.image-generation", ParentCode: "group.models", Type: "menu", Path: "/models/image-generation", Component: "image-generation", LabelKey: "shell.nav_image_generation", Icon: "image", PermissionCode: "system.config.read", SortOrder: 20},
-	{Code: "models.video-generation", ParentCode: "group.models", Type: "menu", Path: "/models/video-generation", Component: "video-generation", LabelKey: "shell.nav_video_generation", Icon: "video", PermissionCode: "system.config.read", SortOrder: 25},
+	{Code: "models.image-generation", ParentCode: "group.models", Type: "menu", Path: "/models/image-generation", Component: "image-generation", LabelKey: "shell.nav_image_generation", Icon: "image", PermissionCode: "image_generation.read", SortOrder: 20},
+	{Code: "models.video-generation", ParentCode: "group.models", Type: "menu", Path: "/models/video-generation", Component: "video-generation", LabelKey: "shell.nav_video_generation", Icon: "video", PermissionCode: "video_generation.read", SortOrder: 25},
 	{Code: "models.channel-groups", ParentCode: "group.models", Type: "menu", Path: "/models/channel-groups", Component: "channel-groups", LabelKey: "shell.nav_channel_groups", Icon: "layers", PermissionCode: "routing.read", SortOrder: 30},
-	{Code: "models.proxies", ParentCode: "group.models", Type: "menu", Path: "/models/proxies", Component: "proxies", LabelKey: "shell.nav_proxies", Icon: "network", PermissionCode: "proxies.read", SortOrder: 40},
-	// Organization
+	// Back office
 	{Code: "governance.tenants", ParentCode: "group.governance", Type: "menu", Path: "/governance/tenants", Component: "tenants", LabelKey: "shell.nav_tenants", Icon: "building-2", PermissionCode: "platform.tenants.read", SortOrder: 10},
-	{Code: "governance.users", ParentCode: "group.governance", Type: "menu", Path: "/governance/users", Component: "users", LabelKey: "shell.nav_users", Icon: "user-round", PermissionCode: "tenant.users.read", SortOrder: 20},
+	{Code: "governance.users", ParentCode: "group.governance", Type: "menu", Path: "/governance/users", Component: "users", LabelKey: "shell.nav_users", Icon: "users-round", PermissionCode: "tenant.users.read", SortOrder: 20},
 	{Code: "governance.roles", ParentCode: "group.governance", Type: "menu", Path: "/governance/roles", Component: "roles", LabelKey: "shell.nav_roles", Icon: "shield-check", PermissionCode: "tenant.roles.read", SortOrder: 30},
 	{Code: "governance.audit", ParentCode: "group.governance", Type: "menu", Path: "/governance/audit-logs", Component: "audit-logs", LabelKey: "shell.nav_audit_logs", Icon: "file-text", PermissionCode: "tenant.audit.read", SortOrder: 40},
 	{Code: "governance.ip-access", ParentCode: "group.governance", Type: "menu", Path: "/governance/ip-access", Component: "ip-access", LabelKey: "shell.nav_ip_access", Icon: "shield-ban", PermissionCode: "platform.ip_access.read", SortOrder: 50},
@@ -146,7 +155,12 @@ var MenuCatalog = []MenuSeed{
 const menuSelectSQL = `SELECT code,parent_code,menu_type,path,component,link_url,label_key,title,icon,permission_code,sort_order,visible,enabled,badge_type,badge_content,hide_menu,system_protected,version FROM menus`
 
 func seedMenus(ctx context.Context, tx *sql.Tx) error {
+	overrides, err := loadMenuOverrides(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("identity: read menu overrides: %w", err)
+	}
 	for _, menu := range MenuCatalog {
+		menu = overrides[menu.Code].apply(menu)
 		var parent any
 		if menu.ParentCode != "" {
 			parent = menu.ParentCode
@@ -333,7 +347,10 @@ func normalizeMenuInput(input MenuInput, create bool) (MenuInput, error) {
 	return input, nil
 }
 
-func (s *Service) validateMenuRelations(ctx context.Context, input MenuInput, existingCode string) error {
+// validateMenuRelations checks the parent and the permission of a menu. A
+// system menu keeps its released path wherever it is moved (see MenuCatalog),
+// so fixedPath exempts it from nesting under its parent's.
+func (s *Service) validateMenuRelations(ctx context.Context, input MenuInput, existingCode string, fixedPath bool) error {
 	if input.ParentCode != "" {
 		if input.ParentCode == input.Code {
 			return fmt.Errorf("%w: parent cannot be self", ErrValidation)
@@ -349,7 +366,7 @@ func (s *Service) validateMenuRelations(ctx context.Context, input MenuInput, ex
 			return fmt.Errorf("%w: invalid parent type", ErrValidation)
 		}
 		// Nested page/embed/link under a directory must use a secondary path under the parent prefix.
-		if parent.Type == "directory" && parent.Path != "" &&
+		if !fixedPath && parent.Type == "directory" && parent.Path != "" &&
 			(input.Type == "menu" || input.Type == "embed" || input.Type == "link") &&
 			input.Path != "" {
 			prefix := strings.TrimRight(parent.Path, "/")
@@ -391,7 +408,7 @@ func (s *Service) CreateMenu(ctx context.Context, actor Principal, input MenuInp
 	if err != nil {
 		return Menu{}, err
 	}
-	if err := s.validateMenuRelations(ctx, input, ""); err != nil {
+	if err := s.validateMenuRelations(ctx, input, "", false); err != nil {
 		return Menu{}, err
 	}
 	var parent any
@@ -445,12 +462,13 @@ func (s *Service) UpdateMenu(ctx context.Context, actor Principal, code string, 
 	if existing.SystemProtected {
 		// keep seed identity stable; allow display/order/meta edits only for protected
 		input.Type = existing.Type
-		if input.Path == "" {
-			input.Path = existing.Path
+		// The page behind a system menu is part of the panel: at another path or
+		// with another component it is a page that does not exist.
+		if (input.Path != "" && input.Path != existing.Path) || (input.Component != "" && input.Component != existing.Component) {
+			return Menu{}, fmt.Errorf("%w: path and component of a system menu cannot be changed", ErrValidation)
 		}
-		if input.Component == "" {
-			input.Component = existing.Component
-		}
+		input.Path = existing.Path
+		input.Component = existing.Component
 		if input.PermissionCode == "" {
 			input.PermissionCode = existing.PermissionCode
 		}
@@ -458,7 +476,7 @@ func (s *Service) UpdateMenu(ctx context.Context, actor Principal, code string, 
 			input.ParentCode = existing.ParentCode
 		}
 	}
-	if err := s.validateMenuRelations(ctx, input, code); err != nil {
+	if err := s.validateMenuRelations(ctx, input, code, existing.SystemProtected); err != nil {
 		return Menu{}, err
 	}
 	var parent any
@@ -473,11 +491,11 @@ func (s *Service) UpdateMenu(ctx context.Context, actor Principal, code string, 
 		UPDATE menus SET
 		  parent_code=?, menu_type=?, path=?, component=?, link_url=?, label_key=?, title=?, icon=?,
 		  permission_code=?, sort_order=?, visible=?, enabled=?, badge_type=?, badge_content=?, hide_menu=?,
-		  updated_at=now(), version=version+1
+		  overrides=?, updated_at=now(), version=version+1
 		WHERE code=? AND version=?
 	`, parent, input.Type, input.Path, input.Component, input.LinkURL, input.LabelKey, input.Title, input.Icon,
 		permission, input.SortOrder, input.Visible, input.Enabled, input.BadgeType, input.BadgeContent, input.HideMenu,
-		code, input.Version)
+		menuOverridesFor(input).encode(), code, input.Version)
 	if err != nil {
 		return Menu{}, err
 	}

@@ -139,7 +139,8 @@ func TestPostgresIdentityLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(systemRoles) != 1 || systemRoles[0].ID != SystemRoleID || systemRoles[0].Name != "Administrator" || !systemRoles[0].SystemProtected {
+	// The administrator role plus the ready-made ones every tenant gets.
+	if len(systemRoles) != 1+len(BuiltinTenantRoles) || systemRoles[0].ID != SystemRoleID || systemRoles[0].Name != "Administrator" || !systemRoles[0].SystemProtected {
 		t.Fatalf("system roles=%+v", systemRoles)
 	}
 	login, err := service.Login(ctx, "admin", "Bootstrap-Password-123!", false, "test")

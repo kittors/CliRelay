@@ -19,7 +19,7 @@ func ampSettingsService(h *Handler) *ampsettings.Service {
 
 // GetAmpCode returns the complete ampcode configuration.
 func (h *Handler) GetAmpCode(c *gin.Context) {
-	h.jsonWithLiveVersion(c, runtimeconfig.RuntimeSettingAmpCode, gin.H{"ampcode": ampSettingsService(h).Snapshot()})
+	h.jsonWithLiveVersion(c, runtimeconfig.RuntimeSettingAmpCode, gin.H{"ampcode": providerListFor(c, ampSettingsService(h).Snapshot())})
 }
 
 // GetAmpUpstreamURL returns the ampcode upstream URL.
@@ -57,7 +57,11 @@ func (h *Handler) DeleteAmpUpstreamURL(c *gin.Context) {
 
 // GetAmpUpstreamAPIKey returns the ampcode upstream API key.
 func (h *Handler) GetAmpUpstreamAPIKey(c *gin.Context) {
-	h.jsonWithLiveVersion(c, runtimeconfig.RuntimeSettingAmpCode, gin.H{"upstream-api-key": ampSettingsService(h).UpstreamAPIKey()})
+	key := ampSettingsService(h).UpstreamAPIKey()
+	if redactsFor(c, "providers.write") {
+		key = maskKey(key)
+	}
+	h.jsonWithLiveVersion(c, runtimeconfig.RuntimeSettingAmpCode, gin.H{"upstream-api-key": key})
 }
 
 // PutAmpUpstreamAPIKey updates the ampcode upstream API key.
@@ -138,7 +142,7 @@ func (h *Handler) PutAmpForceModelMappings(c *gin.Context) {
 
 // GetAmpUpstreamAPIKeys returns the ampcode upstream API keys mapping.
 func (h *Handler) GetAmpUpstreamAPIKeys(c *gin.Context) {
-	h.jsonWithLiveVersion(c, runtimeconfig.RuntimeSettingAmpCode, gin.H{"upstream-api-keys": ampSettingsService(h).UpstreamAPIKeys()})
+	h.jsonWithLiveVersion(c, runtimeconfig.RuntimeSettingAmpCode, gin.H{"upstream-api-keys": providerListFor(c, ampSettingsService(h).UpstreamAPIKeys())})
 }
 
 // PutAmpUpstreamAPIKeys replaces all ampcode upstream API keys mappings.

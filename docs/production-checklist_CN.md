@@ -7,7 +7,7 @@
 - 将上游提供商凭据与下游网关 API Key 分开管理。每个人或集成使用独立网关 Key，仅授予所需模型、渠道、租户权限与额度。
 - 保持 `allow-unauthenticated: false`。公开地址前，先确认不带 Key 的客户端 API 请求会被拒绝。
 - 安装时生成的密钥也是真实凭据。对于曾被共享、写入示例或泄露的 Key，应新建替代 Key、更新并验证客户端，再撤销旧 Key 并确认旧值已被拒绝；怀疑泄露时应立即撤销。
-- 仅公开实际需要的客户端路径，例如 `/v1/*` 或 `/v1beta/*`。将 `/manage`、`/management.html` 和 `/v0/management/*` 限制在 VPN、内网或反向代理 IP 白名单内。看到登录页不等于后端管理 API 已受到保护。
+- 仅公开实际需要的客户端路径，例如 `/v1/*` 或 `/v1beta/*`。后台接口 `/v0/auth/*` 和 `/v0/management/*` 限制在 VPN、内网或反向代理 IP 白名单内，但要放行 `/v0/management/public/*`。`/manage`、`/v0/portal/*` 也被用户门户和 Key 查询页使用，有外部使用者时不能拦；没有的话可以一起限制。做法见[反向代理与 HTTPS](https://kittors.github.io/CliRelay/deploy/reverse-proxy)。看到登录页不等于后端管理 API 已受到保护。
 - 从外部连接不带凭据请求敏感管理端点，确认不能读到配置或认证文件。网络限制之外，后端仍须校验管理权限。
 - `trusted-proxies` 只填写自己管理的代理，并由代理覆盖客户端伪造的转发头。信任代理不等于允许远程管理，`remote-management.allow-remote` 是独立策略。TCP 转发在 HTTP 层可能与本机访问无法区分，仍须保留网络边界。
 

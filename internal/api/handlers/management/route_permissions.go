@@ -110,6 +110,8 @@ func permissionForManagementRequest(method, path string) string {
 		return "tenant.users.create"
 	// Key sub-resources under end-users use api_keys.* so legacy key-admin roles
 	// keep working after the sidebar moves to 用户账号.
+	case !write && strings.HasPrefix(relative, "/end-users/") && strings.Contains(relative, "/api-keys/") && strings.HasSuffix(relative, "/secret"):
+		return "api_keys.reveal"
 	case strings.HasPrefix(relative, "/end-users/") && strings.Contains(relative, "/api-keys"):
 		if write {
 			return "api_keys.write"
@@ -224,6 +226,10 @@ func permissionForManagementRequest(method, path string) string {
 		return "auth_files.read"
 	case isOAuthManagementRoute(relative):
 		return "auth_files.oauth"
+	// The file is the credential itself, so seeing the account list is not
+	// enough to take it away.
+	case strings.HasPrefix(relative, "/auth-files/download"):
+		return "auth_files.export"
 	case strings.HasPrefix(relative, "/auth-files"), relative == "/vertex/import":
 		if write {
 			return "auth_files.write"
@@ -366,9 +372,9 @@ func permissionForManagementRequest(method, path string) string {
 	// Portal billing configuration, plans, target bindings and payment orders are tenant-scoped.
 	case relative == "/billing" || strings.HasPrefix(relative, "/billing/"):
 		if write {
-			return "tenant_settings.write"
+			return "billing.write"
 		}
-		return "tenant_settings.read"
+		return "billing.read"
 	case isProviderKey && isProviderKeyUsage && method == http.MethodPost:
 		return "providers.test"
 	case isProviderKey, strings.HasPrefix(relative, "/openai-compatibility"):

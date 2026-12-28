@@ -415,14 +415,15 @@ func TestEnrichChannelFilterOptionsCollapsesXaiOAuthAliases(t *testing.T) {
 	// codex same-email must remain a separate option.
 	codexIndex := "a9757e6dce652490"
 	options := []usage.ChannelFilterOption{
-		{Value: orphanIndex, Label: label, AuthIndex: orphanIndex},
-		{Value: liveIndex, Label: label, AuthIndex: liveIndex},
+		{Value: orphanIndex, Label: label, AuthIndex: orphanIndex, Total: usage.FacetTotal{Requests: 2, Cost: 1.5}},
+		{Value: liveIndex, Label: label, AuthIndex: liveIndex, Total: usage.FacetTotal{Requests: 3, Cost: 4}},
 		{
 			Value:     codexIndex,
 			Label:     "yuan364299311@gmail.com",
 			AuthIndex: codexIndex,
 			Provider:  "codex",
 			AuthType:  "oauth",
+			Total:     usage.FacetTotal{Requests: 7, Cost: 9},
 		},
 	}
 	authIndexChannelMap[codexIndex] = "yuan364299311@gmail.com"
@@ -464,6 +465,11 @@ func TestEnrichChannelFilterOptionsCollapsesXaiOAuthAliases(t *testing.T) {
 	}
 	if codex == nil {
 		t.Fatalf("codex option was dropped: %#v", got)
+	}
+	// Options merged into one stand for the requests of all of them.
+	totals := channelTotalsFromOptions(got)
+	if totals[liveIndex] != (usage.FacetTotal{Requests: 5, Cost: 5.5}) || totals[codexIndex] != (usage.FacetTotal{Requests: 7, Cost: 9}) {
+		t.Fatalf("channel totals = %#v, want both asher rows summed and codex untouched", totals)
 	}
 }
 

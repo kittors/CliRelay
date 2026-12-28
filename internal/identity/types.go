@@ -63,7 +63,20 @@ type Principal struct {
 	PlatformAdmin    bool            `json:"platform_admin"`
 	SessionID        string          `json:"session_id,omitempty"`
 	SessionExpiresAt *time.Time      `json:"session_expires_at,omitempty"`
+	// PermissionVersion tells the panel which permission catalog this backend
+	// enforces. The panel updates itself from the latest release, so it also
+	// runs against older backends, which do not send this field; there it falls
+	// back to the permissions that covered the same routes. See PermissionVersion.
+	PermissionVersion int `json:"permission_version"`
 }
+
+// PermissionVersion is raised when routes move to a permission that did not
+// exist before.
+//
+//	2: auth_files.export, api_keys.reveal, billing.read and billing.write; the
+//	   account settings are readable without the credential at
+//	   GET /auth-files/settings; the built-in tenant roles exist.
+const PermissionVersion = 2
 
 func (p Principal) Has(permission string) bool {
 	return p.PlatformAdmin || p.Permissions[permission]

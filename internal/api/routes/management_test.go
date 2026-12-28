@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 448; got != want {
+	if got, want := len(routes), 449; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -188,6 +188,14 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodPost, "/v0/management/usage/import", "system.config.write"},
 		{http.MethodPost, "/v0/management/usage/auth-file-quota-snapshot", "auth_files.write"},
 		{http.MethodPost, "/v0/management/auth-files/reset-credit", "auth_files.write"},
+		// The credential itself is not part of seeing the account list, and a key
+		// in plain text is not part of seeing the key list.
+		{http.MethodGet, "/v0/management/auth-files", "auth_files.read"},
+		{http.MethodGet, "/v0/management/auth-files/settings", "auth_files.read"},
+		{http.MethodGet, "/v0/management/auth-files/download", "auth_files.export"},
+		{http.MethodGet, "/v0/management/end-users/u-1/api-keys", "api_keys.read"},
+		{http.MethodGet, "/v0/management/end-users/u-1/api-keys/k-1/secret", "api_keys.reveal"},
+		{http.MethodPatch, "/v0/management/end-users/u-1/api-keys/secret", "api_keys.write"},
 		{http.MethodGet, "/v0/management/ai-accounts/status", "auth_files.read"},
 		{http.MethodPost, "/v0/management/ai-accounts/status-refresh", "auth_files.write"},
 		{http.MethodGet, "/v0/management/ai-accounts/status-refresh/job-1", "auth_files.read"},
@@ -200,23 +208,23 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodPut, "/v0/management/alerts/settings", "tenant_settings.write"},
 		{http.MethodPost, "/v0/management/alerts/test", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/alerts/events", "tenant_settings.read"},
-		{http.MethodGet, "/v0/management/billing/settings", "tenant_settings.read"},
-		{http.MethodPut, "/v0/management/billing/settings", "tenant_settings.write"},
-		{http.MethodPost, "/v0/management/billing/settings/test", "tenant_settings.write"},
-		{http.MethodGet, "/v0/management/billing/plans", "tenant_settings.read"},
-		{http.MethodPost, "/v0/management/billing/plans", "tenant_settings.write"},
-		{http.MethodPatch, "/v0/management/billing/plans/plan-1", "tenant_settings.write"},
-		{http.MethodDelete, "/v0/management/billing/plans/plan-1", "tenant_settings.write"},
-		{http.MethodGet, "/v0/management/billing/bindings", "tenant_settings.read"},
-		{http.MethodGet, "/v0/management/billing/targets", "tenant_settings.read"},
-		{http.MethodPut, "/v0/management/billing/bindings", "tenant_settings.write"},
-		{http.MethodPost, "/v0/management/billing/bindings/b-1/rotate-code", "tenant_settings.write"},
-		{http.MethodDelete, "/v0/management/billing/bindings/b-1", "tenant_settings.write"},
-		{http.MethodPatch, "/v0/management/billing/entitlements", "tenant_settings.write"},
-		{http.MethodGet, "/v0/management/billing/orders", "tenant_settings.read"},
-		{http.MethodPost, "/v0/management/billing/orders/CP123/sync", "tenant_settings.write"},
-		{http.MethodPost, "/v0/management/billing/orders/CP123/fulfill", "tenant_settings.write"},
-		{http.MethodPost, "/v0/management/billing/orders/manual", "tenant_settings.write"},
+		{http.MethodGet, "/v0/management/billing/settings", "billing.read"},
+		{http.MethodPut, "/v0/management/billing/settings", "billing.write"},
+		{http.MethodPost, "/v0/management/billing/settings/test", "billing.write"},
+		{http.MethodGet, "/v0/management/billing/plans", "billing.read"},
+		{http.MethodPost, "/v0/management/billing/plans", "billing.write"},
+		{http.MethodPatch, "/v0/management/billing/plans/plan-1", "billing.write"},
+		{http.MethodDelete, "/v0/management/billing/plans/plan-1", "billing.write"},
+		{http.MethodGet, "/v0/management/billing/bindings", "billing.read"},
+		{http.MethodGet, "/v0/management/billing/targets", "billing.read"},
+		{http.MethodPut, "/v0/management/billing/bindings", "billing.write"},
+		{http.MethodPost, "/v0/management/billing/bindings/b-1/rotate-code", "billing.write"},
+		{http.MethodDelete, "/v0/management/billing/bindings/b-1", "billing.write"},
+		{http.MethodPatch, "/v0/management/billing/entitlements", "billing.write"},
+		{http.MethodGet, "/v0/management/billing/orders", "billing.read"},
+		{http.MethodPost, "/v0/management/billing/orders/CP123/sync", "billing.write"},
+		{http.MethodPost, "/v0/management/billing/orders/CP123/fulfill", "billing.write"},
+		{http.MethodPost, "/v0/management/billing/orders/manual", "billing.write"},
 		{http.MethodGet, "/v0/management/cluster", "system.status.read"},
 		{http.MethodPost, "/v0/management/payload-rules/dry-run", "system.config.write"},
 		// /metrics exposes every tenant's traffic: platform operators only.
@@ -279,8 +287,8 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodPost, "/v0/management/proxy-pool/check/adopt", "proxies.write"},
 		{http.MethodPatch, "/v0/management/proxy-pool/us-oauth", "proxies.write"},
 		{http.MethodPatch, "/v0/management/proxy-pool/model-us", "proxies.write"},
-		{http.MethodDelete, "/v0/management/billing/plans/oauth-1", "tenant_settings.write"},
-		{http.MethodDelete, "/v0/management/billing/plans/model-pro", "tenant_settings.write"},
+		{http.MethodDelete, "/v0/management/billing/plans/oauth-1", "billing.write"},
+		{http.MethodDelete, "/v0/management/billing/plans/model-pro", "billing.write"},
 		{http.MethodDelete, "/v0/management/content-moderation/profiles/oauth-1", "content_moderation.write"},
 		{http.MethodGet, "/v0/management/force-model-prefix", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/force-model-prefix", "tenant_settings.write"},
@@ -508,6 +516,7 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/auth-files",
 		"GET /v0/management/auth-files/download",
 		"GET /v0/management/auth-files/models",
+		"GET /v0/management/auth-files/settings",
 		"GET /v0/management/auth-files/warmup/policies",
 		"GET /v0/management/auth-files/warmup/targets",
 		"GET /v0/management/auth-group-model-owner-mappings",

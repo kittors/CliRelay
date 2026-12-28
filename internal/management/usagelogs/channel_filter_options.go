@@ -51,3 +51,13 @@ func channelFacetIdentitiesByAuthIndex(
 	}
 	return identitiesByIndex
 }
+
+// channelTotalsFromOptions keys the totals by the value each option ended up
+// with, which is what the panel sends back to select it.
+func channelTotalsFromOptions(options []usage.ChannelFilterOption) map[string]usage.FacetTotal {
+	totals := make(map[string]usage.FacetTotal, len(options))
+	for _, option := range options {
+		totals[option.Value] = option.Total
+	}
+	return totals
+}

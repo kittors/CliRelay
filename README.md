@@ -27,7 +27,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="#documentation">Docs</a> ·
+  <a href="https://kittors.github.io/CliRelay/en/">Docs</a> ·
   <a href="https://github.com/kittors/codeProxy">Control panel</a> ·
   <a href="https://github.com/kittors/CliRelay/releases">Releases</a> ·
   <a href="https://github.com/kittors/CliRelay/issues">Report a bug</a>
@@ -62,7 +62,7 @@
 
 CliRelay turns AI CLI subscriptions, OAuth credentials, provider API keys and OpenAI-compatible upstreams into **one managed API layer**. Clients talk to a single endpoint using the OpenAI, Anthropic or Gemini protocol; CliRelay authenticates them with its own client keys, picks a healthy upstream account, translates the request when needed, and records what happened.
 
-It is built to be **run by a team**. Tenants keep their accounts, keys and data apart; users get roles with fine-grained permissions; every security-sensitive change lands in an audit log; and portal accounts give end users a page of their own, where they manage several API keys and see what is left without asking an admin.
+It is built to be **run by a team**. Tenants keep their accounts, keys and data apart; admin members get roles with fine-grained permissions; every security-sensitive change lands in an audit log; and portal users get a page of their own, where they manage several API keys and see what is left without asking an admin.
 
 PostgreSQL 15+ is the source of truth for runtime data. Redis 7+ holds caches, locks, rate limits, queues and other rebuildable state.
 
@@ -74,10 +74,10 @@ PostgreSQL 15+ is the source of truth for runtime data. Redis 7+ holds caches, l
 | 🧭 **Routing that survives bad days** | Channel groups and custom paths decide where traffic may go. Accounts are picked by weight, by load, one after another, or by whose quota renews first, with sessions pinned if you like. Cooldowns, failover and first-token timeouts move a request off a failing account; virtual models move it on to another model. |
 | 📈 **See everything** | A monitor center with a health score, live traffic, the requests in flight, P50–P99 latency and time to first token, failure analysis and a portal user → model → channel traffic flow, how much quota each AI account used in every reset period, plus a searchable log of every request with its client, tokens, latency, cost and retries. Prometheus can scrape `/metrics` once you turn it on. |
 | 🔔 **Hear about it first** | Webhook, Feishu and Telegram alerts when an account nears its quota or keeps failing, a key nears its spending limit, an egress proxy trips, or unused quota is about to reset. |
-| 💳 **Control spend** | Client keys grouped under portal accounts, reusable permission templates, limits on cost, requests and tokens per 5 hours, day, week, month or in total, per-model limits, RPM, TPM and concurrency, per-model pricing, and optional self-service plans and top-ups paid with WeChat Pay or Alipay. |
+| 💳 **Control spend** | Client keys grouped under portal users, reusable quota templates, limits on cost, requests and tokens per 5 hours, day, week, month or in total, per-model limits, RPM, TPM and concurrency, per-model pricing, and optional self-service plans and top-ups paid with WeChat Pay or Alipay. |
 | 🙋 **A page for your users** | A portal that shows what is left, where it went and whether the service is working, on a computer or a phone. Anyone holding a key can check it without signing in. |
 | 🛡️ **Mind what leaves** | Privacy masking swaps keys, tokens, passwords and personal data for placeholders on the way out and restores them in the reply. Sensitive-word rules, IP access rules with automatic bans, and loop protection guard the rest. |
-| 🏛️ **Built for teams** | Tenants, users, roles, `resource.action` permissions, a curated menu per tenant and an audit trail for security-sensitive changes. |
+| 🏛️ **Built for teams** | Tenants, admin members, ready-made roles for operations, channels, finance and read-only access, custom roles down to `resource.action`, and an audit trail for security-sensitive changes. The menu follows each member's permissions. |
 | 🖥️ **Operate from the browser** | A `/manage` control panel to add accounts with guided sign-in or credential import, edit config visually, manage models and pricing, and check for updates, in English, Simplified Chinese and Russian. |
 | 🌐 **Grow past one machine** | Several nodes can share one PostgreSQL, take over from each other and roll out updates one at a time. |
 
@@ -93,7 +93,7 @@ flowchart LR
     end
 
     subgraph relay["CliRelay :8317"]
-        auth["Client key<br/>portal account · permission template"]
+        auth["Client key<br/>portal user · quota template"]
         quota["Quotas & rate limits<br/>sensitive words"]
         route["Channel group routing<br/>scheduling · cooldown · failover"]
         exec["Provider executors<br/>privacy masking · protocol translation"]
@@ -112,7 +112,7 @@ flowchart LR
     relay -. "cache, locks, limits" .-> rd[("Redis")]
 ```
 
-1. **Authenticate.** A client key resolves to its portal account and permission template, which decide the allowed channel groups, models and quotas.
+1. **Authenticate.** A client key resolves to its portal user and quota template, which decide the allowed channel groups, models and quotas.
 2. **Admit.** Cost, request and token limits for every window, RPM, TPM and concurrency are checked before anything reaches an upstream, for HTTP and for each Responses WebSocket turn alike. Sensitive words are checked here too, where they are set.
 3. **Route.** The request goes to a healthy channel (an AI account or a provider key) inside the allowed groups, following the group's scheduling; failures cool the channel down and fail over to the next one, and then to the next member when the client asked for a virtual model.
 4. **Translate and record.** The executor speaks the upstream's protocol and streams the answer back. Where masking is on, private values leave as placeholders and are restored in the reply. It then writes a request log row and usage rollups that power the dashboards.
@@ -162,7 +162,7 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 
 </details>
 
-### Access and credentials
+### Upstream access and portal users
 
 | Add an AI account | Import credentials you already hold |
 | :-- | :-- |
@@ -172,19 +172,19 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 | :-- | :-- |
 | <img src="docs/images/readme-showcase/ai-accounts.png" width="100%" alt="AI account cards with plan badges, success rate and quota windows" /> | <img src="docs/images/readme-showcase/ai-providers.png" width="100%" alt="Provider key cards grouped by upstream type" /> |
 
-| Portal accounts | Portal account permissions |
+| Portal users | Quota templates |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/portal-accounts.png" width="100%" alt="Portal accounts with keys, permission profile, quota and spend" /> | <img src="docs/images/readme-showcase/portal-account-permissions.png" width="100%" alt="Reusable permission profiles with channel groups, quotas and system prompts" /> |
+| <img src="docs/images/readme-showcase/portal-accounts.png" width="100%" alt="Portal users with keys, quota template, quota and spend" /> | <img src="docs/images/readme-showcase/portal-account-permissions.png" width="100%" alt="Reusable quota templates with channel groups, quotas and system prompts" /> |
 
 | Content moderation | Alerts |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/content-moderation.png" width="100%" alt="Sensitive words of the platform, a tenant, its keys and its portal accounts" /> | <img src="docs/images/readme-showcase/alerts.png" width="100%" alt="Alert rules for egress, quota, failures and spending" /> |
+| <img src="docs/images/readme-showcase/content-moderation.png" width="100%" alt="Sensitive words of the platform, a tenant, its keys and its portal users" /> | <img src="docs/images/readme-showcase/alerts.png" width="100%" alt="Alert rules for egress, quota, failures and spending" /> |
 
 - **Add AI account** groups every way in by what you will do (sign in with a browser, enter a device code, or import a credential) and walks through the steps that provider actually has, including which address to copy back and why the landing page does not load.
 - **Credential import** turns a held credential (Claude session key, Codex or Antigravity refresh token, Grok SSO cookie) into an account. It explains where to find each one and what handing it over means, accepts many at once, and retries failed rows on their own.
 - **AI accounts** show each OAuth account with its plan, quota windows, success rate and subscription expiry; **AI providers** hold API-key upstreams with base URL, headers, proxy binding and per-key model lists.
-- **Portal accounts** own one or more client keys and share a quota; **permission templates** bundle channel groups, models, limits, per-model rules and an optional system prompt, so a new user is set up in one pick and every bound account follows later changes.
-- **Content moderation** checks requests against sensitive words and regular expressions, in order: platform, tenant (with per-key changes), then the portal account's own list. A later set can add hits but never switch off an earlier one. Moderation profiles can also call a moderation model, and can be tested against sample text first.
+- **Portal users** own one or more client keys that share a quota; **quota templates** bundle channel groups, models, limits, per-model rules and an optional system prompt, so a new user is set up in one pick and everyone on the template follows later changes.
+- **Content moderation** checks requests against sensitive words and regular expressions, in order: platform, tenant (with per-key changes), then the portal user's own list. A later set can add hits but never switch off an earlier one. Moderation profiles can also call a moderation model, and can be tested against sample text first.
 - **Alerts** (under *System Settings*) go to a webhook, Feishu or Telegram, with a cooldown between repeats and one threshold per rule.
 
 ### Models and routing
@@ -204,18 +204,18 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 - **Image and video models** can be tried from the panel; clients reach them at `/v1/images/generations`, `/v1/images/edits` and `/v1/videos/generations`.
 - **Outbound proxies** are defined once and bound to the accounts or provider keys that need a fixed egress IP. When a proxy stops working, a breaker answers its requests at once instead of letting them hang, and probes it until it recovers.
 
-### Organization
+### Admin and tenants
 
-| Tenants | Users |
+| Tenants | Admin members |
 | :-- | :-- |
-| <img src="docs/images/readme-showcase/tenants.png" width="100%" alt="Tenant list with status, expiry and version" /> | <img src="docs/images/readme-showcase/users.png" width="100%" alt="Users inside the effective tenant with roles and last sign-in" /> |
+| <img src="docs/images/readme-showcase/tenants.png" width="100%" alt="Tenant list with status, expiry and version" /> | <img src="docs/images/readme-showcase/users.png" width="100%" alt="Admin members of the effective tenant with roles and last sign-in" /> |
 
-| Roles and permissions | Audit logs |
+| Admin roles | Audit logs |
 | :-- | :-- |
 | <img src="docs/images/readme-showcase/roles-permissions.png" width="100%" alt="Built-in and custom roles with permission counts" /> | <img src="docs/images/readme-showcase/audit-logs.png" width="100%" alt="Audit trail of security-sensitive changes with actor, action and result" /> |
 
 - **Tenants** carry their own accounts, keys, routing and data, with a lease period; administrators switch the effective tenant from the header.
-- **Roles** grant `resource.action` permissions such as `providers.test` or `models.write`, which decide the pages, buttons and API calls each user gets.
+- **Admin roles** decide the pages, buttons and API calls each member gets. Ready-made ones cover user operations, channels, finance and read-only access; or pick permissions such as `providers.test` and `models.write` yourself. See [admin members and roles](https://kittors.github.io/CliRelay/en/admin/roles).
 - **Audit logs** record who changed what, from where, and whether it succeeded.
 - **IP access control** allows or blocks addresses and can ban a source after repeated failed sign-ins or bad keys.
 
@@ -231,7 +231,7 @@ The control panel ([kittors/codeProxy](https://github.com/kittors/codeProxy)) is
 
 - **Config** edits the running configuration through grouped forms with inline validation, or as YAML in the source editor; a recommended low-resource profile tunes small hosts in one click.
 - **System info** shows the API and management endpoints, backend and panel versions, and checks for updates.
-- **Menu management** curates which entries a tenant sees and which permission each requires.
+- **Menu management** sets the order, names and visibility of the menu for the whole installation, and which permission each entry requires.
 
 ## A page for your users
 
@@ -239,8 +239,8 @@ People who only use the gateway never need the control panel. CliRelay serves th
 
 | Page | Address | Sign-in |
 | :-- | :-- | :-- |
-| **User portal** | `http://your-host:8317/manage/apikey-lookup` | Portal account (username and password) |
-| **Key usage** | `http://your-host:8317/manage/apikey-usage` | None, the API key is enough |
+| **User portal** | `http://your-host:8317/manage/portal` | Username and password of the portal user |
+| **Key usage** | `http://your-host:8317/manage/key` | None, the API key is enough |
 
 <p align="center">
   <img src="docs/images/readme-showcase/portal-home.png" width="100%" alt="User portal home: remaining quota shown as a water tank next to the service status board" />
@@ -255,22 +255,22 @@ People who only use the gateway never need the control panel. CliRelay serves th
 | <img src="docs/images/readme-showcase/portal-billing.png" width="100%" alt="Portal billing page with plans and payment methods" /> | <img src="docs/images/readme-showcase/portal-mobile.png" width="100%" alt="The portal on three phones: pulling down to refresh, the request list, and the side sheet with accounts, language and theme" /> |
 
 - **What is left** in each quota window, when it resets, and whether it lasts at the current pace.
-- **Whether the service is working**, per upstream and over the last 24 hours, with an optional notice from you. The board names no account and no channel. It is off by default; turn it on with *Portal Accounts → Portal status and notice*.
+- **Whether the service is working**, per upstream and over the last 24 hours, with an optional notice from you. The board names no account and no channel. It is off by default; turn it on under *Portal Settings*.
 - **Codex quota resets**: when the account pool last got its quota back ahead of schedule, and when the next refill is due.
 - **How the account pool refills**, once you allow it: how much of the weekly quota went each day, when it was reset, and what comes back over the next seven days, per upstream. Shares only.
 - **Every request** with its tokens, time to first token, cost and retries.
 - **Keys they manage themselves**: create, limit, rotate and disable. Many keys can be stacked on one ring and leafed through.
 - **A phone layout of its own**: the page keeps itself up to date and refreshes on a pull; accounts, language and theme sit in a side sheet behind the avatar.
-- **You decide what they see.** *Portal Accounts → Portal features* switches the status board, quota resets, reset periods of the account pools, key management, privacy masking and billing on or off per permission profile; sensitive words are granted per account. Billing collects WeChat Pay and Alipay payments through XunhuPay.
+- **You decide what they see.** *Portal Settings* switches the status board, quota resets, reset periods of the account pools, key management, privacy masking and billing on or off per quota template; sensitive words are granted per user. Billing collects WeChat Pay and Alipay payments through XunhuPay.
 
-To let someone in, create an account under *Portal Accounts → New user* and share the address, username and password.
+To let someone in, create them under *Portal Users → New user*. The panel then shows a ready-made invitation with the address, username and password to copy and send. The [portal guide](https://kittors.github.io/CliRelay/en/use/portal) is written for them.
 
 ## Supported providers
 
 | Provider / channel | How it connects | Notes |
 | :-- | :-- | :-- |
 | Anthropic Claude | OAuth (browser or code page), session-key import, API key | Claude Code and Claude-compatible clients; Messages and Responses entrypoints |
-| OpenAI Codex | OAuth, refresh-token import, API key | Responses over HTTP and WebSocket, image generation, and a [model catalog endpoint](docs/codex-model-catalog_CN.md) for Codex CLI and Desktop |
+| OpenAI Codex | OAuth, refresh-token import, API key | Responses over HTTP and WebSocket, image generation, and a [model catalog endpoint](https://kittors.github.io/CliRelay/en/reference/codex-model-catalog) for Codex CLI and Desktop |
 | Google Gemini | OAuth (Gemini CLI), API key | Gemini CLI and AI Studio style flows |
 | Antigravity | OAuth, refresh-token import | Gemini and Claude model families, quota warmup |
 | Vertex AI | Service-account JSON, API key | Custom base URL, headers, aliases and exclusions |
@@ -311,7 +311,7 @@ On the first start, the `clirelay-init` service creates `.env` and `config.yaml`
 Then, in the control panel:
 
 1. **Add an upstream.** *AI Accounts → Add AI account* to sign in with a subscription or import a credential, or *AI Providers* for an API key.
-2. **Create a client key.** *Portal Accounts → New user*; each portal account holds one or more keys. A fresh install ships with no client key and rejects client requests until you create one; the `your-api-key-*` values in `config.example.yaml` are placeholders that are always rejected.
+2. **Create a client key.** *Portal Users → New user*; each portal user holds one or more keys. A fresh install ships with no client key and rejects client requests until you create one; the `your-api-key-*` values in `config.example.yaml` are placeholders that are always rejected.
 3. **Point your tools at CliRelay.** See below.
 
 > [!NOTE]
@@ -377,7 +377,7 @@ Unless noted, these can be changed on the panel's **Config** page or in `config.
 | `cors-allow-origins` | Browser and extension origins allowed to call the API. |
 
 > [!IMPORTANT]
-> Routing, the proxy pool, client keys and permission templates live in the database. The first start imports them from `config.yaml` and removes them from the file; edit them in the panel from then on.
+> Routing, the proxy pool, client keys and quota templates live in the database. The first start imports them from `config.yaml` and removes them from the file; edit them in the panel from then on.
 
 ```yaml
 # Keep full bodies for 7 days, capped at 2 GB
@@ -398,9 +398,9 @@ Config and credential storage can also live in PostgreSQL, Git or an S3-compatib
 
 | Setup | When to use it | Guide |
 | :-- | :-- | :-- |
-| Single node, Docker Compose | Personal use, small teams, NAS | [Quick start](#quick-start) · [Production checklist](docs/production-checklist.md) |
-| Behind nginx or another reverse proxy | Public HTTPS, custom domain | [Reverse proxy (Chinese)](docs/reverse-proxy_CN.md) |
-| Several nodes sharing one PostgreSQL | Spreading traffic, automatic failover, rolling deploys | [Multi-instance deployment](docs/multi-instance-deployment.md) · [Node bootstrap (Chinese)](docs/multi-instance-node-bootstrap_CN.md) |
+| Single node, Docker Compose | Personal use, small teams, NAS | [Quick start](#quick-start) · [Production checklist](https://kittors.github.io/CliRelay/en/deploy/production-checklist) |
+| Behind nginx or another reverse proxy | Public HTTPS, custom domain | [Reverse proxy and HTTPS](https://kittors.github.io/CliRelay/en/deploy/reverse-proxy) |
+| Several nodes sharing one PostgreSQL | Spreading traffic, automatic failover, rolling deploys | [Multi-instance deployment](https://kittors.github.io/CliRelay/en/deploy/multi-instance) · [Node bootstrap (Chinese)](docs/multi-instance-node-bootstrap_CN.md) |
 
 Online updates run through the updater sidecar: the panel shows the target version, each stage as it happens, and the result, and reconnects on its own if the API restarts during the update.
 
@@ -414,7 +414,7 @@ CliRelay/
 ├── internal/runtime/         # Executors per provider, scheduling, cooldown
 ├── internal/translator/      # OpenAI ⇄ Anthropic ⇄ Gemini ⇄ Responses translation
 ├── internal/identity/        # Tenants, users, roles, permissions, menus, audit logs
-├── internal/enduser/         # Portal accounts, their keys and permission templates
+├── internal/enduser/         # Portal users, their keys and quota templates
 ├── internal/contentmoderation/ # Sensitive words, moderation profiles, privacy masking
 ├── internal/alerting/        # Alert rules and delivery
 ├── internal/cluster/         # Node membership, leader election, shared state
@@ -437,15 +437,21 @@ CliRelay/
 
 ## Documentation
 
-| Document | Description |
+The full documentation is at **[kittors.github.io/CliRelay](https://kittors.github.io/CliRelay/en/)**, searchable and also in [Chinese](https://kittors.github.io/CliRelay/).
+
+| You want to | Read |
 | :-- | :-- |
-| [Production checklist](docs/production-checklist.md) | Shared gateways and NAS installations |
-| [Reverse proxy (Chinese)](docs/reverse-proxy_CN.md) | nginx and other proxies in front of CliRelay |
-| [PostgreSQL / Redis runtime](docs/postgres-redis-migration.md) | Runtime data stack setup and validation |
-| [Multi-instance deployment](docs/multi-instance-deployment.md) | Several nodes on one PostgreSQL: failover, switchover, rolling deploys |
-| [Codex model catalog (Chinese)](docs/codex-model-catalog_CN.md) | Model lists for Codex CLI and Desktop |
-| [SDK usage](docs/sdk-usage.md) · [advanced](docs/sdk-advanced.md) · [access](docs/sdk-access.md) · [watcher](docs/sdk-watcher.md) | Embedding the proxy in Go applications |
-| [CLIProxyAPI docs](https://help.router-for.me/) · [management API](https://help.router-for.me/management/api) | The upstream project's guides; they cover what CliRelay inherited, not what it added |
+| Install it for the first time | [Quick start](https://kittors.github.io/CliRelay/en/start/quick-start) |
+| Tell admin members, portal users and keys apart | [Who uses which entrance](https://kittors.github.io/CliRelay/en/start/people) |
+| Just use the gateway | [User portal](https://kittors.github.io/CliRelay/en/use/portal) · [Tools](https://kittors.github.io/CliRelay/en/use/tools) |
+| Hand out admin permissions | [Admin members and roles](https://kittors.github.io/CliRelay/en/admin/roles) · [Permission table](https://kittors.github.io/CliRelay/en/reference/permissions) |
+| Manage users and quotas | [Portal users](https://kittors.github.io/CliRelay/en/admin/portal-users) · [Quota templates](https://kittors.github.io/CliRelay/en/admin/quota-templates) · [Portal settings](https://kittors.github.io/CliRelay/en/admin/portal-settings) |
+| Connect upstreams and route requests | [Upstream access](https://kittors.github.io/CliRelay/en/admin/upstreams) · [Groups and routing](https://kittors.github.io/CliRelay/en/admin/routing) |
+| Deploy and upgrade | [Docker](https://kittors.github.io/CliRelay/en/deploy/docker) · [Reverse proxy](https://kittors.github.io/CliRelay/en/deploy/reverse-proxy) · [Upgrades](https://kittors.github.io/CliRelay/en/deploy/upgrade) · [Several nodes](https://kittors.github.io/CliRelay/en/deploy/multi-instance) |
+| Look up a setting or an error | [Configuration](https://kittors.github.io/CliRelay/en/reference/config) · [Error codes](https://kittors.github.io/CliRelay/en/help/errors) · [Common questions](https://kittors.github.io/CliRelay/en/help/faq) |
+| Embed the proxy in a Go program | [SDK](https://kittors.github.io/CliRelay/en/reference/sdk-usage) |
+
+The sources live in [`website/`](website/); corrections are welcome. The CLIProxyAPI [guides](https://help.router-for.me/) and [management API](https://help.router-for.me/management/api) cover only what CliRelay inherited.
 
 ## Contributing
 

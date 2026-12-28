@@ -110,6 +110,10 @@ func (s *Service) Bootstrap(ctx context.Context, initialPassword string) error {
 		return fmt.Errorf("identity: seed system tenant: %w", err)
 	}
 
+	addedSplits, err := missingSplitPermissions(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("identity: read permissions: %w", err)
+	}
 	for i, permission := range PermissionCatalog {
 		if _, err = tx.ExecContext(ctx, `
 			INSERT INTO permissions (code, name, scope, resource, action, sensitive, sort_order, updated_at)
@@ -156,25 +160,14 @@ func (s *Service) Bootstrap(ctx context.Context, initialPassword string) error {
 	`); err != nil {
 		return fmt.Errorf("identity: seed tenant admin role permissions: %w", err)
 	}
-	// Product entry moved from API Keys menu to 用户账号: roles that could manage keys
-	// must still reach the user-account page after the sidebar change.
-	if _, err = tx.ExecContext(ctx, `
-		INSERT INTO role_permissions (role_id, permission_code)
-		SELECT rp.role_id, 'end_users.read'
-		  FROM role_permissions rp
-		 WHERE rp.permission_code = 'api_keys.read'
-		ON CONFLICT DO NOTHING
-	`); err != nil {
-		return fmt.Errorf("identity: grant end_users.read from api_keys.read: %w", err)
+	if err = grantSplitPermissions(ctx, tx, addedSplits); err != nil {
+		return err
 	}
-	if _, err = tx.ExecContext(ctx, `
-		INSERT INTO role_permissions (role_id, permission_code)
-		SELECT rp.role_id, 'end_users.write'
-		  FROM role_permissions rp
-		 WHERE rp.permission_code = 'api_keys.write'
-		ON CONFLICT DO NOTHING
-	`); err != nil {
-		return fmt.Errorf("identity: grant end_users.write from api_keys.write: %w", err)
+	if err = seedBuiltinRoles(ctx, tx, ""); err != nil {
+		return err
+	}
+	if err = retirePermissions(ctx, tx); err != nil {
+		return err
 	}
 
 	var adminCount int
@@ -339,7 +332,7 @@ func (s *Service) loadPrincipal(ctx context.Context, userID, sessionID string, e
 			stored.Permissions = append(stored.Permissions, permission.String)
 			principal.Permissions[permission.String] = true
 		}
-		if role.Code == "platform_super_admin" && role.Scope == "platform" {
+		if role.Code == RolePlatformSuperAdmin && role.Scope == "platform" {
 			principal.PlatformAdmin = true
 		}
 	}
@@ -357,6 +350,7 @@ func (s *Service) loadPrincipal(ctx context.Context, userID, sessionID string, e
 	if err != nil {
 		return Principal{}, err
 	}
+	principal.PermissionVersion = PermissionVersion
 	return principal, nil
 }
 
@@ -454,6 +448,9 @@ func (s *Service) CreateTenant(ctx context.Context, actor Principal, input Creat
 		return tenant, admin, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO role_permissions (role_id, permission_code, created_by) SELECT ?, code, ? FROM permissions WHERE scope = 'tenant'`, roleID, actor.User.ID); err != nil {
+		return tenant, admin, err
+	}
+	if err = seedBuiltinRoles(ctx, tx, tenantID); err != nil {
 		return tenant, admin, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO users (id, tenant_id, username, username_normalized, display_name, password_hash, must_change_password, created_by) VALUES (?, ?, ?, ?, ?, ?, true, ?)`, userID, tenantID, strings.TrimSpace(input.AdminUsername), adminUsername, adminDisplayName, passwordHash, actor.User.ID); err != nil {

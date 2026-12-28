@@ -29,7 +29,7 @@ func TestProviderSettingsAreTenantScoped(t *testing.T) {
 	request := func(tenantID, method string, body string, handler gin.HandlerFunc) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
-		c.Set(managementPrincipalKey, identity.Principal{EffectiveTenant: identity.Tenant{ID: tenantID}})
+		c.Set(managementPrincipalKey, identity.Principal{EffectiveTenant: identity.Tenant{ID: tenantID}, Permissions: map[string]bool{"providers.write": true}})
 		c.Request = httptest.NewRequest(method, "/v0/management/gemini-api-key", bytes.NewBufferString(body))
 		c.Request.Header.Set("Content-Type", "application/json")
 		handler(c)

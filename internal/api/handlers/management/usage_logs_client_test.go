@@ -38,6 +38,10 @@ type clientLogsPayload struct {
 	Filters struct {
 		ClientNames      *[]string         `json:"client_names"`
 		ClientNameCounts *map[string]int64 `json:"client_name_counts"`
+		Totals           *map[string]map[string]struct {
+			Requests int64   `json:"requests"`
+			Cost     float64 `json:"cost"`
+		} `json:"totals"`
 	} `json:"filters"`
 	Capabilities map[string]bool `json:"capabilities"`
 }
@@ -101,6 +105,10 @@ func TestGetUsageLogsShowsAndFiltersTheCaller(t *testing.T) {
 		t.Fatalf("client_names = %v, want %v", *all.Filters.ClientNames, want)
 	}
 
+	if all.Filters.Totals == nil || (*all.Filters.Totals)["models"]["m-cli"].Requests != 1 || (*all.Filters.Totals)["client_names"]["codex-cli"].Requests != 1 {
+		t.Fatalf("totals = %+v, want one request per model and client", all.Filters.Totals)
+	}
+
 	if got := getManagementLogs(t, "&client_names=codex-cli"); got.Total != 1 || got.Items[0]["model"] != "m-cli" {
 		t.Fatalf("client_names=codex-cli: %d rows", got.Total)
 	}
@@ -118,6 +126,13 @@ func TestUsageLogsClientFacetIsNeverNull(t *testing.T) {
 	if payload.Filters.ClientNames == nil || *payload.Filters.ClientNames == nil || payload.Filters.ClientNameCounts == nil || *payload.Filters.ClientNameCounts == nil {
 		t.Fatalf("management filters = %+v", payload.Filters)
 	}
+	// The panel offers the ranking by cost only where totals are present, so an
+	// empty window still has to carry all four of them.
+	for _, facet := range []string{"api_key_ids", "models", "channels", "client_names"} {
+		if payload.Filters.Totals == nil || (*payload.Filters.Totals)[facet] == nil {
+			t.Fatalf("totals = %+v, want an object for %s", payload.Filters.Totals, facet)
+		}
+	}
 
 	h := &Handler{cfg: &config.Config{}}
 	rec := httptest.NewRecorder()
@@ -134,6 +149,10 @@ func TestUsageLogsClientFacetIsNeverNull(t *testing.T) {
 	}
 	if public.Filters.ClientNames == nil || *public.Filters.ClientNames == nil || public.Filters.ClientNameCounts == nil || *public.Filters.ClientNameCounts == nil {
 		t.Fatalf("public filters = %s", rec.Body.String())
+	}
+	// What every model costs is the administrator's business, not the key holder's.
+	if public.Filters.Totals != nil {
+		t.Fatalf("public filters carry totals: %s", rec.Body.String())
 	}
 }
 

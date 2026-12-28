@@ -263,6 +263,17 @@ func TestBatchBindingAndOwnedKeyAdminEndpoints(t *testing.T) {
 	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(first.PlaintextKey)) || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("secret status = %d body = %s", rec.Code, rec.Body)
 	}
+	// Seeing the users and their keys does not include a key in plain text.
+	reader := f
+	reader.principal = identity.Principal{EffectiveTenant: f.principal.EffectiveTenant, Permissions: map[string]bool{"end_users.read": true, "api_keys.read": true}}
+	rec = reader.call(t, f.h.GetEndUserAPIKeySecret, http.MethodGet, "/secret", "", keyParams)
+	if rec.Code != http.StatusForbidden || bytes.Contains(rec.Body.Bytes(), []byte(first.PlaintextKey)) {
+		t.Fatalf("secret without api_keys.reveal = %d body = %s", rec.Code, rec.Body)
+	}
+	reader.principal.Permissions["api_keys.reveal"] = true
+	if rec = reader.call(t, f.h.GetEndUserAPIKeySecret, http.MethodGet, "/secret", "", keyParams); rec.Code != http.StatusOK {
+		t.Fatalf("secret with api_keys.reveal = %d body = %s", rec.Code, rec.Body)
+	}
 	rec = f.call(t, f.h.PatchEndUserAPIKey, http.MethodPatch, "/key", `{"disabled":true}`, keyParams)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("pause status = %d body = %s", rec.Code, rec.Body)

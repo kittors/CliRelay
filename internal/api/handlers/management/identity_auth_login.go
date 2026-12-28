@@ -136,7 +136,10 @@ func (h *Handler) GetMe(c *gin.Context) {
 	if !ok {
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"principal": principal})
+	// capabilities is also part of GET /config, but reading the configuration
+	// takes tenant_settings.read, and the page of somebody without it still has
+	// to know what this backend can do.
+	c.JSON(http.StatusOK, gin.H{"principal": principal, "capabilities": currentCapabilities()})
 }
 
 func (h *Handler) PostLogout(c *gin.Context) {

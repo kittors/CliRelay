@@ -171,6 +171,7 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	// Mask Gemini API keys, names, URLs, and models
 	for i := range copy.GeminiKey {
 		copy.GeminiKey[i].APIKey = maskKey(copy.GeminiKey[i].APIKey)
+		maskHeaders(copy.GeminiKey[i].Headers)
 		copy.GeminiKey[i].Name = maskName(copy.GeminiKey[i].Name)
 		copy.GeminiKey[i].BaseURL = maskBaseURL(copy.GeminiKey[i].BaseURL)
 		copy.GeminiKey[i].ProxyURL = maskBaseURL(copy.GeminiKey[i].ProxyURL)
@@ -181,6 +182,7 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	// Mask Claude API keys, names, URLs, and models
 	for i := range copy.ClaudeKey {
 		copy.ClaudeKey[i].APIKey = maskKey(copy.ClaudeKey[i].APIKey)
+		maskHeaders(copy.ClaudeKey[i].Headers)
 		copy.ClaudeKey[i].Name = maskName(copy.ClaudeKey[i].Name)
 		copy.ClaudeKey[i].BaseURL = maskBaseURL(copy.ClaudeKey[i].BaseURL)
 		copy.ClaudeKey[i].ProxyURL = maskBaseURL(copy.ClaudeKey[i].ProxyURL)
@@ -191,6 +193,7 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	// Mask Codex API keys, names, URLs, and models
 	for i := range copy.CodexKey {
 		copy.CodexKey[i].APIKey = maskKey(copy.CodexKey[i].APIKey)
+		maskHeaders(copy.CodexKey[i].Headers)
 		copy.CodexKey[i].Name = maskName(copy.CodexKey[i].Name)
 		copy.CodexKey[i].BaseURL = maskBaseURL(copy.CodexKey[i].BaseURL)
 		copy.CodexKey[i].ProxyURL = maskBaseURL(copy.CodexKey[i].ProxyURL)
@@ -198,9 +201,24 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 		copy.CodexKey[i].ExcludedModels = nil
 	}
 
+	// Mask Bedrock credentials, names, URLs, and models
+	for i := range copy.BedrockKey {
+		copy.BedrockKey[i].APIKey = maskKey(copy.BedrockKey[i].APIKey)
+		copy.BedrockKey[i].AccessKeyID = maskKey(copy.BedrockKey[i].AccessKeyID)
+		copy.BedrockKey[i].SecretAccessKey = maskKey(copy.BedrockKey[i].SecretAccessKey)
+		copy.BedrockKey[i].SessionToken = maskKey(copy.BedrockKey[i].SessionToken)
+		maskHeaders(copy.BedrockKey[i].Headers)
+		copy.BedrockKey[i].Name = maskName(copy.BedrockKey[i].Name)
+		copy.BedrockKey[i].BaseURL = maskBaseURL(copy.BedrockKey[i].BaseURL)
+		copy.BedrockKey[i].ProxyURL = maskBaseURL(copy.BedrockKey[i].ProxyURL)
+		copy.BedrockKey[i].Models = nil
+		copy.BedrockKey[i].ExcludedModels = nil
+	}
+
 	// Mask OpenCode Go API keys, names, proxy URLs, and exclusions
 	for i := range copy.OpenCodeGoKey {
 		copy.OpenCodeGoKey[i].APIKey = maskKey(copy.OpenCodeGoKey[i].APIKey)
+		maskHeaders(copy.OpenCodeGoKey[i].Headers)
 		copy.OpenCodeGoKey[i].Name = maskName(copy.OpenCodeGoKey[i].Name)
 		copy.OpenCodeGoKey[i].ProxyURL = maskBaseURL(copy.OpenCodeGoKey[i].ProxyURL)
 		copy.OpenCodeGoKey[i].ExcludedModels = nil
@@ -209,6 +227,7 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	// Mask Cline API keys, names, URLs, and exclusions
 	for i := range copy.ClineKey {
 		copy.ClineKey[i].APIKey = maskKey(copy.ClineKey[i].APIKey)
+		maskHeaders(copy.ClineKey[i].Headers)
 		copy.ClineKey[i].Name = maskName(copy.ClineKey[i].Name)
 		copy.ClineKey[i].BaseURL = maskBaseURL(copy.ClineKey[i].BaseURL)
 		copy.ClineKey[i].ProxyURL = maskBaseURL(copy.ClineKey[i].ProxyURL)
@@ -219,6 +238,7 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	// Mask Ollama Cloud API keys, names, URLs, and exclusions
 	for i := range copy.OllamaCloudKey {
 		copy.OllamaCloudKey[i].APIKey = maskKey(copy.OllamaCloudKey[i].APIKey)
+		maskHeaders(copy.OllamaCloudKey[i].Headers)
 		copy.OllamaCloudKey[i].Name = maskName(copy.OllamaCloudKey[i].Name)
 		copy.OllamaCloudKey[i].BaseURL = maskBaseURL(copy.OllamaCloudKey[i].BaseURL)
 		copy.OllamaCloudKey[i].ProxyURL = maskBaseURL(copy.OllamaCloudKey[i].ProxyURL)
@@ -229,6 +249,7 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	// Mask Command Code API keys, names, URLs, and exclusions
 	for i := range copy.CommandCodeKey {
 		copy.CommandCodeKey[i].APIKey = maskKey(copy.CommandCodeKey[i].APIKey)
+		maskHeaders(copy.CommandCodeKey[i].Headers)
 		copy.CommandCodeKey[i].Name = maskName(copy.CommandCodeKey[i].Name)
 		copy.CommandCodeKey[i].BaseURL = maskBaseURL(copy.CommandCodeKey[i].BaseURL)
 		copy.CommandCodeKey[i].ProxyURL = maskBaseURL(copy.CommandCodeKey[i].ProxyURL)
@@ -238,6 +259,7 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	// Mask OpenAI compatibility API keys, names, URLs, and models
 	for i := range copy.OpenAICompatibility {
 		copy.OpenAICompatibility[i].Name = maskName(copy.OpenAICompatibility[i].Name)
+		maskHeaders(copy.OpenAICompatibility[i].Headers)
 		copy.OpenAICompatibility[i].BaseURL = maskBaseURL(copy.OpenAICompatibility[i].BaseURL)
 		copy.OpenAICompatibility[i].Models = nil
 		for j := range copy.OpenAICompatibility[i].APIKeyEntries {
@@ -249,6 +271,7 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	// Mask Vertex API keys, URLs, and models
 	for i := range copy.VertexCompatAPIKey {
 		copy.VertexCompatAPIKey[i].APIKey = maskKey(copy.VertexCompatAPIKey[i].APIKey)
+		maskHeaders(copy.VertexCompatAPIKey[i].Headers)
 		copy.VertexCompatAPIKey[i].BaseURL = maskBaseURL(copy.VertexCompatAPIKey[i].BaseURL)
 		copy.VertexCompatAPIKey[i].ProxyURL = maskBaseURL(copy.VertexCompatAPIKey[i].ProxyURL)
 		copy.VertexCompatAPIKey[i].Models = nil
@@ -260,6 +283,7 @@ func sanitizeConfigForAPI(cfg *config.Config) *config.Config {
 	copy.AmpCode.UpstreamAPIKey = maskKey(copy.AmpCode.UpstreamAPIKey)
 	for i := range copy.AmpCode.UpstreamAPIKeys {
 		copy.AmpCode.UpstreamAPIKeys[i].UpstreamAPIKey = maskKey(copy.AmpCode.UpstreamAPIKeys[i].UpstreamAPIKey)
+		copy.AmpCode.UpstreamAPIKeys[i].APIKeys = maskAPIKeys(copy.AmpCode.UpstreamAPIKeys[i].APIKeys)
 	}
 	copy.AmpCode.ModelMappings = nil
 
@@ -706,7 +730,11 @@ func (h *Handler) PutRoutingStrategy(c *gin.Context) {
 
 // Proxy URL
 func (h *Handler) GetProxyURL(c *gin.Context) {
-	h.jsonWithLiveVersion(c, runtimeconfig.RuntimeSettingProxyURL, gin.H{"proxy-url": h.cfg.ProxyURL})
+	proxyURL := h.cfg.ProxyURL
+	if redactsFor(c, "tenant_settings.write") {
+		proxyURL = maskProxyPoolURL(proxyURL)
+	}
+	h.jsonWithLiveVersion(c, runtimeconfig.RuntimeSettingProxyURL, gin.H{"proxy-url": proxyURL})
 }
 func (h *Handler) PutProxyURL(c *gin.Context) {
 	var body struct {

@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 60 {
-		t.Fatalf("RuntimeMigrations len = %d, want 60", len(migrations))
+	if len(migrations) != 61 {
+		t.Fatalf("RuntimeMigrations len = %d, want 61", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {

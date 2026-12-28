@@ -94,19 +94,30 @@ func NormalizeAutoUpdateChannel(channel string) string {
 }
 
 func NormalizeGitHubRepository(repo string) string {
-	trimmed := strings.TrimSpace(repo)
-	if trimmed == "" {
-		return "kittors/CliRelay"
+	if parsed := parseGitHubRepository(repo); parsed != "" {
+		return parsed
 	}
-	if parsed, err := url.Parse(trimmed); err == nil && parsed.Host != "" {
+	return "kittors/CliRelay"
+}
+
+// parseGitHubRepository reduces a repository reference to "owner/name", or returns ""
+// when it does not name one. Clone URLs have to reduce to the same name as browser
+// URLs: the published image records its panel source as
+// "https://github.com/kittors/codeProxy.git", and a panel built from an SSH checkout
+// records "git@github.com:kittors/codeProxy.git".
+func parseGitHubRepository(repo string) string {
+	trimmed := strings.TrimSpace(repo)
+	if path, ok := strings.CutPrefix(trimmed, "git@github.com:"); ok {
+		trimmed = path
+	} else if parsed, err := url.Parse(trimmed); err == nil && parsed.Host != "" {
 		trimmed = strings.Trim(parsed.Path, "/")
 	}
 	trimmed = strings.TrimPrefix(trimmed, "repos/")
 	parts := strings.Split(strings.Trim(trimmed, "/"), "/")
-	if len(parts) >= 2 {
-		return parts[0] + "/" + parts[1]
+	if len(parts) < 2 {
+		return ""
 	}
-	return "kittors/CliRelay"
+	return parts[0] + "/" + strings.TrimSuffix(parts[1], ".git")
 }
 
 func GitHubAPIURL(repo string, path string) string {
