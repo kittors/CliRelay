@@ -26,9 +26,11 @@ import (
 
 // codexIncrementalTurn is one request's part in incremental Codex requests.
 type codexIncrementalTurn struct {
-	pool       *codexIncrementalPool
-	mode       string
-	limits     codexIncrementalLimits
+	pool   *codexIncrementalPool
+	mode   string
+	limits codexIncrementalLimits
+	// maxFirst is the operator's bound on a full request, 0 for none; see
+	// firstRequestLimit.
 	maxFirst   int
 	identity   codexIncrementalConnIdentity
 	from       sdktranslator.Format
@@ -126,7 +128,7 @@ func (e *CodexExecutor) beginCodexIncrementalTurn(execCtx *ExecutionContext, bod
 		pool:     e.incrementalPool(),
 		mode:     mode,
 		limits:   codexIncrementalLimitsFrom(e.cfg),
-		maxFirst: e.cfg.CodexUpstreamIncrementalMaxFirstRequestBytes(),
+		maxFirst: e.cfg.CodexUpstreamIncrementalMaxFirstRequestBytes(apiKey),
 		from:     execCtx.SourceFormat,
 		record:   &codexIncrementalRecord{Mode: mode, Result: "skip", Transport: "http", FullBytes: len(body), SentBytes: len(body)},
 	}
