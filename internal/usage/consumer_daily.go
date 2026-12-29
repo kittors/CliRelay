@@ -78,7 +78,8 @@ func QueryConsumerDays(tenantID, fromDay string) ([]ConsumerDay, []ConsumerName,
 }
 
 // QuerySubjectDays returns what one portal user, or one key when endUserID is
-// empty, sent through each AI account per day since a local day.
+// empty, sent through each AI account per day since a local day. It is their
+// answer, so the cost is the billed amount (see billed_cost.go).
 func QuerySubjectDays(tenantID, endUserID, apiKeyID, fromDay string) ([]ConsumerDay, error) {
 	column, who := "end_user_id", strings.TrimSpace(endUserID)
 	if who == "" {
@@ -89,7 +90,7 @@ func QuerySubjectDays(tenantID, endUserID, apiKeyID, fromDay string) ([]Consumer
 		return nil, nil
 	}
 	rows, err := db.Query(`
-		SELECT bucket_start, auth_subject_id, SUM(request_count), SUM(failure_count), SUM(total_tokens), COALESCE(SUM(cost_total), 0)
+		SELECT bucket_start, auth_subject_id, SUM(request_count), SUM(failure_count), SUM(total_tokens), COALESCE(SUM(`+rollupBilledCostSQL+`), 0)
 		FROM usage_rollup_buckets
 		WHERE tenant_id = ? AND bucket_kind = ? AND bucket_start >= ? AND `+column+` = ? AND auth_subject_id <> ''
 		GROUP BY bucket_start, auth_subject_id
@@ -105,7 +106,7 @@ func QuerySubjectDays(tenantID, endUserID, apiKeyID, fromDay string) ([]Consumer
 		if err := rows.Scan(&day.Day, &day.Subject, &day.Requests, &day.Failures, &day.Tokens, &day.Cost); err != nil {
 			return nil, err
 		}
-		day.Cost = roundCost(day.Cost)
+		day.Cost = roundCost(billedAmount(day.Cost))
 		days = append(days, day)
 	}
 	return days, rows.Err()
