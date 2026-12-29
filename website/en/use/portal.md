@@ -46,7 +46,7 @@ With several limits set, **the first one you reach stops you**. This is when the
 
 On a phone it is the same, with the menu at the bottom:
 
-<Shot name="portal-phone" alt="The portal's first page on a phone" />
+<Phone alt="The portal's first page on a phone" />
 
 ## My keys
 
