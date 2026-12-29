@@ -1,6 +1,12 @@
 # Error codes
 
-Errors follow the protocol you use. This is the OpenAI form:
+First find out who refused, then look for the exact line below.
+
+<Flow name="blame" />
+
+## What an error looks like
+
+Errors follow the protocol you use. This is the OpenAI form; look at `code` and `message`:
 
 ```json
 {

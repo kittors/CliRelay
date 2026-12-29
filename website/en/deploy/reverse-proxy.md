@@ -1,6 +1,10 @@
 # Reverse proxy and HTTPS
 
-When you open CliRelay to others, put nginx in front of it for the certificate and the domain. The API, the admin panel and the user portal all come from CliRelay on one port (8317 by default), so **pass the whole domain on**. There is no need to split it by path.
+To let people open `https://your-domain`, put nginx in front of CliRelay. It takes care of the domain and the certificate.
+
+<Flow name="proxy" />
+
+The API, the panel and the portal are all on one port (8317 by default), so **pass the whole domain on**. There is no need to split it by path.
 
 ## nginx configuration
 

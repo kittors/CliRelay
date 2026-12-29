@@ -1,6 +1,10 @@
 # Docker Compose and backups
 
+Not installed yet? Start with the [Quick start](/en/start/quick-start). This page is about what you have afterwards and how to back it up.
+
 ## What you get
+
+<Flow name="compose" />
 
 | Service | What it does |
 | --- | --- |
@@ -31,6 +35,10 @@ docker compose exec cli-proxy-api ./cli-proxy-api -tui   # terminal interface
 
 ## Back up
 
+::: danger Without a backup, a broken disk takes everything
+Accounts, keys and usage are all in the database. Back it up at least once a day, and keep the copy on another machine.
+:::
+
 Export the database with `pg_dump`. A copy of a running `postgres-data/` may turn out to be broken when you need it.
 
 ```bash
@@ -41,7 +49,7 @@ docker compose exec -T postgres sh -c \
 tar czf clirelay-files-$(date +%F).tar.gz .env config.yaml auths data
 ```
 
-These two files hold every credential. Keep them on another machine, readable by you alone.
+You get two files: the database, and the configuration with the account credentials. They hold everything, so keep them on another machine, readable by you alone.
 
 ## Restore
 
@@ -66,9 +74,19 @@ Try it once on a spare machine before you need it.
 - To change it, sign in and use the account menu at the top right.
 - Forgotten? Another platform administrator resets it under Admin Members. That is why you should [keep at least two](/en/start/people).
 
-## Not everything is in config.yaml
+## Changing the configuration
 
-Routing, proxies, API keys and quota templates live in the database. The first start imports them from `config.yaml` and removes them from the file; use the panel afterwards. For the rest see [Configuration keys](/en/reference/config).
+There is no need to edit files on the server. System Settings → Config changes it in the panel, and most changes apply as soon as you save:
+
+<Shot name="config" alt="The Config page">
+
+1. **Search settings**: type what you are looking for, such as proxy, logs or port.
+2. **Source Editor**: switch here to see the whole `config.yaml`.
+3. **One field per setting**: those marked Restart apply after a restart.
+
+</Shot>
+
+Routing, proxies, API keys and quota templates are not in this file but in the database. The first start imports them from `config.yaml` and removes them from the file; afterwards, change them on their own pages. For the rest see [Configuration keys](/en/reference/config).
 
 ## Time zone
 

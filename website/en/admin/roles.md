@@ -2,13 +2,28 @@
 
 An admin member is somebody who can open `/manage`. Giving a person access takes two steps: **create them, pick a role.**
 
+<Shot name="members" alt="The Admin Members page: menu on the left, list on the right">
+
+1. **Where it is**: Admin & Tenants → Admin Members in the menu.
+2. **Add member**: press it to give somebody access.
+3. **Role**: decides which pages they see and what they may change.
+4. **Reset password**: the key icon, for when they forgot theirs.
+5. **The switch**: turn it off and they cannot sign in. Turn it on again at any time.
+
+</Shot>
+
 > People who only use the gateway do not belong here. Create a [portal user](/en/admin/portal-users) for them.
 
 ## Add an admin member
 
-1. Open Admin & Tenants → Admin Members and create one.
-2. Enter a username and a display name, and pick a role.
-3. Send them the username and password. They choose their own password on the first sign-in.
+<Shot name="member-new" alt="The Add member dialog">
+
+1. **Username**: what they sign in with. Letters, digits and a few symbols.
+2. **Initial password**: let it be generated. It is shown only once, so copy it for them; they choose their own on the first sign-in.
+3. **Role**: each one says what it can do. Pick the closest to their job.
+4. **Add member**: press it when you are done.
+
+</Shot>
 
 The list only offers **roles you may assign**: ones whose permissions you hold yourself. A member without a role can sign in but open nothing, so at least one is required.
 
@@ -22,13 +37,45 @@ The list only offers **roles you may assign**: ones whose permissions you hold y
 | **Finance** | whoever handles payments | manage plans, orders and payment settings; see what was spent | change anything else |
 | **Viewer** | managers, auditors | see dashboards, monitoring, usage and the request list | change anything, see credentials or request bodies |
 
+Not sure? Start with Viewer and change it later. A new role takes effect at once.
+
 Every tenant has these five. The program maintains them: when a later version adds something, they keep up by themselves. That is why they cannot be edited.
 
 There is also the **platform administrator**, who runs all tenants and the system configuration. Only a platform administrator can assign it.
 
 ## None of them fits
 
-On the closest one, choose Copy and adjust, then tick or untick a few entries. That beats starting from an empty list of dozens.
+Do not start from an empty list of dozens. Copy the closest one and change a few entries. As an example, let us make a User Operations role that can also read request bodies.
+
+**First**, open Admin Roles and copy the User Operations row:
+
+<Shot name="roles" alt="The Admin Roles page with the five ready-made roles">
+
+1. **Role**: what it can do is written under its name. Those marked as built-in cannot be edited.
+2. **How many permissions** it has. A larger number can do more.
+3. **Copy and adjust**: press it.
+
+</Shot>
+
+**Second**, give it a name:
+
+<Shot name="role-copy" alt="The Copy and adjust dialog">
+
+1. **Start from**: already chosen.
+2. **Role name**: something people understand at a glance.
+3. **Next**: go on to the permissions.
+
+</Shot>
+
+**Third**, tick or untick a few entries and save:
+
+<Shot name="role-permissions" alt="The permissions of the new role, grouped by page">
+
+1. **Already ticked**: came along from the role you copied.
+2. **What to add**: tick Read request bodies. The orange text says what it means to grant it; read that first.
+3. **Save permissions**: done. Go back to Admin Members and give the person this role.
+
+</Shot>
 
 The copy is yours. Permissions added by later versions do not appear in it on their own.
 

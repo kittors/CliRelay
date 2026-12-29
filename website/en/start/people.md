@@ -1,25 +1,53 @@
 # Who signs in where
 
-CliRelay has two separate sets of accounts. Decide which one a person needs, and the rest is simple.
+CliRelay has three doors for three kinds of people. Decide which kind somebody is, and the rest is simple.
 
-| You want them to… | Create | Where | They open | They sign in with |
-| --- | --- | --- | --- | --- |
-| run the gateway | an **admin member** | Admin Members | `/manage` | username and password |
-| use the gateway | a **portal user** | Portal Users | `/manage/portal` | username and password (a separate one) |
-| use one key | nothing else | just send the key | `/manage/key` | paste the key, no sign-in |
+<Flow name="people" />
+
+| You want them to… | You | They open | They get in with |
+| --- | --- | --- | --- |
+| run the gateway | create an **admin member** | `/manage` | username and password |
+| use the gateway | create a **portal user** | `/manage/portal` | username and password (a separate one) |
+| look up one key | just send the key | `/manage/key` | the key itself, no sign-in |
 
 Somebody who does both gets one of each. The usernames may be the same; the passwords are separate.
 
-## What decides what they may do
+## What the three doors look like
 
-```text
-admin member ──▶ admin role      ──▶ which pages they see, what they may change
-portal user  ──▶ quota template  ──▶ how much they may use, which models and channels
-                              └──▶ which features the portal shows them
-```
+The wrong door is the most common reason why somebody cannot sign in: a panel account does not open the portal, and a portal account does not open the panel. The pictures tell them apart.
 
-- An **admin role** is about what can be clicked in the panel. [Five are ready to use](/en/admin/roles), so you rarely tick anything yourself.
-- A **quota template** is about how much of the gateway can be used. One user can have several keys, and all of them share one quota. See [Quota templates](/en/admin/quota-templates).
+### The admin panel: `/manage`
+
+<Shot name="login" alt="The sign-in box of the admin panel">
+
+1. **Username**: the one created for you under Admin Members.
+2. **Password**: you choose your own on the first sign-in.
+
+</Shot>
+
+### The user portal: `/manage/portal`
+
+<Shot name="login-portal" alt="The sign-in page of the user portal">
+
+1. **Username**: the one created for you under Portal Users.
+2. **Password**: you choose your own on the first sign-in.
+3. **Only have a key**: nobody gave you an account? This takes you to the page below.
+
+</Shot>
+
+### One key: `/manage/key`
+
+<Shot name="login-key" alt="The page where you paste a key to see its usage">
+
+1. **Paste the key**: the text that starts with `sk-`.
+2. **Check usage**: that is all. No account and no sign-in.
+
+</Shot>
+
+## What decides what they can do
+
+- **Admin members** depend on their **admin role**: which pages they open and what they change. [Five are ready to use](/en/admin/roles), so you rarely build one.
+- **Portal users** depend on their **quota template**: how much they may use, and which models. See [Quota templates](/en/admin/quota-templates).
 
 The two never mix. Another template does not show a portal user anything of the panel, and another role does not give an admin member a single request.
 

@@ -1,5 +1,6 @@
 import { defineConfig, type DefaultTheme } from "vitepress";
 import { repositoryLinks } from "./repositoryLinks";
+import { drawnGlyphs } from "./theme/marks";
 
 const REPOSITORY = "https://github.com/kittors/CliRelay";
 /** 换成自己的域名时，这里改成 "/"，sitemap 的地址一起改。 */
@@ -140,7 +141,7 @@ export default defineConfig({
   cleanUrls: true,
   sitemap: { hostname: `${SITE}${BASE}` },
   head: [["link", { rel: "icon", type: "image/svg+xml", href: `${BASE}logo.svg` }]],
-  markdown: { config: (md) => md.use(repositoryLinks, REPOSITORY) },
+  markdown: { config: (md) => md.use(repositoryLinks, REPOSITORY).use(drawnGlyphs) },
   themeConfig: {
     logo: "/logo.svg",
     socialLinks: [{ icon: "github", link: REPOSITORY }],

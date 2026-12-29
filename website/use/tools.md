@@ -1,8 +1,21 @@
 # 接入 Claude Code、Codex 等
 
-所有工具都只要两样东西：**地址**和 **Key**。Key 用管理员给你的，或者自己在门户「我的 Key」里建。
+所有工具都只要两样东西：**地址**和 **Key**。两样都在门户「我的 Key」这一页，管理员发给你的邀请信息里也有。
 
-下面的 `https://relay.example.com` 换成你的地址。自己机器上装的，就是 `http://localhost:8317`。
+<Shot name="portal-keys" alt="我的 Key 页面，地址和 Key 都在这里">
+
+1. **新建 Key**：没有 Key，或者忘了，都点这里建一把。完整的 Key 只显示这一次，当场复制。
+2. **已有的 Key**：只显示头尾几位，用来认出是哪一把。
+3. **更多操作**：换掉、删掉。
+4. **接入地址**：点右边的图标复制。
+
+</Shot>
+
+地址拆开看是这三段：
+
+<Address />
+
+工具不一样，后面那段 `/v1` 有的要加、有的不加。**接不通时先看这里，最常错的就是它。**
 
 | 工具 | 地址填 |
 | --- | --- |
@@ -10,7 +23,7 @@
 | Codex、OpenAI SDK、大多数客户端 | `https://relay.example.com/v1` |
 | Gemini CLI | `https://relay.example.com`（后面不加 `/v1beta`） |
 
-最常见的错误就是 `/v1` 该加没加、不该加却加了，接不通时先看这里。
+下面例子里的 `https://relay.example.com` 都要换成你的地址。装在自己机器上的，就是 `http://localhost:8317`。
 
 ## Claude Code
 
@@ -113,7 +126,16 @@ curl https://relay.example.com/v1/chat/completions \
 
 ## 模型名填什么
 
-以门户「可用模型」里列出的为准。也可以直接问接口：
+门户「可用模型」里列出来的都能用，点一下名字就复制，照原样填：
+
+<Shot name="portal-models" alt="可用模型页面">
+
+1. **可用模型**：点这个标签。
+2. **模型名**：点一下就复制。
+
+</Shot>
+
+也可以直接问接口：
 
 ```bash
 curl https://relay.example.com/v1/models -H "Authorization: Bearer sk-你的Key"
