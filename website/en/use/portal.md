@@ -31,8 +31,11 @@ This is the first thing you see. The water in the tank is what you have left.
 2. **Another period**: 5 hours, today and this week are counted separately. Click to switch.
 3. **Is it working**: a vendor that has trouble changes colour here. If this part is missing, your administrator has not turned it on.
 4. **My keys**: all your keys are on this page.
+5. **Three numbers**: what you used today, how many requests are left, and how much money is left.
 
 </Shot>
+
+Your administrator can choose not to show these numbers and the amounts below, so you may see less than in the picture.
 
 With several limits set, **the first one you reach stops you**. This is when they come back:
 
@@ -73,7 +76,21 @@ More actions opens this:
 
 Forgot to copy a key? Nobody can show it in full again. Create a new one and delete the old one.
 
-All keys share the quota of your account. Under Edit you can give one key a smaller limit, so that it cannot use up everything.
+All keys share the quota of your account. Under Edit you can give one key a smaller limit, so that it cannot use up everything. If you can only rename it, your administrator sets the limits.
+
+### Key templates
+
+When several keys need the same limits, save them as a template. Change the template later, and all keys on it change.
+
+<Shot name="portal-key-templates" alt="Key templates below the keys">
+
+1. **New template**: give it a name and fill in the limits.
+2. **A template**: the keys that use it are listed below.
+3. **A key on a template**: the card says so. Choose the template under Limits when you create or edit a key.
+
+</Shot>
+
+When you delete a template, its keys keep the limits they had. If there are no Key templates on the page, your administrator has not turned them on.
 
 ## Every request
 
