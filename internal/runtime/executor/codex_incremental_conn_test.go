@@ -3,8 +3,10 @@ package executor
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -79,4 +81,88 @@ func TestCodexIncrementalConnAnswersPingsWhileTheTurnIsNotRead(t *testing.T) {
 		}
 	}
 	conn.endTurn(sink)
+}
+
+// slowConn takes at most one write every delay, or nothing at all once stuck,
+// and honours write deadlines like a socket whose buffer is full.
+type slowConn struct {
+	net.Conn
+	delay    time.Duration
+	stuck    atomic.Bool
+	deadline atomic.Int64
+}
+
+func (c *slowConn) SetWriteDeadline(t time.Time) error {
+	c.deadline.Store(t.UnixNano())
+	return nil
+}
+
+func (c *slowConn) Write(p []byte) (int, error) {
+	left := time.Until(time.Unix(0, c.deadline.Load()))
+	if c.stuck.Load() || c.delay > left {
+		time.Sleep(left)
+		return 0, os.ErrDeadlineExceeded
+	}
+	time.Sleep(c.delay)
+	return c.Conn.Write(p)
+}
+
+// An upload that keeps moving is not cut off, however long it takes in all;
+// one that stops moving is.
+func TestCodexIncrementalConnSendWaitsForProgress(t *testing.T) {
+	received := make(chan int, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			_, msg, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			received <- len(msg)
+		}
+	}))
+	defer server.Close()
+
+	slow := &slowConn{delay: 20 * time.Millisecond}
+	dialer := websocket.Dialer{
+		WriteBufferSize: codexIncrementalWriteBuffer,
+		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			raw, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+			slow.Conn = raw
+			slow.deadline.Store(time.Now().Add(time.Minute).UnixNano())
+			return slow, err
+		},
+	}
+	ws, resp, err := dialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	closeHTTPResponseBody(resp, "test")
+	const stall = 200 * time.Millisecond
+	conn := &codexIncrementalConn{ws: ws, writeStall: stall, done: make(chan struct{})}
+	defer conn.close("test_done")
+
+	const size = 2 << 20 // 32 frames, 640 ms in all
+	started := time.Now()
+	if err := conn.send(context.Background(), []byte(strings.Repeat("x", size))); err != nil {
+		t.Fatalf("send() = %v, want a slow upload to finish", err)
+	}
+	if took := time.Since(started); took <= stall {
+		t.Fatalf("the upload took %s, too fast to show anything about a %s bound", took, stall)
+	}
+	if got := <-received; got != size {
+		t.Fatalf("server got %d bytes, want %d", got, size)
+	}
+
+	slow.stuck.Store(true)
+	if err := conn.send(context.Background(), []byte(strings.Repeat("x", size))); err == nil {
+		t.Fatal("send() succeeded on a path that takes nothing")
+	}
+	if !conn.isClosed() {
+		t.Fatal("a stalled connection was kept")
+	}
 }

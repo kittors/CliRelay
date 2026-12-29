@@ -56,6 +56,8 @@ name = "CliRelay"
 base_url = "https://relay.example.com/v1"
 env_key = "CLIRELAY_API_KEY"
 wire_api = "responses"
+# 一直连着，每一轮只发新增的内容
+supports_websockets = true
 # 可选：让 Codex 列出这把 Key 能用的模型
 model_catalog_url = "https://relay.example.com/v1/codex/model-catalog"
 ```
@@ -66,6 +68,14 @@ Key 放在环境变量里：
 export CLIRELAY_API_KEY=sk-你的Key
 codex
 ```
+
+::: tip `supports_websockets = true` 一定要写
+不写这一行，Codex 每一轮都把整段对话重新上传一遍，以前贴过的截图也算在内。对话越长、截图越多，等得越久，流量也越大。写上之后每张图只传一次。
+
+已经在用的，加上这一行再重开 Codex 就行，旧对话可以接着聊。连不上 WebSocket 时，Codex 试几次后会自己改回原来的方式。
+
+用别的软件接 Codex 模型时，接口能选的话选 **Responses**，不要选 Chat Completions，后者只能每一轮整段重传。
+:::
 
 `model_catalog_url` 的细节见 [Codex 模型目录接口](/reference/codex-model-catalog)。
 

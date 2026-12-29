@@ -25,9 +25,9 @@ const (
 
 const (
 	// DefaultCodexUpstreamIncrementalMaxFirstRequestMB bounds the full request
-	// that opens a chain over the websocket. Larger first requests keep going out
-	// over HTTP. 15 MB follows sub2api, the only other relay with this transport
-	// in production; the backend's own frame limit has not been measured.
+	// that opens a chain over the websocket while the backend has not announced
+	// its own message limit. It fits the 16 MiB the backend enforced before it
+	// announced one.
 	DefaultCodexUpstreamIncrementalMaxFirstRequestMB = 15
 	// DefaultCodexUpstreamIncrementalMaxChains bounds the conversations that
 	// keep an upstream websocket open between turns.
@@ -71,8 +71,14 @@ type CodexUpstreamIncrementalConfig struct {
 	// which keeps the key out of the config file.
 	AllowKeys []string `yaml:"allow-keys,omitempty" json:"allow-keys,omitempty"`
 	// MaxFirstRequestMB caps the full request that starts a chain over the
-	// websocket; 0 means the default (15).
+	// websocket; larger ones go over HTTP. 0 means the limit the backend
+	// announces on the handshake, or 15 while it announces none. An announced
+	// limit below this value wins.
 	MaxFirstRequestMB int `yaml:"max-first-request-mb,omitempty" json:"max-first-request-mb,omitempty"`
+	// MaxFirstRequestExemptKeys are downstream API keys, written as in AllowKeys,
+	// that MaxFirstRequestMB does not apply to: their requests go by the
+	// announced limit. For trying large requests on one key before every key.
+	MaxFirstRequestExemptKeys []string `yaml:"max-first-request-exempt-keys,omitempty" json:"max-first-request-exempt-keys,omitempty"`
 	// MaxChains caps the conversations holding an upstream websocket; 0 means
 	// the default (256).
 	MaxChains int `yaml:"max-chains,omitempty" json:"max-chains,omitempty"`
@@ -148,14 +154,17 @@ func allowKeyMatches(entries []string, apiKey string) bool {
 	return false
 }
 
-// CodexUpstreamIncrementalMaxFirstRequestBytes returns the largest full request
-// that may open a chain over the websocket.
-func (c *Config) CodexUpstreamIncrementalMaxFirstRequestBytes() int {
-	mb := DefaultCodexUpstreamIncrementalMaxFirstRequestMB
-	if c != nil && c.CodexUpstreamIncremental.MaxFirstRequestMB > 0 {
-		mb = c.CodexUpstreamIncremental.MaxFirstRequestMB
+// CodexUpstreamIncrementalMaxFirstRequestBytes returns the operator's bound on
+// the full request that may open a chain over the websocket for this downstream
+// API key, 0 when only the backend's own limit applies.
+func (c *Config) CodexUpstreamIncrementalMaxFirstRequestBytes(apiKey string) int {
+	if c == nil || c.CodexUpstreamIncremental.MaxFirstRequestMB <= 0 {
+		return 0
 	}
-	return mb << 20
+	if exempt := c.CodexUpstreamIncremental.MaxFirstRequestExemptKeys; len(exempt) > 0 && allowKeyMatches(exempt, apiKey) {
+		return 0
+	}
+	return c.CodexUpstreamIncremental.MaxFirstRequestMB << 20
 }
 
 // CodexUpstreamIncrementalMaxChains returns how many conversations may hold an

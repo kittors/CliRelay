@@ -47,7 +47,7 @@ func TestCodexUpstreamIncrementalAllowsKey(t *testing.T) {
 
 func TestCodexUpstreamIncrementalLimitsDefault(t *testing.T) {
 	cfg := &Config{}
-	if cfg.CodexUpstreamIncrementalMaxFirstRequestBytes() != 15<<20 || cfg.CodexUpstreamIncrementalMaxChains() != 256 ||
+	if cfg.CodexUpstreamIncrementalMaxFirstRequestBytes("key") != 0 || cfg.CodexUpstreamIncrementalMaxChains() != 256 ||
 		cfg.CodexUpstreamIncrementalMaxChainsPerAuth() != 16 || cfg.CodexUpstreamIncrementalIdleTimeout() != 5*time.Minute ||
 		cfg.CodexUpstreamIncrementalConnMaxAge() != 8*time.Minute || cfg.CodexUpstreamIncrementalConnMaxTurns() != 20 {
 		t.Fatal("unexpected defaults")
@@ -62,11 +62,26 @@ func TestCodexUpstreamIncrementalLimitsDefault(t *testing.T) {
 	}
 }
 
+func TestCodexUpstreamIncrementalMaxFirstRequest(t *testing.T) {
+	sum := sha256.Sum256([]byte("exempt-key"))
+	inc := CodexUpstreamIncrementalConfig{MaxFirstRequestMB: 15}
+	if got := (&Config{CodexUpstreamIncremental: inc}).CodexUpstreamIncrementalMaxFirstRequestBytes("exempt-key"); got != 15<<20 {
+		t.Fatalf("no exempt keys: %d, want the bound to hold for every key", got)
+	}
+	inc.MaxFirstRequestExemptKeys = []string{"sha256:" + hex.EncodeToString(sum[:])}
+	cfg := &Config{CodexUpstreamIncremental: inc}
+	for key, want := range map[string]int{"exempt-key": 0, "another-key": 15 << 20, "": 15 << 20} {
+		if got := cfg.CodexUpstreamIncrementalMaxFirstRequestBytes(key); got != want {
+			t.Errorf("MaxFirstRequestBytes(%q) = %d, want %d", key, got, want)
+		}
+	}
+}
+
 // The block is written by hand into config.yaml and has to survive a load and
 // a management save, list included.
 func TestCodexUpstreamIncrementalSurvivesYAMLSave(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	yaml := "# operator config\ncodex-upstream-incremental:\n  mode: on\n  allow-keys:\n    - sha256:abc\n  max-first-request-mb: 20\n  conn-max-age-seconds: 420\n  conn-max-turns: 18\n"
+	yaml := "# operator config\ncodex-upstream-incremental:\n  mode: on\n  allow-keys:\n    - sha256:abc\n  max-first-request-mb: 20\n  max-first-request-exempt-keys:\n    - sha256:def\n  conn-max-age-seconds: 420\n  conn-max-turns: 18\n"
 	if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +98,7 @@ func TestCodexUpstreamIncrementalSurvivesYAMLSave(t *testing.T) {
 	}
 	got := restored.CodexUpstreamIncremental
 	if restored.CodexUpstreamIncrementalMode() != CodexUpstreamIncrementalOn || len(got.AllowKeys) != 1 || got.AllowKeys[0] != "sha256:abc" ||
-		got.MaxFirstRequestMB != 20 || got.ConnMaxAgeSeconds != 420 || got.ConnMaxTurns != 18 {
+		got.MaxFirstRequestMB != 20 || len(got.MaxFirstRequestExemptKeys) != 1 || got.MaxFirstRequestExemptKeys[0] != "sha256:def" || got.ConnMaxAgeSeconds != 420 || got.ConnMaxTurns != 18 {
 		t.Fatalf("after save and reload: %+v", got)
 	}
 

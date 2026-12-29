@@ -56,6 +56,8 @@ name = "CliRelay"
 base_url = "https://relay.example.com/v1"
 env_key = "CLIRELAY_API_KEY"
 wire_api = "responses"
+# Stay connected and send only what each turn adds
+supports_websockets = true
 # Optional: lets Codex list the models this key may use
 model_catalog_url = "https://relay.example.com/v1/codex/model-catalog"
 ```
@@ -66,6 +68,14 @@ The key goes into the environment:
 export CLIRELAY_API_KEY=sk-your-key
 codex
 ```
+
+::: tip Always include `supports_websockets = true`
+Without it, Codex uploads the whole conversation again on every turn, including every screenshot you pasted earlier. The longer the conversation, the longer the wait and the larger the traffic. With it, each picture is uploaded once.
+
+Already using Codex? Add the line and restart Codex; existing conversations carry on. If a WebSocket cannot be opened, Codex goes back to the old way by itself after a few tries.
+
+When another app lets you choose the endpoint for a Codex model, choose **Responses** rather than Chat Completions, which can only send the whole conversation every time.
+:::
 
 Details of `model_catalog_url` are in [Codex model catalog endpoint](/en/reference/codex-model-catalog).
 
