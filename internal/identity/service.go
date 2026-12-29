@@ -354,6 +354,7 @@ func (s *Service) loadPrincipal(ctx context.Context, userID, sessionID string, e
 		return Principal{}, err
 	}
 	principal.PermissionVersion = PermissionVersion
+	principal.AccountProfiles = true
 	return principal, nil
 }
 
