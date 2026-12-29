@@ -2,6 +2,8 @@
 
 Portal & Users → Portal Settings decides what **every user** gets to see in the portal. Where some people should differ, change it in their [quota template](/en/admin/quota-templates#portal-features).
 
+The notice and the switches are on the left. The picture on the right is the portal as people see it: flip a switch and its place in the picture fills in, or turns into a dashed outline. A dashed outline is something people cannot see now.
+
 ## Addresses to share
 
 | Address | For |
@@ -9,7 +11,7 @@ Portal & Users → Portal Settings decides what **every user** gets to see in th
 | `/manage/portal` | people with a username and password |
 | `/manage/key` | people who only have a key |
 
-Copy address at the top right copies the full address. The older `/manage/apikey-lookup` and `/manage/apikey-usage` redirect here, so links you already sent keep working.
+Both addresses are under the picture, with buttons to copy or open them. The older `/manage/apikey-lookup` and `/manage/apikey-usage` redirect here, so links you already sent keep working.
 
 ## Notice
 
@@ -19,7 +21,7 @@ For a typo, tick Small correction, and people who pressed Got it are not shown i
 
 ## What the portal has
 
-One switch per feature. It takes effect as soon as you flip it; there is nothing to save. The switches are grouped by where people see them.
+One switch per feature. It takes effect as soon as you flip it; there is nothing to save. The switches are grouped by where people see them. A switch that needs another one stays folded away until you turn that one on.
 
 **Usage page**
 
@@ -46,7 +48,7 @@ One switch per feature. It takes effect as soon as you flip it; there is nothing
 
 ## Why somebody does not see a feature
 
-Portal & Users → Portal Users, then Portal features in that person's menu. It lists what they get, and whether the portal settings or their quota template decide it.
+Portal & Users → Portal Users, then Portal features in that person's menu. It lists what they get. Where they differ from everybody else, it says what decided it; anything without a reason follows the portal settings.
 
 ## Who can change this page
 
