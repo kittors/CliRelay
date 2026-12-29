@@ -225,7 +225,7 @@ const created = (lang: string) => ({
   default_api_key: {
     id: "k-new",
     name: "default",
-    key: "sk-sample0000000000000000000000000",
+    key: "sk-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
     key_masked: "sk-sam••••••0000",
   },
 });
