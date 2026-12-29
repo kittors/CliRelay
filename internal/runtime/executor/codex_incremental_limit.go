@@ -21,8 +21,8 @@ const (
 	// codexWebsocketMaxMessageHeader is how the ChatGPT backend announces, on the
 	// websocket handshake, the largest message it takes. The official client
 	// (codex-rs 0.179.0) reads it and never sends more. Before the header existed
-	// the backend closed anything over 16 MiB with 1009 (openai/codex#55730);
-	// since December 2026 it has announced 128 MiB.
+	// the backend closed anything over 16 MiB with 1009 (openai/codex#55730). It
+	// announced 128 MiB at the start of December 2026 and 256 MiB at the end.
 	codexWebsocketMaxMessageHeader = "X-Codex-Websocket-Max-Message-Bytes"
 	// codexWebsocketMessageMargin is what turning a request body into a
 	// response.create message may add to it.
