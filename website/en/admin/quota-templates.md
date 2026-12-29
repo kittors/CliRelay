@@ -27,6 +27,12 @@ The channel groups, channels and models that may be used. Nothing selected means
 
 Added to every request of everybody on the template.
 
+### Portal features
+
+Follow the portal settings is the default: the same as everybody. When people on this template should differ, choose Set for this template and decide what they get and what they do not; whatever you leave alone keeps following the [portal settings](/en/admin/portal-settings).
+
+A copy of the template has them too, and deleting the template removes them.
+
 ## When quotas come back
 
 | Period | Resets |
@@ -53,7 +59,7 @@ quota of the portal user (from the template, or set by hand)
 
 ## Deleting a template
 
-People on it keep their current limits and access as settings of their own. Nobody becomes unlimited.
+People on it keep their current limits and access as settings of their own. Nobody becomes unlimited. The portal features are not kept: those follow the portal settings again.
 
 ## What people see at the limit
 

@@ -104,7 +104,10 @@ func (h *Handler) GetEndUsers(c *gin.Context) {
 		writeInternalError(c, "加载终端用户配额与用量信息", err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": items, "capabilities": accessPolicyCapabilities()})
+	capabilities := accessPolicyCapabilities()
+	// GET /end-users/:id/portal-access.
+	capabilities["portal-features"] = true
+	c.JSON(http.StatusOK, gin.H{"items": items, "capabilities": capabilities})
 }
 
 func (h *Handler) PostEndUser(c *gin.Context) {

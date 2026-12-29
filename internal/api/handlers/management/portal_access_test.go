@@ -99,9 +99,10 @@ func TestPortalFeaturesFollowThePermissionProfile(t *testing.T) {
 		}
 	}
 
-	// Nothing decided: everything the portal had stays, the news is off.
+	// Nothing decided: a user has their own things, and nothing about the tenant's
+	// accounts or from outside.
 	code, body := call(http.MethodGet, "/portal/auth/me", "cpt_bob-access", "")
-	want("me by default", code, body, http.StatusOK, `"manage-keys":true`, `"quota-resets":false`)
+	want("me by default", code, body, http.StatusOK, `"manage-keys":true`, `"quota-resets":false`, `"service-status":false`, `"account-pools":false`)
 	code, body = call(http.MethodPost, "/public/quota-resets", "cpt_alice-access", `{}`)
 	want("resets by default", code, body, http.StatusOK, `{"enabled":false}`)
 	code, body = call(http.MethodPost, "/public/quota-resets", "", `{"api_key":"sk-nobody-has-this"}`)
@@ -111,8 +112,13 @@ func TestPortalFeaturesFollowThePermissionProfile(t *testing.T) {
 	code, body = call(http.MethodPost, "/public/reset-periods", "", `{"api_key":"sk-nobody-has-this"}`)
 	want("periods for an unknown key", code, body, http.StatusUnauthorized)
 
-	code, body = call(http.MethodPut, "/portal-access", "", `{"default":{"manage-keys":false,"privacy-masking":false,"billing":false,"service-status":false},"profiles":{"gold":{"quota-resets":true,"reset-periods":true,"manage-keys":true},"gone":{"billing":true}}}`)
-	want("save", code, body, http.StatusOK)
+	code, body = call(http.MethodPut, "/portal-access", "", `{"default":{"manage-keys":false,"privacy-masking":false,"billing":false},"profiles":{"gold":{"quota-resets":true,"reset-periods":true,"manage-keys":true},"gone":{"billing":true}}}`)
+	want("save", code, body, http.StatusOK, `"requires":"account-pools"`)
+	// How the pools renew gives away what is left of them, so it takes that.
+	code, body = call(http.MethodPost, "/public/reset-periods", "cpt_alice-access", `{}`)
+	want("periods without the pools", code, body, http.StatusOK, `{"enabled":false}`)
+	code, body = call(http.MethodPut, "/portal-access", "", `{"profiles":{"gold":{"service-status":true,"account-pools":true}}}`)
+	want("give gold the pools", code, body, http.StatusOK)
 	var view portalAccessResponse
 	if err := json.Unmarshal([]byte(body), &view); err != nil {
 		t.Fatal(err)
@@ -150,9 +156,11 @@ func TestPortalFeaturesFollowThePermissionProfile(t *testing.T) {
 		want("periods for "+key, code, body, http.StatusOK, `"enabled":`+allowed)
 	}
 
-	// A published status is withheld from Bob, the notice is not.
-	code, body = call(http.MethodPut, "/service-status", "", `{"enabled":true,"notice":"tonight 23:00"}`)
-	want("publish", code, body, http.StatusOK)
+	// The status is Alice's, the notice is everybody's.
+	code, body = call(http.MethodPut, "/service-status", "", `{"notice":"tonight 23:00"}`)
+	want("post a notice", code, body, http.StatusOK)
+	code, body = call(http.MethodPost, "/public/service-status", "cpt_alice-access", `{}`)
+	want("alice reads the status", code, body, http.StatusOK, `"enabled":true`, "tonight 23:00")
 	code, body = call(http.MethodPost, "/public/service-status", "cpt_bob-access", `{}`)
 	want("bob reads the status", code, body, http.StatusOK, `"enabled":false`, "tonight 23:00")
 	if strings.Contains(body, "vendors") {

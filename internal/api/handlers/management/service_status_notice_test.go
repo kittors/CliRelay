@@ -116,25 +116,34 @@ func TestTheNoticeReachesEveryUserOnce(t *testing.T) {
 	}
 
 	// Who may not see the service status still gets the notice.
-	if code, raw := call(http.MethodPut, "/portal-access", "", `{"default":{"service-status":false}}`); code != http.StatusOK {
-		t.Fatalf("switch off: %d %s", code, raw)
-	}
-	save(http.StatusOK, `{"enabled":true}`)
 	if got := byKey(); got.Enabled || got.Notice != "maintenance tonight" {
 		t.Fatalf("without the service status: %+v", got)
 	}
-	if code, raw := call(http.MethodPut, "/portal-access", "", `{"default":{"service-status":true}}`); code != http.StatusOK {
-		t.Fatalf("switch on: %d %s", code, raw)
+	// A panel from before the switches were one publishes it here. It is the same
+	// switch as the portal's own.
+	if raw := save(http.StatusOK, `{"enabled":true,"show_pools":true}`); !strings.Contains(raw, `"enabled":true`) || !strings.Contains(raw, `"show_pools":true`) {
+		t.Fatalf("settings after publishing: %s", raw)
 	}
 	if got := portal(); !got.Enabled || got.NoticeAt != first.NoticeAt {
 		t.Fatalf("with the service status: %+v", got)
 	}
+	if code, raw := call(http.MethodPut, "/portal-access", "", `{"default":{"service-status":false}}`); code != http.StatusOK {
+		t.Fatalf("switch off: %d %s", code, raw)
+	}
+	if code, raw := call(http.MethodGet, "/service-status", "", ""); code != http.StatusOK || !strings.Contains(raw, `"enabled":false`) || !strings.Contains(raw, `"show_pools":true`) {
+		t.Fatalf("settings after switching off: %d %s", code, raw)
+	}
+	if got := portal(); got.Enabled {
+		t.Fatalf("after switching off: %+v", got)
+	}
+	save(http.StatusOK, `{"enabled":true}`)
 
 	// Figures that cannot be read do not take the notice with them.
 	if _, err := db.Exec(`ALTER TABLE usage_rollup_buckets RENAME TO usage_rollup_buckets_away`); err != nil {
 		t.Fatal(err)
 	}
 	h.statusCache.forget(tenant)
+	h.statusCache.forget(tenant + "/pools")
 	if got := portal(); got.Enabled || got.Notice != "maintenance tonight" || got.NoticeAt != first.NoticeAt {
 		t.Fatalf("while the figures cannot be read: %+v", got)
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	sqlapikey "github.com/router-for-me/CLIProxyAPI/v6/internal/storage/sqlstore/apikey"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
@@ -19,6 +20,9 @@ type permissionProfileDTO struct {
 	QuotaLimits *quota.Matrix       `json:"quota-limits"`
 	ModelRules  *[]quota.ModelRule  `json:"model-rules"`
 	ModelRoutes *[]quota.ModelRoute `json:"model-routes"`
+	// PortalFeatures 是绑定这个模板的用户在门户里与租户默认不同的功能（见
+	// internal/portalaccess）；没写的功能跟随默认。同样地，缺省表示保留现有设置。
+	PortalFeatures *map[portalaccess.Feature]bool `json:"portal-features,omitempty"`
 }
 
 func permissionProfileDTOs(profiles []usage.APIKeyPermissionProfileRow) []permissionProfileDTO {

@@ -24,6 +24,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/warmup"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/observability"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quotareset"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/servicestatus"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v6/sdk/auth"
@@ -72,7 +73,7 @@ type Handler struct {
 	poolCache poolCapacityCache
 	// statusCache does the same for the service status the portal reads (see
 	// service_status.go).
-	statusCache tenantAnswerCache[serviceStatusResponse]
+	statusCache tenantAnswerCache[servicestatus.Status]
 	// resetCache does it for the Codex quota resets, and resetWatcher reads the
 	// page that announces them (see quota_resets.go).
 	resetCache   tenantAnswerCache[quotaResetFacts]

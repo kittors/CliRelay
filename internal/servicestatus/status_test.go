@@ -178,15 +178,17 @@ func TestBuildAddsPoolsAcrossProvidersOfOneFamily(t *testing.T) {
 }
 
 func TestSettingsApply(t *testing.T) {
-	yes, text := true, "  tonight 23:00  "
-	s, err := Settings{}.Apply(Change{Enabled: &yes, Notice: &text}, testNow)
-	if err != nil || !s.Enabled || s.ShowPools || s.Notice != "tonight 23:00" || s.NoticeAt == nil {
+	// What the row said about publishing the status is still read from it, so a
+	// save has to keep it (portalaccess.Settings.Merged).
+	text := "  tonight 23:00  "
+	s, err := Settings{Enabled: true, ShowPools: true}.Apply(Change{Notice: &text}, testNow)
+	if err != nil || !s.Enabled || !s.ShowPools || s.Notice != "tonight 23:00" || s.NoticeAt == nil {
 		t.Fatalf("%+v %v", s, err)
 	}
-	// Saving something else later keeps the notice's own time.
+	// Saving the same words again keeps the notice's own time.
 	at := *s.NoticeAt
-	s, _ = s.Apply(Change{ShowPools: &yes, Notice: &text}, testNow.Add(time.Hour))
-	if !s.ShowPools || !s.NoticeAt.Equal(at) {
+	s, _ = s.Apply(Change{Notice: &text}, testNow.Add(time.Hour))
+	if !s.NoticeAt.Equal(at) {
 		t.Fatalf("%+v, want the notice left alone", s)
 	}
 	none := " "

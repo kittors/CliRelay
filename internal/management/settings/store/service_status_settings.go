@@ -19,7 +19,7 @@ const serviceStatusAttempts = 4
 // the settings in.
 var ErrServiceStatusNotPersistent = errors.New("the service status settings cannot be saved: no settings store is attached")
 
-// ServiceStatusSettings stores what a tenant shows its portal users as a
+// ServiceStatusSettings stores a tenant's notice to its portal users as a
 // runtime_settings row of that tenant.
 type ServiceStatusSettings struct{}
 
