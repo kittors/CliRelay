@@ -40,11 +40,11 @@ for (const file of files) {
     }
   }
 }
-/** 首页的画面写在组件里，不在 markdown 里。 */
-const home = ["HomeHero", "HomeDoors"].map((name) => readFileSync(`${root}.vitepress/theme/components/${name}.vue`, "utf8")).join("\n");
+/** 首页的画面和手机里的那张写在组件里，不在 markdown 里。 */
+const home = ["HomeHero", "HomeDoors", "Phone"].map((name) => readFileSync(`${root}.vitepress/theme/components/${name}.vue`, "utf8")).join("\n");
 for (const id of Object.keys(SHOTS)) {
   for (const lang of ["zh", "en"]) {
-    if (!used[lang]!.has(id) && !new RegExp(`["']${id}["']`).test(home)) problems.push(`「${id}」拍了，但 ${lang} 的页面里没用到`);
+    if (!used[lang]!.has(id) && !new RegExp(`["'/]${id}["'.]`).test(home)) problems.push(`「${id}」拍了，但 ${lang} 的页面里没用到`);
   }
 }
 if (problems.length) {
