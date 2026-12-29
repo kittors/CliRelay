@@ -65,3 +65,81 @@ func loadRuntimeIdentityFingerprintOnColdStart(provider identityfingerprint.Prov
 		return nil
 	}
 }
+
+// codexIdentityColdLoad is the one read of an account's stored identity that its
+// first requests in this process wait for.
+type codexIdentityColdLoad struct {
+	done     chan struct{}
+	deadline time.Time
+}
+
+// codexIdentityColdLoads holds a *codexIdentityColdLoad per account key.
+var codexIdentityColdLoads sync.Map
+
+// loadCodexIdentityFingerprintSelectionOnColdStart makes an account present its
+// stored identity from its first request after a restart. Without it the first
+// requests went out as whichever client happened to send them, until the
+// background refresh had read the account's profiles and policy. Requests that
+// arrive during the read wait for it too, together no longer than
+// identityFingerprintColdLoadTimeout; a slower store leaves them on the
+// provisional identity, as before.
+func loadCodexIdentityFingerprintSelectionOnColdStart(accountKey string) {
+	if accountKey == "" {
+		return
+	}
+	known, ok := codexIdentityColdLoads.Load(accountKey)
+	if !ok {
+		load := &codexIdentityColdLoad{done: make(chan struct{}), deadline: time.Now().Add(identityFingerprintColdLoadTimeout)}
+		if known, ok = codexIdentityColdLoads.LoadOrStore(accountKey, load); !ok {
+			go func() {
+				defer close(load.done)
+				storeCodexIdentityFingerprintSelectionFromStore(accountKey)
+			}()
+		}
+	}
+	load := known.(*codexIdentityColdLoad)
+	select {
+	case <-load.done:
+		return
+	default:
+	}
+	wait := time.Until(load.deadline)
+	if wait <= 0 {
+		return
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-load.done:
+	case <-timer.C:
+	}
+}
+
+// storeCodexIdentityFingerprintSelectionFromStore fills an empty selection cache
+// with the account's stored choice. An account with nothing stored is left for
+// its first client to define.
+func storeCodexIdentityFingerprintSelectionFromStore(accountKey string) {
+	profiles, err := callRuntimeListCodexIdentityFingerprintProfiles(identityfingerprint.ProviderCodex, accountKey)
+	if err != nil {
+		log.WithError(err).Warn("identity fingerprint: list Codex profiles")
+		return
+	}
+	if len(profiles) == 0 {
+		return
+	}
+	policy, err := callRuntimeGetCodexIdentityFingerprintAccountPolicy(identityfingerprint.ProviderCodex, accountKey)
+	if err != nil {
+		log.WithError(err).Warn("identity fingerprint: load Codex account policy")
+		return
+	}
+	selection := identityfingerprint.SelectCodexProfile(profiles, policy)
+	codexIdentityFingerprintSelectionCache.Lock()
+	defer codexIdentityFingerprintSelectionCache.Unlock()
+	if _, exists := codexIdentityFingerprintSelectionCache.entries[accountKey]; exists {
+		return
+	}
+	codexIdentityFingerprintSelectionCache.entries[accountKey] = codexIdentityFingerprintSelectionEntry{
+		selection: cloneCodexIdentityFingerprintSelection(selection),
+		expiresAt: time.Now().Add(codexIdentityFingerprintSelectionCacheTTL),
+	}
+}

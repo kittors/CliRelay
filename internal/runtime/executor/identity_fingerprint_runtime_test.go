@@ -37,6 +37,15 @@ func initIdentityFingerprintRuntimeDB(t *testing.T) {
 	})
 }
 
+// shortenIdentityFingerprintColdLoad makes requests give up on a blocked store
+// at once.
+func shortenIdentityFingerprintColdLoad(t *testing.T) {
+	t.Helper()
+	previous := identityFingerprintColdLoadTimeout
+	identityFingerprintColdLoadTimeout = 10 * time.Millisecond
+	t.Cleanup(func() { identityFingerprintColdLoadTimeout = previous })
+}
+
 func eventually(t *testing.T, timeout time.Duration, check func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -373,8 +382,9 @@ func TestCodexWebsocketHeadersReplayLearnedFingerprintWithoutInboundHeaders(t *t
 	ctx := contextWithInboundHeaders(http.MethodGet, "/v1/responses/ws", inbound)
 
 	first := applyCodexWebsocketHeaders(ctx, http.Header{}, cfg, auth, "codex-token")
-	if got := first.Get("User-Agent"); got != "" {
-		t.Fatalf("websocket User-Agent = %q, want empty because UA is not forwarded over websocket", got)
+	const learnedUA = "codex_cli_rs/0.159.1 (Mac OS 26.3.1; arm64) iTerm.app/3.6.9"
+	if got := first.Get("User-Agent"); got != learnedUA {
+		t.Fatalf("websocket User-Agent = %q, want the learned %q", got, learnedUA)
 	}
 	if got := first.Get("OpenAI-Beta"); got != "responses_websockets=2026-02-06" {
 		t.Fatalf("first OpenAI-Beta = %q, want learned websocket beta", got)
@@ -384,8 +394,8 @@ func TestCodexWebsocketHeadersReplayLearnedFingerprintWithoutInboundHeaders(t *t
 	}
 
 	replayed := applyCodexWebsocketHeaders(context.Background(), http.Header{}, cfg, auth, "codex-token")
-	if got := replayed.Get("User-Agent"); got != "" {
-		t.Fatalf("replayed websocket User-Agent = %q, want empty", got)
+	if got := replayed.Get("User-Agent"); got != learnedUA {
+		t.Fatalf("replayed websocket User-Agent = %q, want the learned %q", got, learnedUA)
 	}
 	if got := replayed.Get("OpenAI-Beta"); got != "responses_websockets=2026-02-06" {
 		t.Fatalf("replayed OpenAI-Beta = %q, want stored learned websocket beta", got)
@@ -588,7 +598,7 @@ func TestCodexHeadersUseOneSelectedProfileWithoutFieldMixing(t *testing.T) {
 	eventually(t, time.Second, func() bool {
 		desktopReq := httptest.NewRequest(http.MethodPost, "https://chatgpt.com/backend-api/codex/responses", nil)
 		applyCodexHeaders(desktopReq, cfg, auth, "codex-token", false)
-		return desktopReq.Header.Get("User-Agent") == "Codex Desktop/0.159.1-alpha.4 (Mac OS 26.5.2; arm64)" &&
+		return desktopReq.Header.Get("User-Agent") == "Codex Desktop/0.159.1 (Mac OS 26.5.2; arm64)" &&
 			desktopReq.Header.Get("Originator") == "Codex Desktop" &&
 			desktopReq.Header.Get("Version") == "0.159.1" &&
 			desktopReq.Header.Get("X-Codex-Beta-Features") == "remote_compaction_v2"
@@ -597,6 +607,7 @@ func TestCodexHeadersUseOneSelectedProfileWithoutFieldMixing(t *testing.T) {
 
 func TestCodexFingerprintHotPathDoesNotWaitForPersistentStore(t *testing.T) {
 	initIdentityFingerprintRuntimeDB(t)
+	shortenIdentityFingerprintColdLoad(t)
 
 	cfg := &config.Config{
 		IdentityFingerprint: config.IdentityFingerprintConfig{
@@ -739,6 +750,7 @@ func TestCodexSelectionUsesStaleCacheWhileRefreshIsBlocked(t *testing.T) {
 
 func TestCodexFingerprintConcurrentRequestsShareAsyncStoreWork(t *testing.T) {
 	initIdentityFingerprintRuntimeDB(t)
+	shortenIdentityFingerprintColdLoad(t)
 
 	cfg := &config.Config{
 		IdentityFingerprint: config.IdentityFingerprintConfig{
@@ -802,13 +814,15 @@ func TestCodexFingerprintConcurrentRequestsShareAsyncStoreWork(t *testing.T) {
 		t.Fatal("concurrent Codex fingerprint requests blocked on persistent store")
 	}
 	eventually(t, time.Second, func() bool {
-		return persistCalls.Load() >= 1 && refreshCalls.Load() >= 1
+		return persistCalls.Load() >= 1 && refreshCalls.Load() >= 2
 	})
 	if got := persistCalls.Load(); got != 1 {
 		t.Fatalf("persistent observe calls = %d, want 1", got)
 	}
-	if got := refreshCalls.Load(); got != 1 {
-		t.Fatalf("profile refresh calls = %d, want 1", got)
+	// One read the first requests waited for, one in the background after it
+	// took too long.
+	if got := refreshCalls.Load(); got != 2 {
+		t.Fatalf("profile reads = %d, want 2", got)
 	}
 }
 

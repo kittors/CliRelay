@@ -87,10 +87,13 @@ func codexIdentityFingerprint(cfg *config.Config, auth *cliproxyauth.Auth, ctx c
 		return resolved, true
 	}
 
+	accountKey, _ := identityFingerprintAccount(auth)
+	if !hasCodexIdentityFingerprintSelection(accountKey) {
+		loadCodexIdentityFingerprintSelectionOnColdStart(accountKey)
+	}
 	// Learning happens before selection so the first trusted request for a new
 	// client variant can immediately use its own complete identity bundle.
 	observed := observeRuntimeIdentityFingerprint(identityfingerprint.ProviderCodex, auth, ctx)
-	accountKey, _ := identityFingerprintAccount(auth)
 	if selection, ok := getCachedCodexIdentityFingerprintSelection(accountKey); ok {
 		if selection.Profile != nil {
 			resolved, _ := identityfingerprint.ResolveCodexProfile(cfg.IdentityFingerprint.Codex, selection.Profile)
@@ -119,6 +122,13 @@ func codexIdentityFingerprint(cfg *config.Config, auth *cliproxyauth.Auth, ctx c
 	}
 	resolved, _ := identityfingerprint.ResolveCodexSafeFallback(cfg.IdentityFingerprint.Codex)
 	return resolved, true
+}
+
+func hasCodexIdentityFingerprintSelection(accountKey string) bool {
+	codexIdentityFingerprintSelectionCache.Lock()
+	defer codexIdentityFingerprintSelectionCache.Unlock()
+	_, ok := codexIdentityFingerprintSelectionCache.entries[accountKey]
+	return ok
 }
 
 func getCachedCodexIdentityFingerprintSelection(accountKey string) (identityfingerprint.ProfileSelection, bool) {

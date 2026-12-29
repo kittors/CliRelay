@@ -187,11 +187,10 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, cfg *c
 	// Session_id, Conversation_id and the cache key stay in one cache domain.
 	applyCodexConvergenceHeaders(headers, resolveCodexConvergedIDs(cfg, auth, ginHeaders).deviceOnly(), ginHeaders)
 
-	// Match upstream: only attach Session_id when UA indicates a desktop client, and do not forward UA over websocket.
+	// Match upstream: only attach Session_id when UA indicates a desktop client.
 	if strings.Contains(headers.Get("User-Agent"), "Mac OS") && strings.TrimSpace(headers.Get("Session_id")) == "" {
 		headers.Set("Session_id", uuid.NewString())
 	}
-	headers.Del("User-Agent")
 
 	isAPIKey := false
 	if auth != nil && auth.Attributes != nil {
@@ -238,13 +237,14 @@ func applyCodexWebsocketHeaders(ctx context.Context, headers http.Header, cfg *c
 			}
 		}
 	}
-	// Ensure UA remains absent even if custom headers attempted to set it.
-	// Version stays: ChatGPT still gates the model on it when the socket
-	// carries no User-Agent.
+	// The handshake keeps its User-Agent, the one the account's HTTP requests
+	// carry: Codex sends the same on both (codex-cli 0.179.0, recorded
+	// 2026-12-30). Leaving it out does not send a handshake without one. net/http
+	// fills in "Go-http-client/1.1", which no Codex client sends and which
+	// contradicts what the same account says over HTTP.
 	if !isAPIKey {
 		raiseCodexPresentedClientVersion(headers, codexRequestModel(ctx))
 	}
-	headers.Del("User-Agent")
 
 	return headers
 }
