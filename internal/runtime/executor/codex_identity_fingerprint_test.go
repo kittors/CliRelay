@@ -120,8 +120,8 @@ func TestApplyCodexWebsocketHeadersIdentityFingerprintOverridesClientHeaders(t *
 
 	got := applyCodexWebsocketHeaders(ctx, headers, cfg, nil, "token")
 
-	if ua := got.Get("User-Agent"); ua != "" {
-		t.Fatalf("User-Agent = %q, want empty (upstream does not forward UA over websocket)", ua)
+	if ua := got.Get("User-Agent"); ua != "codex_cli_rs/9.9.9" {
+		t.Fatalf("User-Agent = %q, want the fingerprint's: without one net/http sends its own", ua)
 	}
 	if beta := got.Get("OpenAI-Beta"); beta != "responses_websockets=test" {
 		t.Fatalf("OpenAI-Beta = %q, want fingerprint value", beta)

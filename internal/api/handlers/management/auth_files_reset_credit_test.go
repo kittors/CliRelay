@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -140,8 +141,8 @@ func TestPostAuthFileResetCreditFIFOConsumeAndClearQuota(t *testing.T) {
 	if strings.TrimSpace(seenConsumePayload["redeem_request_id"]) == "" {
 		t.Fatal("expected generated redeem_request_id")
 	}
-	if seenUA != config.DefaultCodexFingerprintUserAgent {
-		t.Fatalf("User-Agent = %q, want %q", seenUA, config.DefaultCodexFingerprintUserAgent)
+	if want := identityfingerprint.CodexUserAgentAtCurrentRelease(config.DefaultCodexFingerprintUserAgent); seenUA != want {
+		t.Fatalf("User-Agent = %q, want %q", seenUA, want)
 	}
 	if seenOriginator != config.DefaultCodexFingerprintOriginator {
 		t.Fatalf("Originator = %q, want %q", seenOriginator, config.DefaultCodexFingerprintOriginator)

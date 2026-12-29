@@ -10,6 +10,7 @@ import (
 	codexauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/codex"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/codexclientver"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/misc"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
@@ -158,7 +159,7 @@ func raiseCodexPresentedClientVersion(headers http.Header, model string) {
 	}
 	current := strings.TrimSpace(headers.Get("Version"))
 	if current == "" {
-		current = codexVersionFromUserAgent(headers.Get("User-Agent"))
+		current = identityfingerprint.CodexUserAgentVersion(headers.Get("User-Agent"))
 	}
 	if current != "" && compareCodexClientVersion(current, required) >= 0 {
 		return
@@ -168,31 +169,18 @@ func raiseCodexPresentedClientVersion(headers http.Header, model string) {
 	if ua == "" {
 		return
 	}
-	headers.Set("User-Agent", replaceCodexVersionInUserAgent(ua, required))
+	headers.Set("User-Agent", codexUserAgentAtVersion(ua, required))
 }
 
-func replaceCodexVersionInUserAgent(ua, version string) string {
-	lower := strings.ToLower(ua)
-	for _, prefix := range []string{"codex_cli_rs/", "codex-tui/", "codex-cli/", "codex desktop/"} {
-		idx := strings.Index(lower, prefix)
-		if idx < 0 {
-			continue
-		}
-		start := idx + len(prefix)
-		end := start
-		for end < len(ua) {
-			c := ua[end]
-			if (c >= '0' && c <= '9') || c == '.' {
-				end++
-				continue
-			}
-			break
-		}
-		if end > start {
-			return ua[:start] + version + ua[end:]
-		}
+// codexUserAgentAtVersion presents ua at version. A User-Agent that names no
+// Codex client becomes the default one, which is what an account without an
+// identity of its own presents.
+func codexUserAgentAtVersion(ua, version string) string {
+	if raised, ok := identityfingerprint.CodexUserAgentAtVersion(ua, version); ok {
+		return raised
 	}
-	return "codex_cli_rs/" + version
+	raised, _ := identityfingerprint.CodexUserAgentAtVersion(codexUserAgent, version)
+	return raised
 }
 
 func codexCreds(a *cliproxyauth.Auth) (apiKey, baseURL string) {
@@ -264,7 +252,7 @@ func codexAuthClientIdentity(cfg *config.Config, auth *cliproxyauth.Auth, ctx co
 	if originator == "" {
 		originator = codexOriginator
 	}
-	return userAgent, originator
+	return identityfingerprint.CodexUserAgentAtCurrentRelease(userAgent), originator
 }
 
 // codexAuthRefreshReason maps the credential's current health state onto the
