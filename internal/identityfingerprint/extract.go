@@ -397,6 +397,13 @@ func MergeObservation(existing *LearnedRecord, obs Observation) MergeResult {
 		isNewerVersion(record.Version, obs.Version) {
 		return MergeResult{Record: record, Changed: true, Reason: "older_version_last_seen"}
 	}
+	if obs.Provider == ProviderCodex {
+		onMachine, newer := codexObservationOnLearnedMachine(record, obs)
+		if !newer {
+			return fillLearnedCodexRecord(record, obs, now)
+		}
+		obs = onMachine
+	}
 	if strings.TrimSpace(obs.ClientProduct) != "" {
 		record.ClientProduct = strings.TrimSpace(obs.ClientProduct)
 	}

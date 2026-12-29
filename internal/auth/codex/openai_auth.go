@@ -19,6 +19,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/auth/refreshguard"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
@@ -142,7 +143,7 @@ func resolveCodexAuthClientIdentity(cfg *config.Config) (userAgent, originator s
 	if originator == "" {
 		originator = config.DefaultCodexFingerprintOriginator
 	}
-	return userAgent, originator
+	return identityfingerprint.CodexUserAgentAtCurrentRelease(userAgent), originator
 }
 
 // applyIdentityHeaders keeps auth.openai.com calls aligned with official
@@ -154,7 +155,7 @@ func (o *CodexAuth) applyIdentityHeaders(req *http.Request) {
 	}
 	userAgent := strings.TrimSpace(o.userAgent)
 	if userAgent == "" {
-		userAgent = config.DefaultCodexFingerprintUserAgent
+		userAgent = identityfingerprint.CodexUserAgentAtCurrentRelease(config.DefaultCodexFingerprintUserAgent)
 	}
 	originator := strings.TrimSpace(o.originator)
 	if originator == "" {

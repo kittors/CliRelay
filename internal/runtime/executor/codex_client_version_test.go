@@ -45,3 +45,8 @@ func TestManifestRecordsMinimalClientVersion(t *testing.T) {
 		t.Fatalf("required = %q, want the manifest minimum above an older official client", got)
 	}
 }
+
+// codexOfficialVersion pins the current Codex release and returns the undo.
+func codexOfficialVersion(version string) func() {
+	return codexclientver.SetOfficialForTest(version)
+}

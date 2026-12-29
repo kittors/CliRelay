@@ -253,7 +253,7 @@ func TestObserveIdentityFingerprintSkipsRecentUnchangedLastSeenWrite(t *testing.
 	if err != nil {
 		t.Fatalf("ObserveIdentityFingerprint later returned error: %v", err)
 	}
-	if !result.Changed || result.Reason != "merged_profile" {
+	if !result.Changed || result.Reason != "known_release_last_seen" {
 		t.Fatalf("later result = %+v, want throttled window elapsed update", result)
 	}
 	if !record.LastSeenAt.After(firstSeen) {
