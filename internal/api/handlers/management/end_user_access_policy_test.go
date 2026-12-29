@@ -114,7 +114,7 @@ func TestGetEndUsersReturnsEffectivePolicyUsageAndCapabilities(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if !body.Capabilities["access-policy"] || !body.Capabilities["model-fallback"] || !body.Capabilities["batch-profile-binding"] {
+	if !body.Capabilities["access-policy"] || !body.Capabilities["model-fallback"] || !body.Capabilities["batch-profile-binding"] || !body.Capabilities["portal-features"] {
 		t.Fatalf("capabilities = %+v", body.Capabilities)
 	}
 	if len(body.Items) != 1 {
