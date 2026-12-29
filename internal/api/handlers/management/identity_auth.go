@@ -227,6 +227,8 @@ func identityError(c *gin.Context, err error) {
 		status, code = http.StatusConflict, "version_conflict"
 	case errors.Is(err, identity.ErrProtectedResource):
 		status, code = http.StatusConflict, "protected_resource"
+	case errors.Is(err, identity.ErrUsernameTaken):
+		status, code = http.StatusConflict, "username_taken"
 	case errors.Is(err, identity.ErrValidation):
 		status, code = http.StatusBadRequest, "validation_failed"
 	case errors.Is(err, sql.ErrNoRows):
@@ -273,15 +275,6 @@ func (h *Handler) PutPassword(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
-}
-
-func (h *Handler) GetTenants(c *gin.Context) {
-	items, err := h.identity().ListTenants(c.Request.Context())
-	if err != nil {
-		writeInternalError(c, "获取租户列表", err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"items": items})
 }
 
 func (h *Handler) PostTenant(c *gin.Context) {
@@ -370,22 +363,6 @@ func (h *Handler) PostUser(c *gin.Context) {
 		User:            user,
 		InitialPassword: initialPassword,
 	})
-}
-
-func (h *Handler) PostUserResetPassword(c *gin.Context) {
-	principal, _ := principalFromContext(c)
-	var body struct {
-		Password string `json:"password"`
-	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		writeInvalidBodyError(c, err)
-		return
-	}
-	if err := h.identity().ResetPassword(c.Request.Context(), principal, principal.EffectiveTenant.ID, c.Param("id"), body.Password); err != nil {
-		identityError(c, err)
-		return
-	}
-	c.Status(http.StatusNoContent)
 }
 
 func (h *Handler) GetRoles(c *gin.Context) {
@@ -638,24 +615,6 @@ func isTenantScopedManagementPath(path string) bool {
 	default:
 		return false
 	}
-}
-
-func (h *Handler) PatchUser(c *gin.Context) {
-	principal, _ := principalFromContext(c)
-	var body struct {
-		Status  string `json:"status"`
-		Version int64  `json:"version"`
-	}
-	if err := c.ShouldBindJSON(&body); err != nil {
-		writeInvalidBodyError(c, err)
-		return
-	}
-	user, err := h.identity().UpdateUserStatus(c.Request.Context(), principal, principal.EffectiveTenant.ID, c.Param("id"), body.Status, body.Version)
-	if err != nil {
-		identityError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, user)
 }
 
 func (h *Handler) PutUserRoles(c *gin.Context) {

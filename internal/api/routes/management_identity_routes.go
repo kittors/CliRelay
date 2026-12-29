@@ -19,6 +19,7 @@ func registerIdentityAuthRoutes(engine *gin.Engine, h *managementhandlers.Handle
 	auth.POST("/logout", h.PostLogout)
 	auth.GET("/me", h.GetMe)
 	auth.PUT("/password", h.PutPassword)
+	auth.PATCH("/profile", h.PatchOwnProfile)
 
 	portal := engine.Group("/v0/portal")
 	portal.Use(middlewares...)
@@ -64,6 +65,10 @@ func registerManagementIdentityRoutes(group *gin.RouterGroup, h *managementhandl
 	group.POST("/tenants", h.PostTenant)
 	group.PATCH("/tenants/:id", h.PatchTenant)
 	group.DELETE("/tenants/:id", h.DeleteTenant)
+	// The administrators of a tenant, from the platform's tenant list: who they
+	// are signed in as and with what, without switching into the tenant.
+	group.PATCH("/tenants/:id/admins/:user_id", h.PatchTenantAdmin)
+	group.POST("/tenants/:id/admins/:user_id/password", h.PostTenantAdminPassword)
 
 	group.GET("/users", h.GetUsers)
 	group.POST("/users", h.PostUser)

@@ -102,6 +102,8 @@ func permissionForManagementRequest(method, path string) string {
 		return "platform.tenants.read"
 	case relative == "/tenants" && method == http.MethodPost:
 		return "platform.tenants.create"
+	case strings.HasPrefix(relative, "/tenants/") && strings.Contains(relative, "/admins/"):
+		return "platform.users.manage"
 	case strings.HasPrefix(relative, "/tenants/"):
 		return "platform.tenants.update"
 	case relative == "/users" && method == http.MethodGet:

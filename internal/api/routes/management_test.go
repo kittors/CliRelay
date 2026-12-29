@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 450; got != want {
+	if got, want := len(routes), 453; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -347,6 +347,7 @@ func expectedManagementRoutes() []string {
 		"POST /v0/auth/logout",
 		"POST /v0/auth/refresh",
 		"PUT /v0/auth/password",
+		"PATCH /v0/auth/profile",
 		"GET /v0/portal/api-keys",
 		"POST /v0/portal/api-keys",
 		"GET /v0/portal/api-keys/:id/secret",
@@ -388,6 +389,8 @@ func expectedManagementRoutes() []string {
 		"POST /v0/management/tenants",
 		"PATCH /v0/management/tenants/:id",
 		"DELETE /v0/management/tenants/:id",
+		"PATCH /v0/management/tenants/:id/admins/:user_id",
+		"POST /v0/management/tenants/:id/admins/:user_id/password",
 		"GET /v0/management/users",
 		"POST /v0/management/users",
 		"POST /v0/management/users/:id/reset-password",
