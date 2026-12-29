@@ -54,6 +54,9 @@ func newPortalProfilesFixture(t *testing.T) portalProfilesFixture {
 	router.GET("/profiles", h.GetAPIKeyPermissionProfiles)
 	router.PUT("/profiles", h.PutAPIKeyPermissionProfiles)
 	router.GET("/end-users/:id/portal-access", h.GetEndUserPortalAccess)
+	router.PUT("/end-users/:id/portal-access", h.PutEndUserPortalAccess)
+	router.GET("/api-key-entries/:id/portal-access", h.GetAPIKeyPortalAccess)
+	router.PUT("/api-key-entries/:id/portal-access", h.PutAPIKeyPortalAccess)
 	router.PUT("/sensitive-words/portal", h.PutWordPortal)
 	router.PUT("/sensitive-words/portal/users/:id", h.PutWordPortalUser)
 	f.call = func(method, path, body string, wantCode int) string {
@@ -121,21 +124,21 @@ func TestProfilesCarryTheirPortalFeatures(t *testing.T) {
 
 func TestEndUserPortalAccessSaysWhatDecides(t *testing.T) {
 	f := newPortalProfilesFixture(t)
-	read := func(userID string) (map[portalaccess.Feature]endUserPortalFeature, endUserPortalAccess) {
+	read := func(userID string) (map[portalaccess.Feature]subjectPortalFeature, subjectPortalAccess) {
 		t.Helper()
-		var body endUserPortalAccess
+		var body subjectPortalAccess
 		if err := json.Unmarshal([]byte(f.call(http.MethodGet, "/end-users/"+userID+"/portal-access", "", http.StatusOK)), &body); err != nil {
 			t.Fatal(err)
 		}
-		out := map[portalaccess.Feature]endUserPortalFeature{}
+		out := map[portalaccess.Feature]subjectPortalFeature{}
 		for _, feature := range body.Features {
 			out[feature.ID] = feature
 		}
 		return out, body
 	}
-	expect := func(step string, got, want endUserPortalFeature) {
+	expect := func(step string, got, want subjectPortalFeature) {
 		t.Helper()
-		if got != want {
+		if got.ID != want.ID || got.Allowed != want.Allowed || got.Source != want.Source || got.BlockedBy != want.BlockedBy {
 			t.Fatalf("%s: %+v, want %+v", step, got, want)
 		}
 	}
@@ -147,19 +150,19 @@ func TestEndUserPortalAccessSaysWhatDecides(t *testing.T) {
 	if body.ProfileID != "gold" || body.ProfileName != "Gold" {
 		t.Fatalf("alice's profile: %+v", body)
 	}
-	expect("status", alice[portalaccess.ServiceStatus], endUserPortalFeature{ID: portalaccess.ServiceStatus, Allowed: true, Source: portalAccessFromTenant})
-	expect("news", alice[portalaccess.QuotaResets], endUserPortalFeature{ID: portalaccess.QuotaResets, Allowed: true, Source: portalAccessFromProfile})
-	expect("pools", alice[portalaccess.AccountPools], endUserPortalFeature{ID: portalaccess.AccountPools, Source: portalAccessFromProfile})
+	expect("status", alice[portalaccess.ServiceStatus], subjectPortalFeature{ID: portalaccess.ServiceStatus, Allowed: true, Source: portalaccess.FromTenant})
+	expect("news", alice[portalaccess.QuotaResets], subjectPortalFeature{ID: portalaccess.QuotaResets, Allowed: true, Source: portalaccess.FromProfile})
+	expect("pools", alice[portalaccess.AccountPools], subjectPortalFeature{ID: portalaccess.AccountPools, Source: portalaccess.FromProfile})
 	// Its own switch is on; the profile took away what it is a part of.
-	expect("periods", alice[portalaccess.ResetPeriods], endUserPortalFeature{ID: portalaccess.ResetPeriods, Source: portalAccessFromProfile, BlockedBy: portalaccess.AccountPools})
-	expect("words", alice[sensitiveWordsFeature], endUserPortalFeature{ID: sensitiveWordsFeature, Source: portalAccessFromAccount})
+	expect("periods", alice[portalaccess.ResetPeriods], subjectPortalFeature{ID: portalaccess.ResetPeriods, Source: portalaccess.FromProfile, BlockedBy: portalaccess.AccountPools})
+	expect("words", alice[sensitiveWordsFeature], subjectPortalFeature{ID: sensitiveWordsFeature, Source: portalaccess.FromAccount})
 
 	bob, body := read(f.bob)
 	if body.ProfileID != "" || body.ProfileName != "" {
 		t.Fatalf("bob has no profile: %+v", body)
 	}
-	expect("bob's periods", bob[portalaccess.ResetPeriods], endUserPortalFeature{ID: portalaccess.ResetPeriods, Allowed: true, Source: portalAccessFromTenant})
-	expect("bob's words", bob[sensitiveWordsFeature], endUserPortalFeature{ID: sensitiveWordsFeature, Allowed: true, Source: portalAccessFromTenant})
+	expect("bob's periods", bob[portalaccess.ResetPeriods], subjectPortalFeature{ID: portalaccess.ResetPeriods, Allowed: true, Source: portalaccess.FromTenant})
+	expect("bob's words", bob[sensitiveWordsFeature], subjectPortalFeature{ID: sensitiveWordsFeature, Allowed: true, Source: portalaccess.FromTenant})
 
 	f.call(http.MethodGet, "/end-users/"+uuid.NewString()+"/portal-access", "", http.StatusNotFound)
 }

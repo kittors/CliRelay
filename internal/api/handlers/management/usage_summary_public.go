@@ -3,6 +3,7 @@ package management
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	apikeysettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/apikey"
@@ -11,16 +12,38 @@ import (
 )
 
 type usageSummaryResponse struct {
-	Found       bool             `json:"found"`
-	Range       string           `json:"range"`
-	Stats       usageStatsBody   `json:"stats"`
+	Found bool   `json:"found"`
+	Range string `json:"range"`
+	// Stats is what was used today, absent for a caller who may not see it.
+	Stats       *usageStatsBody  `json:"stats,omitempty"`
 	Limits      *usageLimitsBody `json:"limits,omitempty"`
 	QuotaScopes []quotaScopeBody `json:"quota-scopes,omitempty"`
+	// QuotaLeft is how much of every limit that applies is left, for a caller that
+	// may see it.
+	QuotaLeft []quotaLeftBody `json:"quota-left,omitempty"`
+	// Display says which figures the caller may see; the ones it withholds are
+	// missing here, or 0 in a quota scope.
+	Display portalDisplay `json:"display"`
 }
 
 type usageStatsBody struct {
-	TotalCalls int64   `json:"total_calls"`
-	QuotaCost  float64 `json:"quota_cost"`
+	TotalCalls  int64   `json:"total_calls"`
+	TotalTokens int64   `json:"total_tokens"`
+	QuotaCost   float64 `json:"quota_cost"`
+}
+
+// quotaLeftBody is what is left of one limit. A request has to pass the limits of
+// the key and of the account the key belongs to, so it is the smaller remainder
+// of the two. Shared marks the account's: the account's other keys draw on it as
+// well. The holder of a key is told that remainder and nothing else about the
+// account.
+type quotaLeftBody struct {
+	Metric quota.Metric `json:"metric"`
+	Window quota.Period `json:"window"`
+	Left   float64      `json:"left"`
+	Shared bool         `json:"shared,omitempty"`
+	// ResetsAt is given for the 5 hour window, the only one the server anchors.
+	ResetsAt *time.Time `json:"resets-at,omitempty"`
 }
 
 type quotaScopeBody struct {
@@ -35,14 +58,18 @@ type quotaScopeBody struct {
 	QuotaUsage  quota.UsageView `json:"quota-usage"`
 }
 
-func newQuotaScopeBody(scope string, period quota.PeriodSpendingLimits, limits quota.Matrix, snapshot usage.QuotaUsageSnapshot) quotaScopeBody {
+func newQuotaScopeBody(scope string, period quota.PeriodSpendingLimits, limits quota.Matrix, snapshot usage.QuotaUsageSnapshot, display portalDisplay) quotaScopeBody {
+	snapshot.Total = display.used(snapshot.Total, limits)
+	if !display.Balance {
+		period = quota.PeriodSpendingLimits{}
+	}
 	used := snapshot.PeriodSpending()
 	return quotaScopeBody{
 		Scope:                scope,
 		PeriodSpending:       quota.BuildPeriodSpending(period, used),
 		DailySpendingUsed:    used.Day,
 		LifetimeSpendingUsed: used.Lifetime,
-		QuotaLimits:          limits,
+		QuotaLimits:          display.limits(limits),
 		QuotaUsage:           snapshot.UsageView(nil),
 	}
 }
@@ -59,10 +86,29 @@ type usageLimitsBody struct {
 	DailySpendingUsed  *float64 `json:"daily-spending-used,omitempty"`
 }
 
+// shown drops what display withholds, and is nil once nothing is left.
+func (b *usageLimitsBody) shown(display portalDisplay) *usageLimitsBody {
+	if b == nil {
+		return nil
+	}
+	out := *b
+	if !display.RequestsLeft {
+		out.DailyLimit, out.DailyUsed, out.TotalQuota, out.TotalUsed = nil, nil, nil, nil
+	}
+	if !display.Balance {
+		out.SpendingLimit, out.SpendingUsed, out.DailySpendingLimit, out.DailySpendingUsed = nil, nil, nil, nil
+	}
+	if out == (usageLimitsBody{}) {
+		return nil
+	}
+	return &out
+}
+
 // GetPublicUsageSummary returns today's call count and quota cost for an API key.
 // It is lightweight enough to be polled.
 // `found` reflects API Key existence (not disabled), not whether it was used today.
 // When the key has daily/total/spending limits, `limits` includes only those fields.
+// What the tenant does not show the caller is left out (portalDisplay).
 func (h *Handler) GetPublicUsageSummary(c *gin.Context) {
 	req, status, message := readPublicLookupRequest(c)
 	if message != "" {
@@ -74,6 +120,11 @@ func (h *Handler) GetPublicUsageSummary(c *gin.Context) {
 		return
 	}
 
+	display, err := h.publicSubjectDisplay(c, subject)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
+		return
+	}
 	stats, err := usage.QueryStats(subject.logQueryParams(1))
 	if err != nil {
 		writeInternalError(c, "查询公开用量汇总", err)
@@ -92,21 +143,22 @@ func (h *Handler) GetPublicUsageSummary(c *gin.Context) {
 	if subject.EndUserID != "" {
 		limits = buildEndUserUsageLimits(subject.EndUserID)
 	}
-	quotaScopes, err := buildPublicQuotaScopes(subject, row)
+	quotas, err := loadPublicQuotas(subject, row)
 	if err != nil {
 		writeInternalError(c, "查询公开配额使用情况", err)
 		return
 	}
 
 	resp := usageSummaryResponse{
-		Found: found,
-		Range: "today",
-		Stats: usageStatsBody{
-			TotalCalls: stats.Total,
-			QuotaCost:  stats.TotalCost,
-		},
-		Limits:      limits,
-		QuotaScopes: quotaScopes,
+		Found:       found,
+		Range:       "today",
+		Limits:      limits.shown(display),
+		QuotaScopes: quotas.scopes(subject, display),
+		QuotaLeft:   quotas.left(display),
+		Display:     display,
+	}
+	if display.TodayUsage {
+		resp.Stats = &usageStatsBody{TotalCalls: stats.Total, TotalTokens: stats.TotalTokens, QuotaCost: stats.TotalCost}
 	}
 	c.JSON(http.StatusOK, resp)
 }
@@ -204,32 +256,94 @@ func buildPublicUsageLimits(apiKey string, row *usage.APIKeyRow) *usageLimitsBod
 	return out
 }
 
-func buildPublicQuotaScopes(subject publicUsageSubject, row *usage.APIKeyRow) ([]quotaScopeBody, error) {
-	out := make([]quotaScopeBody, 0, 2)
-	if subject.EndUserID != "" {
-		accountQuota := usage.GetEndUserQuota(subject.EndUserID)
-		if accountQuota != nil {
-			effective := usage.EffectiveEndUserQuota(*accountQuota)
-			snapshot, err := usage.QueryEndUserQuotaUsageSnapshot(subject.TenantID, subject.EndUserID)
+// publicQuota is one owner of limits, a portal account or a key, and what it has
+// used of them.
+type publicQuota struct {
+	period quota.PeriodSpendingLimits
+	limits quota.Matrix
+	usage  usage.QuotaUsageSnapshot
+}
+
+// publicQuotas are the limits a caller's requests have to pass.
+type publicQuotas struct {
+	account, key *publicQuota
+}
+
+func loadPublicQuotas(subject publicUsageSubject, row *usage.APIKeyRow) (publicQuotas, error) {
+	var out publicQuotas
+	accountID := subject.EndUserID
+	if accountID == "" && row != nil && !row.Disabled {
+		accountID = strings.TrimSpace(row.EndUserID)
+	}
+	if accountID != "" {
+		if account := usage.GetEndUserQuota(accountID); account != nil {
+			effective := usage.EffectiveEndUserQuota(*account)
+			snapshot, err := usage.QueryEndUserQuotaUsageSnapshot(subject.TenantID, accountID)
 			if err != nil {
-				return nil, err
+				return out, err
 			}
-			out = append(out, newQuotaScopeBody("account", effective.PeriodSpendingLimits, effective.QuotaMatrix(), snapshot))
-		}
-		// Portal token requests represent the account only. Raw owned keys include both scopes.
-		if subject.APIKey == "" {
-			return out, nil
+			out.account = &publicQuota{period: effective.PeriodSpendingLimits, limits: effective.QuotaMatrix(), usage: snapshot}
 		}
 	}
-	if row != nil && !row.Disabled {
-		keyLimits := row.PeriodSpendingLimits
-		keyLimits.Day = row.DailySpendingLimit
+	// A portal session stands for the account, not for one of its keys.
+	if subject.APIKey != "" && row != nil && !row.Disabled {
+		period := row.PeriodSpendingLimits
+		period.Day = row.DailySpendingLimit
 		snapshot, err := usage.QueryAPIKeyQuotaUsageSnapshot(subject.TenantID, row.ID)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		limits := apikeysettings.KeyQuotaMatrix(usage.EffectiveAPIKeyRowForTenant(subject.TenantID, *row))
-		out = append(out, newQuotaScopeBody("key", keyLimits, limits, snapshot))
+		out.key = &publicQuota{period: period, limits: limits, usage: snapshot}
 	}
 	return out, nil
+}
+
+// scopes are the limits and the usage in full: the account's for its own
+// session, the key's for whoever holds the key.
+func (q publicQuotas) scopes(subject publicUsageSubject, display portalDisplay) []quotaScopeBody {
+	out := make([]quotaScopeBody, 0, 2)
+	if q.account != nil && subject.EndUserID != "" {
+		out = append(out, newQuotaScopeBody("account", q.account.period, q.account.limits, q.account.usage, display))
+	}
+	if q.key != nil {
+		out = append(out, newQuotaScopeBody("key", q.key.period, q.key.limits, q.key.usage, display))
+	}
+	return out
+}
+
+func (q publicQuotas) left(display portalDisplay) []quotaLeftBody {
+	var out []quotaLeftBody
+	for _, metric := range quota.OrderedMetrics {
+		if !display.shows(metric) {
+			continue
+		}
+		for _, window := range quota.OrderedWindows {
+			var least *quotaLeftBody
+			for _, from := range []*publicQuota{q.key, q.account} {
+				left := from.left(metric, window)
+				if left != nil && (least == nil || left.Left < least.Left) {
+					left.Shared = from == q.account && q.key != nil
+					least = left
+				}
+			}
+			if least != nil {
+				out = append(out, *least)
+			}
+		}
+	}
+	return out
+}
+
+// left is nil without a limit on that cell.
+func (q *publicQuota) left(metric quota.Metric, window quota.Period) *quotaLeftBody {
+	if q == nil || q.limits.Value(metric, window) <= 0 {
+		return nil
+	}
+	out := &quotaLeftBody{Metric: metric, Window: window, Left: max(0, q.limits.Value(metric, window)-q.usage.Total.Value(metric, window))}
+	if window == quota.PeriodFiveHour && !q.usage.FiveHourWindowStart.IsZero() {
+		resetsAt := q.usage.FiveHourWindowStart.UTC().Add(quota.FiveHourWindowDuration)
+		out.ResetsAt = &resetsAt
+	}
+	return out
 }

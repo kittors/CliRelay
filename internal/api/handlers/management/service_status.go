@@ -53,7 +53,7 @@ func (h *Handler) PostPublicServiceStatus(c *gin.Context) {
 		writeError(c, http.StatusUnauthorized, "invalid_api_key", "Invalid API key：该密钥不存在或已停用")
 		return
 	}
-	access, profileID, err := h.publicSubjectAccess(c, subject)
+	access, scope, err := h.publicSubjectAccess(c, subject)
 	if err != nil {
 		writeInternalError(c, "读取门户功能权限", err)
 		return
@@ -65,8 +65,8 @@ func (h *Handler) PostPublicServiceStatus(c *gin.Context) {
 		return
 	}
 	response := serviceStatusResponse{Notice: settings.Notice, NoticeAt: settings.NoticeAt}
-	if access.Allowed(profileID, portalaccess.ServiceStatus) {
-		pools := access.Allowed(profileID, portalaccess.AccountPools)
+	if access.Allowed(scope, portalaccess.ServiceStatus) {
+		pools := access.Allowed(scope, portalaccess.AccountPools)
 		status, err := h.serviceStatus(c.Request.Context(), subject.TenantID, pools)
 		switch {
 		case err == nil:
@@ -137,8 +137,8 @@ func (h *Handler) answerServiceStatusSettings(c *gin.Context, tenantID string, s
 		writeInternalError(c, "读取门户功能权限", err)
 		return
 	}
-	settings.Enabled, _ = access.On("", portalaccess.ServiceStatus)
-	settings.ShowPools, _ = access.On("", portalaccess.AccountPools)
+	settings.Enabled, _ = access.On(portalaccess.Scope{}, portalaccess.ServiceStatus)
+	settings.ShowPools, _ = access.On(portalaccess.Scope{}, portalaccess.AccountPools)
 	c.JSON(http.StatusOK, serviceStatusSettingsResponse{Settings: settings, NoticeMaxLength: servicestatus.MaxNoticeRunes, NoticeEdits: true})
 }
 

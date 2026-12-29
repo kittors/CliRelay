@@ -567,17 +567,22 @@ func (h *Handler) GetPortalAPIKeys(c *gin.Context) {
 		endUserError(c, err)
 		return
 	}
-	active := activePortalKeys(items)
+	display, err := accountPortalDisplay(c.Request.Context(), user)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
+		return
+	}
+	active := activePortalKeys(items, display)
 	decorateEndUserKeyExpiries(user.TenantID, active)
 	c.JSON(http.StatusOK, gin.H{"items": active, "capabilities": accessPolicyCapabilities()})
 }
 
 // activePortalKeys 只把启用的 Key 交给门户：暂停由管理员决定，也只能由管理员恢复。
-func activePortalKeys(items []enduser.APIKey) []enduser.APIKey {
+func activePortalKeys(items []enduser.APIKey, display portalDisplay) []enduser.APIKey {
 	out := make([]enduser.APIKey, 0, len(items))
 	for _, item := range items {
 		if !item.Disabled {
-			out = append(out, portalKeyView(item))
+			out = append(out, portalKeyView(item, display))
 		}
 	}
 	return out
@@ -638,6 +643,11 @@ func (h *Handler) PatchPortalAPIKey(c *gin.Context) {
 		endUserError(c, enduser.ErrPermissionDenied)
 		return
 	}
+	display, err := accountPortalDisplay(c.Request.Context(), user)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
+		return
+	}
 	keyID := c.Param("id")
 	svc := h.endUserService()
 	if !body.isEmpty() {
@@ -657,7 +667,7 @@ func (h *Handler) PatchPortalAPIKey(c *gin.Context) {
 	}
 	for _, item := range items {
 		if item.ID == keyID {
-			c.JSON(http.StatusOK, portalKeyView(item))
+			c.JSON(http.StatusOK, portalKeyView(item, display))
 			return
 		}
 	}
@@ -678,7 +688,7 @@ func (h *Handler) PostPortalAPIKeyRotate(c *gin.Context) {
 		writeAPIKeyCacheRefreshError(c, err)
 		return
 	}
-	result.APIKey = portalKeyView(result.APIKey)
+	result.APIKey = portalKeyView(result.APIKey, portalDisplay{})
 	c.JSON(http.StatusOK, result)
 }
 

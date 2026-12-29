@@ -3,14 +3,15 @@ package portalaccess
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 )
 
 func TestSettingsStartWithTheUsersOwnThings(t *testing.T) {
 	var none Settings
 	for _, feature := range Features() {
-		want := feature == ManageKeys || feature == PrivacyMasking || feature == Billing
-		if none.Allowed("", feature) != want || none.Allowed("any", feature) != want {
+		want := !slices.Contains([]Feature{ServiceStatus, AccountPools, ResetPeriods, QuotaResets}, feature)
+		if none.Allowed(Scope{}, feature) != want || none.Allowed(Scope{ProfileID: "any"}, feature) != want {
 			t.Errorf("%s: %v before the tenant decides, want %v", feature, !want, want)
 		}
 	}
@@ -26,22 +27,22 @@ func TestAFeatureNeedsTheOneItIsAPartOf(t *testing.T) {
 		Default:  map[Feature]bool{ServiceStatus: true, AccountPools: false, ResetPeriods: true},
 		Profiles: map[string]map[Feature]bool{"vip": {AccountPools: true}, "trial": {ServiceStatus: false, AccountPools: true}},
 	}
-	if s.Allowed("", ResetPeriods) || s.BlockedBy("", ResetPeriods) != AccountPools {
-		t.Fatalf("without the pools: allowed %v, blocked by %q", s.Allowed("", ResetPeriods), s.BlockedBy("", ResetPeriods))
+	if s.Allowed(Scope{}, ResetPeriods) || s.BlockedBy(Scope{}, ResetPeriods) != AccountPools {
+		t.Fatalf("without the pools: allowed %v, blocked by %q", s.Allowed(Scope{}, ResetPeriods), s.BlockedBy(Scope{}, ResetPeriods))
 	}
-	if on, exception := s.On("", ResetPeriods); !on || exception {
+	if on, source := s.On(Scope{}, ResetPeriods); !on || source != FromTenant {
 		t.Fatal("its own switch has to keep saying on")
 	}
-	if !s.Allowed("vip", ResetPeriods) || s.BlockedBy("vip", ResetPeriods) != "" {
+	if !s.Allowed(Scope{ProfileID: "vip"}, ResetPeriods) || s.BlockedBy(Scope{ProfileID: "vip"}, ResetPeriods) != "" {
 		t.Fatal("vip has the pools, so it has the periods")
 	}
-	if s.Allowed("trial", AccountPools) || s.Allowed("trial", ResetPeriods) || s.BlockedBy("trial", ResetPeriods) != ServiceStatus {
-		t.Fatalf("trial has no status to show them in: %q", s.BlockedBy("trial", ResetPeriods))
+	if s.Allowed(Scope{ProfileID: "trial"}, AccountPools) || s.Allowed(Scope{ProfileID: "trial"}, ResetPeriods) || s.BlockedBy(Scope{ProfileID: "trial"}, ResetPeriods) != ServiceStatus {
+		t.Fatalf("trial has no status to show them in: %q", s.BlockedBy(Scope{ProfileID: "trial"}, ResetPeriods))
 	}
 	if !s.AllowsAnyone(ResetPeriods) {
 		t.Fatal("vip gets it")
 	}
-	if got := s.For("vip"); !got[ServiceStatus] || !got[AccountPools] || !got[ResetPeriods] || got[QuotaResets] {
+	if got := s.For(Scope{ProfileID: "vip"}); !got[ServiceStatus] || !got[AccountPools] || !got[ResetPeriods] || got[QuotaResets] {
 		t.Fatalf("vip gets %+v", got)
 	}
 }
@@ -75,13 +76,13 @@ func TestMergedTakesOverTheOldStatusSwitches(t *testing.T) {
 	} {
 		before := old(test.status, test.exceptions)
 		s := before.Merged(test.published, test.pools)
-		if got := s.Allowed(test.profile, ServiceStatus); got != test.want {
+		if got := s.Allowed(Scope{ProfileID: test.profile}, ServiceStatus); got != test.want {
 			t.Errorf("%s: status %v, want %v", test.name, got, test.want)
 		}
-		if got := s.Allowed(test.profile, AccountPools); got != test.wantPools {
+		if got := s.Allowed(Scope{ProfileID: test.profile}, AccountPools); got != test.wantPools {
 			t.Errorf("%s: pools %v, want %v", test.name, got, test.wantPools)
 		}
-		if again := s.Merged(!test.published, !test.pools); again.Allowed(test.profile, ServiceStatus) != test.want {
+		if again := s.Merged(!test.published, !test.pools); again.Allowed(Scope{ProfileID: test.profile}, ServiceStatus) != test.want {
 			t.Errorf("%s: merged twice", test.name)
 		}
 		if _, touched := before.Default[AccountPools]; touched {
@@ -91,7 +92,7 @@ func TestMergedTakesOverTheOldStatusSwitches(t *testing.T) {
 }
 
 func TestSettingsApply(t *testing.T) {
-	apply := func(s Settings, body string, keep func(string) bool) Settings {
+	apply := func(s Settings, body string, keep Keep) Settings {
 		t.Helper()
 		var change Change
 		if err := json.Unmarshal([]byte(body), &change); err != nil {
@@ -104,17 +105,17 @@ func TestSettingsApply(t *testing.T) {
 		return next
 	}
 
-	vip := apply(Settings{}, `{"profiles":{"vip":{"quota-resets":true},"trial":{"manage-keys":false}}}`, nil)
-	if !vip.Allowed("vip", QuotaResets) || vip.Allowed("trial", QuotaResets) || vip.Allowed("", QuotaResets) || !vip.AllowsAnyone(QuotaResets) {
+	vip := apply(Settings{}, `{"profiles":{"vip":{"quota-resets":true},"trial":{"manage-keys":false}}}`, Keep{})
+	if !vip.Allowed(Scope{ProfileID: "vip"}, QuotaResets) || vip.Allowed(Scope{ProfileID: "trial"}, QuotaResets) || vip.Allowed(Scope{}, QuotaResets) || !vip.AllowsAnyone(QuotaResets) {
 		t.Fatalf("only vip gets the news: %+v", vip)
 	}
-	if vip.Allowed("trial", ManageKeys) || !vip.Allowed("vip", ManageKeys) {
+	if vip.Allowed(Scope{ProfileID: "trial"}, ManageKeys) || !vip.Allowed(Scope{ProfileID: "vip"}, ManageKeys) {
 		t.Fatalf("only trial cannot manage keys: %+v", vip)
 	}
 
 	// Turning the default on does not touch the exceptions, and null removes one.
-	next := apply(vip, `{"default":{"quota-resets":true,"manage-keys":false},"profiles":{"trial":{"manage-keys":null}}}`, nil)
-	if !next.Allowed("trial", QuotaResets) || next.Allowed("trial", ManageKeys) {
+	next := apply(vip, `{"default":{"quota-resets":true,"manage-keys":false},"profiles":{"trial":{"manage-keys":null}}}`, Keep{})
+	if !next.Allowed(Scope{ProfileID: "trial"}, QuotaResets) || next.Allowed(Scope{ProfileID: "trial"}, ManageKeys) {
 		t.Fatalf("trial follows the default again: %+v", next)
 	}
 	if _, kept := next.Profiles["trial"]; kept {
@@ -125,7 +126,7 @@ func TestSettingsApply(t *testing.T) {
 	}
 
 	// A deleted profile's exceptions go with the next save.
-	if gone := apply(vip, `{}`, func(id string) bool { return id == "vip" }); len(gone.Profiles) != 1 {
+	if gone := apply(vip, `{}`, Keep{Profile: func(id string) bool { return id == "vip" }}); len(gone.Profiles) != 1 {
 		t.Fatalf("exceptions of a deleted profile were kept: %+v", gone.Profiles)
 	}
 
@@ -133,13 +134,13 @@ func TestSettingsApply(t *testing.T) {
 	// mention keeps its.
 	var change Change
 	change.SetExceptions("vip", map[Feature]bool{Billing: false})
-	replaced, err := vip.Apply(change, nil)
-	if err != nil || len(replaced.Exceptions("vip")) != 1 || replaced.Allowed("vip", Billing) || replaced.Allowed("trial", ManageKeys) {
+	replaced, err := vip.Apply(change, Keep{})
+	if err != nil || len(replaced.Exceptions("vip")) != 1 || replaced.Allowed(Scope{ProfileID: "vip"}, Billing) || replaced.Allowed(Scope{ProfileID: "trial"}, ManageKeys) {
 		t.Fatalf("%+v %v", replaced.Profiles, err)
 	}
 
 	var unknown UnknownFeatureError
-	if _, err := vip.Apply(Change{Default: map[Feature]bool{"root": true}}, nil); !errors.As(err, &unknown) || unknown.Feature != "root" {
+	if _, err := vip.Apply(Change{Default: map[Feature]bool{"root": true}}, Keep{}); !errors.As(err, &unknown) || unknown.Feature != "root" {
 		t.Fatalf("an unknown feature: %v", err)
 	}
 }

@@ -294,7 +294,7 @@ func TestBatchBindingAndOwnedKeyAdminEndpoints(t *testing.T) {
 	if len(list.Items) != 2 {
 		t.Fatalf("admin list must keep the paused key: %s", rec.Body)
 	}
-	if got := activePortalKeys(list.Items); len(got) != 1 || got[0].Disabled {
+	if got := activePortalKeys(list.Items, portalDisplay{}); len(got) != 1 || got[0].Disabled {
 		t.Fatalf("portal list = %+v", got)
 	}
 }

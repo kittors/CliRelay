@@ -10,6 +10,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
+	log "github.com/sirupsen/logrus"
 )
 
 // Portal auth + key management
@@ -89,8 +90,7 @@ func (h *Handler) PostPortalLogin(c *gin.Context) {
 	// per-IP quota.
 	h.loginThrottle.recordSuccess(acctKey)
 	h.noteAuthSuccess(c, acctKey, body.Username)
-	result.User = portalUserView(result.User)
-	c.JSON(http.StatusOK, result)
+	h.answerPortalSession(c, result)
 }
 
 func (h *Handler) PostPortalRefresh(c *gin.Context) {
@@ -121,7 +121,18 @@ func (h *Handler) PostPortalRefresh(c *gin.Context) {
 		endUserError(c, err)
 		return
 	}
-	result.User = portalUserView(result.User)
+	h.answerPortalSession(c, result)
+}
+
+// answerPortalSession hands out a session. Not knowing what the account may see
+// is no reason to keep its user out: they get the session without the figures,
+// and the page asks GetPortalMe for them.
+func (h *Handler) answerPortalSession(c *gin.Context, result enduser.LoginResult) {
+	display, err := accountPortalDisplay(c.Request.Context(), result.User)
+	if err != nil {
+		log.WithError(err).Warn("portal: could not read which figures the account may see")
+	}
+	result.User = portalUserView(result.User, display)
 	c.JSON(http.StatusOK, result)
 }
 
@@ -181,7 +192,8 @@ func (h *Handler) GetPortalMe(c *gin.Context) {
 		writeInternalError(c, "读取门户功能权限", err)
 		return
 	}
-	features := settings.For(strings.TrimSpace(user.PermissionProfileID))
+	features := settings.For(accountPortalScope(user))
+	display := newPortalDisplay(settings, accountPortalScope(user))
 	// word_policy_allowed says whether the portal offers the user sensitive
 	// words of their own; an older backend does not send it and the portal
 	// then offers none.
@@ -191,7 +203,7 @@ func (h *Handler) GetPortalMe(c *gin.Context) {
 	capabilities["privacy-masking"] = true
 	capabilities["billing"] = true
 	c.JSON(http.StatusOK, gin.H{
-		"user":                portalUserView(user),
+		"user":                portalUserView(user, display),
 		"capabilities":        capabilities,
 		"word_policy_allowed": h.portalWordAllowed(c, user),
 		"billing_enabled":     features[portalaccess.Billing] && h.portalBillingEnabled(c, user),

@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 453; got != want {
+	if got, want := len(routes), 456; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -240,6 +240,9 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodGet, "/v0/management/portal-access", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/portal-access", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/end-users/user-1/portal-access", "end_users.read"},
+		{http.MethodPut, "/v0/management/end-users/user-1/portal-access", "end_users.write"},
+		{http.MethodGet, "/v0/management/api-key-entries/key-1/portal-access", "api_keys.read"},
+		{http.MethodPut, "/v0/management/api-key-entries/key-1/portal-access", "api_keys.write"},
 		{http.MethodGet, "/v0/management/loop-guard", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/loop-guard", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/loop-guard/keys/key-1", "api_keys.read"},
@@ -408,6 +411,9 @@ func expectedManagementRoutes() []string {
 		"PATCH /v0/management/end-users/:id",
 		"DELETE /v0/management/end-users/:id",
 		"GET /v0/management/end-users/:id/portal-access",
+		"PUT /v0/management/end-users/:id/portal-access",
+		"GET /v0/management/api-key-entries/:id/portal-access",
+		"PUT /v0/management/api-key-entries/:id/portal-access",
 		"POST /v0/management/end-users/:id/reset-password",
 		"POST /v0/management/end-users/:id/daily-spending/reset",
 		"POST /v0/management/end-users/:id/period-spending/reset",
