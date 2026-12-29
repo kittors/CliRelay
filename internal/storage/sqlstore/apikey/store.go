@@ -14,17 +14,20 @@ import (
 )
 
 type APIKeyRow struct {
-	TenantID                string                     `json:"tenant_id,omitempty"`
-	ID                      string                     `json:"id,omitempty"`
-	Key                     string                     `json:"key"`
-	Name                    string                     `json:"name,omitempty"`
-	Disabled                bool                       `json:"disabled,omitempty"`
-	EndUserID               string                     `json:"end_user_id,omitempty"`
-	IsDefault               bool                       `json:"is_default,omitempty"`
-	PermissionProfileID     string                     `json:"permission-profile-id,omitempty"`
-	DailyLimit              int                        `json:"daily-limit,omitempty"`
-	TotalQuota              int                        `json:"total-quota,omitempty"`
-	SpendingLimit           float64                    `json:"spending-limit,omitempty"`
+	TenantID            string  `json:"tenant_id,omitempty"`
+	ID                  string  `json:"id,omitempty"`
+	Key                 string  `json:"key"`
+	Name                string  `json:"name,omitempty"`
+	Disabled            bool    `json:"disabled,omitempty"`
+	EndUserID           string  `json:"end_user_id,omitempty"`
+	IsDefault           bool    `json:"is_default,omitempty"`
+	PermissionProfileID string  `json:"permission-profile-id,omitempty"`
+	DailyLimit          int     `json:"daily-limit,omitempty"`
+	TotalQuota          int     `json:"total-quota,omitempty"`
+	SpendingLimit       float64 `json:"spending-limit,omitempty"`
+	// ProfileSpendingLimit 是绑定的模板给的总额度，与 SpendingLimit 相加后生效；
+	// 只在叠加模板后填充，不入库。
+	ProfileSpendingLimit    float64                    `json:"profile-spending-limit,omitempty"`
 	DailySpendingLimit      float64                    `json:"daily-spending-limit,omitempty"`
 	PeriodSpendingLimits    quota.PeriodSpendingLimits `json:"period-spending-limits"`
 	PeriodSpending          []quota.PeriodSpending     `json:"period-spending,omitempty"`
@@ -44,6 +47,21 @@ type APIKeyRow struct {
 	// 不参与通用 Key 接口的 JSON（那里没有校验它的路径），只经 owner 作用域的
 	// 账号 Key 接口读写；Upsert/UpdateByID 不改写它，ReplaceAll 保留原值。
 	AccessPolicy quota.AccessPolicy `json:"-"`
+	// Pricing 是这把 Key 自己的计费倍率（pricing 列），只经 SetPricing 与 owner 作用域
+	// 接口写入；ProfilePricing 是绑定的模板的，只在叠加模板后填充。
+	Pricing        quota.Pricing `json:"-"`
+	ProfilePricing quota.Pricing `json:"-"`
+}
+
+// EffectivePricing 是独立 Key 生效的倍率：Key 自己的优先，没设的看模板。
+func (r APIKeyRow) EffectivePricing() quota.Pricing {
+	return r.Pricing.Over(r.ProfilePricing)
+}
+
+// TotalSpendingLimit 是独立 Key 生效的累计消费额度：模板给的加上 Key 自己的，都没有
+// 即为 0（不限）。
+func (r APIKeyRow) TotalSpendingLimit() float64 {
+	return r.ProfileSpendingLimit + r.SpendingLimit
 }
 
 type PermissionProfileSnapshot struct {
@@ -60,6 +78,7 @@ type PermissionProfileSnapshot struct {
 	AllowedChannelGroups []string
 	SystemPrompt         string
 	AccessPolicy         quota.AccessPolicy
+	Pricing              quota.Pricing
 }
 
 type Store struct {
@@ -388,6 +407,30 @@ func (s Store) UpdateByID(entry APIKeyRow) error {
 		}
 	}
 	return configsync.BumpAndCommit(context.Background(), tx, configsync.DomainAPIKeys, s.tenantID)
+}
+
+// SetPricing replaces one key's own billing rate, for owned and standalone keys
+// alike: a rate is not a quota, so the owner's limits do not bound it. The
+// caller normalizes it first (quota.NormalizePricing). It reports whether the
+// key exists.
+func (s Store) SetPricing(ctx context.Context, id string, pricing quota.Pricing) (bool, error) {
+	if s.db == nil {
+		return false, fmt.Errorf("database not initialised")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `UPDATE api_keys SET pricing = ?, updated_at = ? WHERE tenant_id = ? AND id = ?`,
+		quota.EncodePricing(pricing), time.Now().UTC().Format(time.RFC3339), s.tenantID, strings.TrimSpace(id))
+	if err != nil {
+		return false, err
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return false, nil
+	}
+	return true, configsync.BumpAndCommit(ctx, tx, configsync.DomainAPIKeys, s.tenantID)
 }
 
 func (s Store) Delete(key string) error {

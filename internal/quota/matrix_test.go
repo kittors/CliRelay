@@ -193,7 +193,7 @@ func TestColumnValuesRoundTripThroughLayouts(t *testing.T) {
 	}
 
 	profile := ProfileColumnLayout.MatrixFromColumns(cols, policy)
-	if profile.Cost.Lifetime != 0 || profile.Requests.Lifetime != 1000 {
+	if profile.Cost.Lifetime != 999 || profile.Requests.Lifetime != 1000 { // 模板的总额度来自策略，不看列
 		t.Fatalf("profile matrix = %+v", profile)
 	}
 

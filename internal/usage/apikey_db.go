@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	sqlapikey "github.com/router-for-me/CLIProxyAPI/v6/internal/storage/sqlstore/apikey"
 	log "github.com/sirupsen/logrus"
 )
@@ -280,6 +281,12 @@ func UpdateAPIKeyByIDForTenant(tenantID string, entry APIKeyRow) error {
 	return apiKeyStoreForTenant(tenantID).UpdateByID(entry)
 }
 
+// SetAPIKeyPricingForTenant replaces one key's own billing rate and reports
+// whether the key exists.
+func SetAPIKeyPricingForTenant(ctx context.Context, tenantID, id string, pricing quota.Pricing) (bool, error) {
+	return apiKeyStoreForTenant(tenantID).SetPricing(ctx, id, pricing)
+}
+
 func DeleteAPIKeyForTenant(tenantID, key string) error {
 	return apiKeyStoreForTenant(tenantID).Delete(key)
 }
@@ -313,6 +320,7 @@ func toPermissionProfileSnapshots(profiles []APIKeyPermissionProfileRow) []sqlap
 			AllowedChannelGroups: append([]string(nil), profile.AllowedChannelGroups...),
 			SystemPrompt:         profile.SystemPrompt,
 			AccessPolicy:         profile.AccessPolicy.Clone(),
+			Pricing:              profile.Pricing.Clone(),
 		})
 	}
 	return snapshots

@@ -53,6 +53,8 @@ func runSQLiteRequestLogColumnMigrations(db *sql.DB) {
 	migrateRequestLogGuardKindColumn(db)
 	log.Debugf("usage: running request log client columns migration")
 	migrateRequestLogClientColumns(db)
+	log.Debugf("usage: running request log billing_rate column migration")
+	migrateRequestLogBillingRateColumn(db)
 	log.Debugf("usage: ensuring request log content indexes")
 	ensureRequestLogContentIndexes(db)
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/modelcatalog"
 	modelconfigsettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/modelconfig"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	internalrouting "github.com/router-for-me/CLIProxyAPI/v6/internal/routing"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
@@ -231,6 +232,7 @@ func (s *Server) resolveScopedModels(c *gin.Context, openaiHandler *openai.OpenA
 	// Attach tenant catalog metadata so public clients (apikey-lookup plaza)
 	// can show description + pricing without management credentials.
 	enrichOpenAIModelsWithCatalog(tenantID, resp.Data)
+	applyCallerBillingRates(usage.BillingPricingForKey(c.GetString("apiKey")), resp.Data)
 	enrichOpenAIModelsWithStaticCapabilities(resp.Data)
 
 	return scopedModelResolution{
@@ -330,6 +332,28 @@ func enrichOpenAIModelsWithCatalog(tenantID string, models []map[string]interfac
 				"cache_read_price_per_million":  pricing.CacheReadPricePerMillion,
 				"cache_write_price_per_million": pricing.CacheWritePricePerMillion,
 				"price_per_call":                pricing.PricePerCall,
+			}
+		}
+	}
+}
+
+// applyCallerBillingRates turns catalog prices into what this caller is billed.
+// The price list belongs to the key that asks for it, and its logs and budgets
+// count the billed amounts, so the two have to agree.
+func applyCallerBillingRates(rates quota.Pricing, models []map[string]interface{}) {
+	if rates.Uniform() {
+		return
+	}
+	for _, model := range models {
+		prices, ok := model["pricing"].(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := model["id"].(string)
+		rate := rates.RateFor(strings.TrimSpace(id))
+		for name, value := range prices {
+			if price, isPrice := value.(float64); isPrice {
+				prices[name] = price * rate
 			}
 		}
 	}

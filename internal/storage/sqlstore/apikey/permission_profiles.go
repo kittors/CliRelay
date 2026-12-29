@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS api_key_permission_profiles (
   created_at             TEXT NOT NULL DEFAULT '',
   updated_at             TEXT NOT NULL DEFAULT '',
   access_policy          TEXT NOT NULL DEFAULT '{}',
+  pricing                TEXT NOT NULL DEFAULT '{}',
   PRIMARY KEY (tenant_id, id)
 );
 `
@@ -61,6 +62,8 @@ type PermissionProfileRow struct {
 	// model-rules / model-routes 三个字段收发它（见 handlers/management），
 	// 这里不直接参与 JSON/YAML，避免旧的 YAML 导入路径绕过校验写入。
 	AccessPolicy quota.AccessPolicy `json:"-" yaml:"-"`
+	// Pricing 是模板的计费倍率，绑定它的账号与独立 Key 没有自己的倍率时使用。
+	Pricing quota.Pricing `json:"-" yaml:"-"`
 }
 
 type PermissionProfileSyncResult struct {
@@ -89,7 +92,7 @@ func InitPermissionProfilesTable(db *sql.DB) {
 		}
 	}
 	// 主键迁移会按列名复制整表，access_policy 必须在它之前就位。
-	ensureAccessPolicyColumn(db, "api_key_permission_profiles")
+	ensureAccessPolicyColumns(db, "api_key_permission_profiles")
 	if err := migratePermissionProfilesTenantPrimaryKey(db); err != nil {
 		log.Errorf("sqlite/apikey: migrate api_key_permission_profiles tenant primary key: %v", err)
 	}
@@ -102,17 +105,19 @@ func InitPermissionProfilesTable(db *sql.DB) {
 				}
 			}
 		}
-		ensureAccessPolicyColumn(db, table)
+		ensureAccessPolicyColumns(db, table)
 	}
 }
 
-// ensureAccessPolicyColumn 为 SQLite 引导与测试库补上 access_policy 列；PostgreSQL
+// ensureAccessPolicyColumns 为 SQLite 引导与测试库补上 access_policy 与 pricing 列；PostgreSQL
 // 由版本化迁移添加（compatdriver 也会把这里的 ADD COLUMN 改写成幂等形式）。
-func ensureAccessPolicyColumn(db *sql.DB, table string) {
-	if _, err := db.Exec("ALTER TABLE " + table + " ADD COLUMN access_policy TEXT NOT NULL DEFAULT '{}'"); err != nil {
-		message := strings.ToLower(err.Error())
-		if !strings.Contains(message, "duplicate") && !strings.Contains(message, "no such table") {
-			log.Warnf("sqlite/apikey: migrate %s.access_policy: %v", table, err)
+func ensureAccessPolicyColumns(db *sql.DB, table string) {
+	for _, column := range []string{"access_policy", "pricing"} {
+		if _, err := db.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " TEXT NOT NULL DEFAULT '{}'"); err != nil {
+			message := strings.ToLower(err.Error())
+			if !strings.Contains(message, "duplicate") && !strings.Contains(message, "no such table") {
+				log.Warnf("sqlite/apikey: migrate %s.%s: %v", table, column, err)
+			}
 		}
 	}
 }
@@ -165,7 +170,8 @@ func migratePermissionProfilesTenantPrimaryKey(db *sql.DB) error {
 			tpm_limit INTEGER NOT NULL DEFAULT 0, allowed_models TEXT NOT NULL DEFAULT '[]',
 			allowed_channels TEXT NOT NULL DEFAULT '[]', allowed_channel_groups TEXT NOT NULL DEFAULT '[]',
 			system_prompt TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT '',
-			updated_at TEXT NOT NULL DEFAULT '', access_policy TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (tenant_id, id)
+			updated_at TEXT NOT NULL DEFAULT '', access_policy TEXT NOT NULL DEFAULT '{}',
+			pricing TEXT NOT NULL DEFAULT '{}', PRIMARY KEY (tenant_id, id)
 		)
 	`); err != nil {
 		return err
@@ -173,11 +179,11 @@ func migratePermissionProfilesTenantPrimaryKey(db *sql.DB) error {
 	if _, err = tx.Exec(`
 		INSERT INTO api_key_permission_profiles_tenant_pk (
 			tenant_id, id, name, daily_limit, total_quota, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit,
-			rpm_limit, tpm_limit, allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at, access_policy
+			rpm_limit, tpm_limit, allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at, access_policy, pricing
 		)
 		SELECT CASE WHEN trim(coalesce(tenant_id, '')) = '' THEN ? ELSE tenant_id END,
 			id, name, daily_limit, total_quota, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit,
-			rpm_limit, tpm_limit, allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at, access_policy
+			rpm_limit, tpm_limit, allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at, access_policy, pricing
 		FROM api_key_permission_profiles
 	`, systemTenantID); err != nil {
 		return err
@@ -198,7 +204,7 @@ func (s Store) ListPermissionProfiles() []PermissionProfileRow {
 
 	rows, err := s.db.Query(`SELECT id, name, daily_limit, total_quota, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit,
 		rpm_limit, tpm_limit, allowed_models, allowed_channels, allowed_channel_groups,
-		system_prompt, created_at, updated_at, access_policy
+		system_prompt, created_at, updated_at, access_policy, COALESCE(pricing, '{}')
 		FROM api_key_permission_profiles WHERE tenant_id = ? ORDER BY created_at ASC, id ASC`, s.tenantID)
 	if err != nil {
 		log.Errorf("sqlite/apikey: list api_key_permission_profiles: %v", err)
@@ -256,7 +262,7 @@ func (s Store) ReplaceAllPermissionProfilesExpect(ctx context.Context, profiles 
 				}
 			}
 		}
-		ensureAccessPolicyColumn(s.db, table)
+		ensureAccessPolicyColumns(s.db, table)
 	}
 	normalized := make([]PermissionProfileRow, 0, len(profiles))
 	for i, profile := range profiles {
@@ -266,6 +272,9 @@ func (s Store) ReplaceAllPermissionProfilesExpect(ctx context.Context, profiles 
 			return PermissionProfileSyncResult{}, 0, &ProfilePolicyError{Index: i, ProfileID: profile.ID, Err: err}
 		}
 		profile.AccessPolicy = policy
+		if profile.Pricing, err = quota.NormalizePricing(profile.Pricing); err != nil {
+			return PermissionProfileSyncResult{}, 0, &ProfilePolicyError{Index: i, ProfileID: profile.ID, Err: err}
+		}
 		normalized = append(normalized, profile)
 	}
 	profiles = normalized
@@ -284,6 +293,10 @@ func (s Store) ReplaceAllPermissionProfilesExpect(ctx context.Context, profiles 
 		return PermissionProfileSyncResult{}, 0, err
 	}
 
+	if err := foldRemovedProfilesTx(tx, s.tenantID, profiles); err != nil {
+		_ = tx.Rollback()
+		return PermissionProfileSyncResult{}, 0, err
+	}
 	if _, err := tx.Exec("DELETE FROM api_key_permission_profiles WHERE tenant_id = ?", s.tenantID); err != nil {
 		_ = tx.Rollback()
 		return PermissionProfileSyncResult{}, 0, err
@@ -291,8 +304,8 @@ func (s Store) ReplaceAllPermissionProfilesExpect(ctx context.Context, profiles 
 
 	stmt, err := tx.Prepare(`INSERT INTO api_key_permission_profiles
 		(tenant_id, id, name, daily_limit, total_quota, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
-		 allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at, access_policy)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		 allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at, access_policy, pricing)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		_ = tx.Rollback()
 		return PermissionProfileSyncResult{}, 0, err
@@ -325,7 +338,7 @@ func (s Store) ReplaceAllPermissionProfilesExpect(ctx context.Context, profiles 
 			profile.PeriodSpendingLimits.FiveHour, profile.PeriodSpendingLimits.Week, profile.PeriodSpendingLimits.Month, profile.ConcurrencyLimit, profile.RPMLimit, profile.TPMLimit,
 			mustJSONStringList(profile.AllowedModels), mustJSONStringList(profile.AllowedChannels),
 			mustJSONStringList(profile.AllowedChannelGroups), profile.SystemPrompt,
-			profile.CreatedAt, profile.UpdatedAt, quota.EncodeAccessPolicy(profile.AccessPolicy),
+			profile.CreatedAt, profile.UpdatedAt, quota.EncodeAccessPolicy(profile.AccessPolicy), quota.EncodePricing(profile.Pricing),
 		); err != nil {
 			_ = tx.Rollback()
 			return PermissionProfileSyncResult{}, 0, err
@@ -406,7 +419,8 @@ func (e *ProfilePolicyError) Error() string {
 
 func (e *ProfilePolicyError) Unwrap() error { return e.Err }
 
-// ProfileQuotaMatrix 是模板拥有的完整额度矩阵（不含累计消费，那一格属于账号）。
+// ProfileQuotaMatrix 是模板的完整额度矩阵。累计消费一格是模板给每个账号的总额度，
+// 与账号自己的 spending_limit 相加后生效。
 func ProfileQuotaMatrix(profile PermissionProfileRow) quota.Matrix {
 	period := profile.PeriodSpendingLimits
 	period.Day = profile.DailySpendingLimit
@@ -444,14 +458,14 @@ func lockBoundEndUsersForProfileUpdate(tx *sql.Tx, tenantID string) error {
 }
 
 // capProfileOwnedKeysTx 在模板降额后把绑定账号名下超过新天花板的 Key 子额度压到
-// 天花板，与模板写入在同一事务。只压模板拥有的格子：累计消费的天花板来自账号自己
-// 的 spending_limit，模板变化不影响它。
+// 天花板，与模板写入在同一事务。累计消费的天花板是模板给的总额度加上账号自己的
+// spending_limit，两份都没有才是不限。
 func capProfileOwnedKeysTx(tx *sql.Tx, tenantID string, profiles []PermissionProfileRow, now string) ([]quota.CappedCell, error) {
 	ceilings := make(map[string]quota.Matrix, len(profiles))
 	for _, profile := range profiles {
 		ceilings[profile.ID] = ProfileQuotaMatrix(profile)
 	}
-	rows, err := tx.Query(`SELECT k.id, e.permission_profile_id,
+	rows, err := tx.Query(`SELECT k.id, e.permission_profile_id, COALESCE(e.spending_limit,0),
 		COALESCE(k.daily_spending_limit,0), COALESCE(k.five_hour_spending_limit,0),
 		COALESCE(k.weekly_spending_limit,0), COALESCE(k.monthly_spending_limit,0), COALESCE(k.access_policy,'{}')
 		FROM api_keys k JOIN end_users e ON e.id = k.end_user_id AND e.tenant_id = k.tenant_id
@@ -464,6 +478,7 @@ func capProfileOwnedKeysTx(tx *sql.Tx, tenantID string, profiles []PermissionPro
 	}
 	type item struct {
 		id, profileID string
+		ownTotal      float64
 		limits        quota.PeriodSpendingLimits
 		policy        quota.AccessPolicy
 	}
@@ -471,7 +486,7 @@ func capProfileOwnedKeysTx(tx *sql.Tx, tenantID string, profiles []PermissionPro
 	for rows.Next() {
 		var v item
 		var policyJSON string
-		if err := rows.Scan(&v.id, &v.profileID, &v.limits.Day, &v.limits.FiveHour, &v.limits.Week, &v.limits.Month, &policyJSON); err != nil {
+		if err := rows.Scan(&v.id, &v.profileID, &v.ownTotal, &v.limits.Day, &v.limits.FiveHour, &v.limits.Week, &v.limits.Month, &policyJSON); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -487,6 +502,7 @@ func capProfileOwnedKeysTx(tx *sql.Tx, tenantID string, profiles []PermissionPro
 		if !ok {
 			continue
 		}
+		ceiling.Cost.Lifetime += v.ownTotal
 		cells, err := capOwnedKeyMatrixTx(tx, tenantID, v.id, v.limits, v.policy, ceiling, now)
 		if err != nil {
 			return nil, err
@@ -567,11 +583,11 @@ func scanPermissionProfileRowErr(row scanner) (*PermissionProfileRow, error) {
 	var modelsJSON string
 	var channelsJSON string
 	var channelGroupsJSON string
-	var policyJSON string
+	var policyJSON, pricingJSON string
 	if err := row.Scan(
 		&profile.ID, &profile.Name, &profile.DailyLimit, &profile.TotalQuota, &profile.DailySpendingLimit, &profile.PeriodSpendingLimits.FiveHour, &profile.PeriodSpendingLimits.Week, &profile.PeriodSpendingLimits.Month, &profile.ConcurrencyLimit,
 		&profile.RPMLimit, &profile.TPMLimit, &modelsJSON, &channelsJSON, &channelGroupsJSON,
-		&profile.SystemPrompt, &profile.CreatedAt, &profile.UpdatedAt, &policyJSON,
+		&profile.SystemPrompt, &profile.CreatedAt, &profile.UpdatedAt, &policyJSON, &pricingJSON,
 	); err != nil {
 		return nil, err
 	}
@@ -584,6 +600,7 @@ func scanPermissionProfileRowErr(row scanner) (*PermissionProfileRow, error) {
 		log.WithError(err).Errorf("sqlite/apikey: permission profile %s has an unreadable access_policy", profile.ID)
 	}
 	profile.AccessPolicy = policy
+	profile.Pricing = decodePricingColumn("permission profile", profile.ID, pricingJSON)
 	return &profile, nil
 }
 
@@ -649,7 +666,7 @@ func LoadPermissionProfileTx(ctx context.Context, tx *sql.Tx, tenantID, id strin
 	}
 	row := tx.QueryRowContext(ctx, `SELECT id, name, daily_limit, total_quota, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit,
 		rpm_limit, tpm_limit, allowed_models, allowed_channels, allowed_channel_groups,
-		system_prompt, created_at, updated_at, access_policy
+		system_prompt, created_at, updated_at, access_policy, COALESCE(pricing, '{}')
 		FROM api_key_permission_profiles WHERE tenant_id = ? AND id = ?`, tenantID, id)
 	profile, err := scanPermissionProfileRowErr(row)
 	if errors.Is(err, sql.ErrNoRows) {

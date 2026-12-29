@@ -40,7 +40,11 @@ type LogRow struct {
 	CachedTokens          int64   `json:"cached_tokens"`
 	TotalTokens           int64   `json:"total_tokens"`
 	Cost                  float64 `json:"cost"`
-	HasContent            bool    `json:"has_content"`
+	// BillingRate is set for the console when the request was billed at a rate
+	// other than 1; its key and account were then charged Cost*BillingRate. The
+	// public lookup gets the billed amount as Cost and never the rate.
+	BillingRate *float64 `json:"billing_rate,omitempty"`
+	HasContent  bool     `json:"has_content"`
 	// CacheReadTokens and CacheWriteTokens are null when the request's cache
 	// use is unknown: logged before they were stored, or an upstream that
 	// reports no cache accounting. CachedTokens keeps its legacy meaning
@@ -100,6 +104,9 @@ type LogQueryParams struct {
 	// without a client name. MatchNoClientNames is an explicit empty selection.
 	ClientNames        []string
 	MatchNoClientNames bool
+	// Billed reads every cost as what the requests were billed (billed_cost.go).
+	// Set for what key holders and portal accounts see, never for the console.
+	Billed bool
 }
 
 // LogQueryResult holds the paginated query result.

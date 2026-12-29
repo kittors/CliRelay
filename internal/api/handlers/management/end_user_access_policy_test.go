@@ -191,7 +191,8 @@ func TestPermissionProfilesRoundTripPolicyAndKeepItForOldPanels(t *testing.T) {
 		"id":"team","name":"Team","allowed-models":["claude-sonnet-4-5","claude-opus-4-5"],
 		"quota-limits":{"cost":{"week":200,"lifetime":999},"requests":{"day":300,"5h":60},"tokens":{"month":9000000}},
 		"model-rules":[{"id":"opus","name":"Opus","models":["claude-opus-*"],"limits":{"cost":{"week":50}},"fallback-model":"claude-sonnet-4-5"}],
-		"model-routes":[{"id":"r","from":["claude-opus-4-1"],"to":"claude-opus-4-5"}]
+		"model-routes":[{"id":"r","from":["claude-opus-4-1"],"to":"claude-opus-4-5"}],
+		"pricing":{"rate":0.6}
 	}]}`, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put status = %d body = %s", rec.Code, rec.Body)
@@ -212,8 +213,9 @@ func TestPermissionProfilesRoundTripPolicyAndKeepItForOldPanels(t *testing.T) {
 		profile.QuotaLimits.Tokens.Month != 9000000 || profile.DailyLimit != 300 || profile.PeriodSpendingLimits.Week != 200 {
 		t.Fatalf("profile limits = %+v legacy daily=%d", profile.QuotaLimits, profile.DailyLimit)
 	}
-	if profile.QuotaLimits.Cost.Lifetime != 0 {
-		t.Fatalf("a profile never owns the lifetime allowance: %+v", profile.QuotaLimits)
+	// A template can give every account a total allowance and set the billing rate.
+	if profile.QuotaLimits.Cost.Lifetime != 999 || profile.Pricing == nil || profile.Pricing.RateFor("claude-opus-4-5") != 0.6 {
+		t.Fatalf("profile total = %+v, pricing = %+v", profile.QuotaLimits, profile.Pricing)
 	}
 	if len(*profile.ModelRules) != 1 || (*profile.ModelRules)[0].FallbackModel != "claude-sonnet-4-5" || len(*profile.ModelRoutes) != 1 {
 		t.Fatalf("profile rules = %+v routes = %+v", profile.ModelRules, profile.ModelRoutes)
@@ -226,7 +228,8 @@ func TestPermissionProfilesRoundTripPolicyAndKeepItForOldPanels(t *testing.T) {
 		t.Fatalf("legacy put status = %d body = %s", rec.Code, rec.Body)
 	}
 	profile = get()
-	if profile.Name != "Team renamed" || len(*profile.ModelRules) != 1 || len(*profile.ModelRoutes) != 1 || profile.QuotaLimits.Tokens.Month != 9000000 {
+	if profile.Name != "Team renamed" || len(*profile.ModelRules) != 1 || len(*profile.ModelRoutes) != 1 || profile.QuotaLimits.Tokens.Month != 9000000 ||
+		profile.QuotaLimits.Cost.Lifetime != 999 || profile.Pricing.RateFor("any") != 0.6 {
 		t.Fatalf("legacy save dropped the policy: %+v rules=%v", profile.QuotaLimits, profile.ModelRules)
 	}
 

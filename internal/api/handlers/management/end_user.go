@@ -172,6 +172,7 @@ func (h *Handler) PatchEndUser(c *gin.Context) {
 		QuotaLimits          *quota.MatrixPatch               `json:"quota-limits"`
 		ModelRules           *[]quota.ModelRule               `json:"model-rules"`
 		ModelRoutes          *[]quota.ModelRoute              `json:"model-routes"`
+		Pricing              *quota.Pricing                   `json:"pricing"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		writeInvalidBodyError(c, err)
@@ -203,13 +204,14 @@ func (h *Handler) PatchEndUser(c *gin.Context) {
 		QuotaLimits:          body.QuotaLimits,
 		ModelRules:           body.ModelRules,
 		ModelRoutes:          body.ModelRoutes,
+		Pricing:              body.Pricing,
 	}
 	// Only pass quota when at least one field is set (avoid no-op patch noise).
 	hasQuota := body.PermissionProfileID != nil || body.DailyLimit != nil || body.TotalQuota != nil ||
 		body.SpendingLimit != nil || periodPatch != nil || body.ConcurrencyLimit != nil ||
 		body.RPMLimit != nil || body.TPMLimit != nil || body.AllowedModels != nil ||
 		body.AllowedChannels != nil || body.AllowedChannelGroups != nil || body.SystemPrompt != nil ||
-		body.QuotaLimits != nil || body.ModelRules != nil || body.ModelRoutes != nil
+		body.QuotaLimits != nil || body.ModelRules != nil || body.ModelRoutes != nil || body.Pricing != nil
 	if !hasQuota {
 		quotaPatch = nil
 	}
@@ -575,7 +577,7 @@ func activePortalKeys(items []enduser.APIKey) []enduser.APIKey {
 	out := make([]enduser.APIKey, 0, len(items))
 	for _, item := range items {
 		if !item.Disabled {
-			out = append(out, item)
+			out = append(out, portalKeyView(item))
 		}
 	}
 	return out
@@ -602,7 +604,7 @@ func (h *Handler) PostPortalAPIKey(c *gin.Context) {
 	if !ok {
 		return
 	}
-	_, patch, ok := bindKeyMutation(c)
+	_, patch, ok := bindPortalKeyMutation(c)
 	if !ok {
 		return
 	}
@@ -627,7 +629,7 @@ func (h *Handler) PatchPortalAPIKey(c *gin.Context) {
 	if !ok {
 		return
 	}
-	body, patch, ok := bindKeyMutation(c)
+	body, patch, ok := bindPortalKeyMutation(c)
 	if !ok {
 		return
 	}
@@ -655,7 +657,7 @@ func (h *Handler) PatchPortalAPIKey(c *gin.Context) {
 	}
 	for _, item := range items {
 		if item.ID == keyID {
-			c.JSON(http.StatusOK, item)
+			c.JSON(http.StatusOK, portalKeyView(item))
 			return
 		}
 	}
@@ -676,6 +678,7 @@ func (h *Handler) PostPortalAPIKeyRotate(c *gin.Context) {
 		writeAPIKeyCacheRefreshError(c, err)
 		return
 	}
+	result.APIKey = portalKeyView(result.APIKey)
 	c.JSON(http.StatusOK, result)
 }
 

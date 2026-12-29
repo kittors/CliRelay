@@ -102,6 +102,10 @@ func laterRuntimeMigrations() []Migration {
 		// What an admin changed on a system menu, put back on top of the catalog
 		// at every start. See menu_override_migrations.go.
 		{Version: "202612280001_menu_overrides", SQL: menuOverridesSQL},
+		// Billing rates of keys, accounts and templates, and what each request was
+		// billed. See billing_rate_migrations.go.
+		{Version: "202612300001_billing_pricing", SQL: billingPricingSQL},
+		{Version: "202612300002_billed_usage", SQL: billedUsageSQL},
 	}
 }
 

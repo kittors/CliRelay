@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 61 {
-		t.Fatalf("RuntimeMigrations len = %d, want 61", len(migrations))
+	if len(migrations) != 63 {
+		t.Fatalf("RuntimeMigrations len = %d, want 63", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -252,6 +252,18 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 		!strings.Contains(got.SQL, "price_refresh_enabled INTEGER NOT NULL DEFAULT 1") ||
 		!strings.Contains(got.SQL, "UPDATE model_configs SET price_locked = 1") {
 		t.Fatalf("model price refresh migration = %q: %q", got.Version, got.SQL)
+	}
+	// Billing rates: settings on the three quota holders, then what requests were
+	// billed. Constant defaults that mean "billed at 1"; no rewrite, no backfill.
+	if got := migrations[61]; got.Version != "202612300001_billing_pricing" ||
+		strings.Count(got.SQL, "ADD COLUMN IF NOT EXISTS pricing TEXT NOT NULL DEFAULT '{}'") != 3 {
+		t.Fatalf("billing pricing migration = %q: %q", got.Version, got.SQL)
+	}
+	if got := migrations[62]; got.Version != "202612300002_billed_usage" ||
+		!strings.Contains(got.SQL, "request_logs ADD COLUMN IF NOT EXISTS billing_rate DOUBLE PRECISION NOT NULL DEFAULT 1") ||
+		!strings.Contains(got.SQL, "usage_rollup_buckets ADD COLUMN IF NOT EXISTS billed_delta DOUBLE PRECISION NOT NULL DEFAULT 0") ||
+		strings.Contains(got.SQL, "UPDATE") {
+		t.Fatalf("billed usage migration = %q: %q", got.Version, got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

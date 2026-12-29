@@ -135,9 +135,8 @@ func buildEndUserUsageLimits(endUserID string) *usageLimitsBody {
 			out.TotalUsed = &n
 		}
 	}
-	if effective.SpendingLimit > 0 {
+	if limit := effective.TotalSpendingLimit(); limit > 0 {
 		has = true
-		limit := effective.SpendingLimit
 		out.SpendingLimit = &limit
 		if n, err := usage.QueryTotalCostByEndUser(endUserID); err == nil {
 			out.SpendingUsed = &n
@@ -184,9 +183,8 @@ func buildPublicUsageLimits(apiKey string, row *usage.APIKeyRow) *usageLimitsBod
 			out.TotalUsed = &n
 		}
 	}
-	if effective.SpendingLimit > 0 {
+	if limit := effective.TotalSpendingLimit(); limit > 0 {
 		has = true
-		limit := effective.SpendingLimit
 		out.SpendingLimit = &limit
 		if n, err := usage.QueryTotalCostByKey(apiKey); err == nil {
 			out.SpendingUsed = &n

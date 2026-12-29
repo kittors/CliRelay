@@ -89,6 +89,7 @@ func (h *Handler) PostPortalLogin(c *gin.Context) {
 	// per-IP quota.
 	h.loginThrottle.recordSuccess(acctKey)
 	h.noteAuthSuccess(c, acctKey, body.Username)
+	result.User = portalUserView(result.User)
 	c.JSON(http.StatusOK, result)
 }
 
@@ -120,6 +121,7 @@ func (h *Handler) PostPortalRefresh(c *gin.Context) {
 		endUserError(c, err)
 		return
 	}
+	result.User = portalUserView(result.User)
 	c.JSON(http.StatusOK, result)
 }
 
@@ -189,7 +191,7 @@ func (h *Handler) GetPortalMe(c *gin.Context) {
 	capabilities["privacy-masking"] = true
 	capabilities["billing"] = true
 	c.JSON(http.StatusOK, gin.H{
-		"user":                user,
+		"user":                portalUserView(user),
 		"capabilities":        capabilities,
 		"word_policy_allowed": h.portalWordAllowed(c, user),
 		"billing_enabled":     features[portalaccess.Billing] && h.portalBillingEnabled(c, user),

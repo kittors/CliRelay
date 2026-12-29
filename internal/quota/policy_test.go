@@ -189,18 +189,17 @@ func TestAccessPolicyEncodeDecodeRoundTrip(t *testing.T) {
 	}
 }
 
-func TestProfileLayoutForbidsLifetimeCost(t *testing.T) {
+// 模板的总额度放在策略里（模板没有 spending_limit 列），不能在规范化时丢掉。
+func TestProfileLayoutKeepsLifetimeCostInPolicy(t *testing.T) {
 	limits := Matrix{}
 	limits.Set(MetricCost, PeriodLifetime, 500)
+	limits.Set(MetricCost, PeriodWeek, 9)
 	limits.Set(MetricTokens, PeriodWeek, 7)
 	out, err := NormalizeAccessPolicy(AccessPolicy{Limits: limits}, ProfileColumnLayout)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Limits.Cost.Lifetime != 0 || out.Limits.Tokens.Week != 7 {
+	if out.Limits.Cost.Lifetime != 500 || out.Limits.Tokens.Week != 7 || out.Limits.Cost.Week != 0 {
 		t.Fatalf("profile policy limits = %+v", out.Limits)
-	}
-	if owned := ProfileColumnLayout.OwnedCellsOnly(limits); owned.Cost.Lifetime != 0 || owned.Tokens.Week != 7 {
-		t.Fatalf("owned cells = %+v", owned)
 	}
 }

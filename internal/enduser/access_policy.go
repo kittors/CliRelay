@@ -26,6 +26,14 @@ func decodeAccountPolicy(endUserID, raw string) quota.AccessPolicy {
 	return policy
 }
 
+func decodePricing(kind, id, raw string) quota.Pricing {
+	pricing, err := quota.DecodePricing(raw)
+	if err != nil {
+		log.WithError(err).Errorf("enduser: %s %s has an unreadable pricing column", kind, id)
+	}
+	return pricing
+}
+
 // setUserAccessPolicy 用账号行自己的值填充 QuotaLimits / ModelRules / ModelRoutes。
 func setUserAccessPolicy(u *User, policy quota.AccessPolicy) {
 	period := u.PeriodSpendingLimits
@@ -60,6 +68,7 @@ func ApplyEffectiveQuota(u *User, effective usage.EndUserQuota) {
 	u.DailyLimit = effective.DailyLimit
 	u.TotalQuota = effective.TotalQuota
 	u.SpendingLimit = effective.SpendingLimit
+	u.ProfileSpendingLimit = effective.ProfileSpendingLimit
 	u.DailySpendingLimit = effective.DailySpendingLimit
 	u.PeriodSpendingLimits = effective.PeriodSpendingLimits
 	u.PeriodSpendingLimits.Day = effective.DailySpendingLimit
@@ -71,8 +80,11 @@ func ApplyEffectiveQuota(u *User, effective usage.EndUserQuota) {
 	u.AllowedChannelGroups = append([]string(nil), effective.AllowedChannelGroups...)
 	u.SystemPrompt = effective.SystemPrompt
 	u.QuotaLimits = effective.QuotaMatrix()
+	u.QuotaLimits.Cost.Lifetime = effective.SpendingLimit
 	u.ModelRules = nonNilRules(effective.AccessPolicy.ModelRules)
 	u.ModelRoutes = nonNilRoutes(effective.AccessPolicy.ModelRoutes)
+	u.Pricing = effective.Pricing.Clone()
+	u.ProfilePricing = effective.ProfilePricing.Clone()
 }
 
 // accountQuotaRow 是账号行上与额度/权限相关的部分。
@@ -81,6 +93,7 @@ type accountQuotaRow struct {
 	ProfileID     string
 	Columns       quota.ColumnValues
 	Policy        quota.AccessPolicy
+	Pricing       quota.Pricing
 	AllowedModels []string
 }
 
@@ -91,20 +104,20 @@ func (r accountQuotaRow) matrix() quota.Matrix {
 const accountQuotaSelect = `SELECT status, COALESCE(permission_profile_id,''),
 	COALESCE(five_hour_spending_limit,0), COALESCE(daily_spending_limit,0), COALESCE(weekly_spending_limit,0), COALESCE(monthly_spending_limit,0),
 	COALESCE(spending_limit,0), COALESCE(daily_limit,0), COALESCE(total_quota,0),
-	COALESCE(access_policy,'{}'), COALESCE(allowed_models,'[]')
+	COALESCE(access_policy,'{}'), COALESCE(allowed_models,'[]'), COALESCE(pricing,'{}')
 	FROM end_users WHERE id = ? AND tenant_id = ?`
 
 // loadAccountQuotaTx 读取账号行；lock 时加行锁（SQLite 不支持 FOR UPDATE，退回普通读，
 // 它本身按库串行写）。
 func loadAccountQuotaTx(ctx context.Context, tx *sql.Tx, tenantID, endUserID string, lock bool) (accountQuotaRow, error) {
 	var row accountQuotaRow
-	var policyJSON, modelsJSON string
+	var policyJSON, modelsJSON, pricingJSON string
 	scan := func(query string) error {
 		return tx.QueryRowContext(ctx, query, endUserID, tenantID).Scan(
 			&row.Status, &row.ProfileID,
 			&row.Columns.Period.FiveHour, &row.Columns.Period.Day, &row.Columns.Period.Week, &row.Columns.Period.Month,
 			&row.Columns.LifetimeCost, &row.Columns.DailyRequests, &row.Columns.TotalRequests,
-			&policyJSON, &modelsJSON,
+			&policyJSON, &modelsJSON, &pricingJSON,
 		)
 	}
 	var err error
@@ -125,6 +138,7 @@ func loadAccountQuotaTx(ctx context.Context, tx *sql.Tx, tenantID, endUserID str
 	row.ProfileID = strings.TrimSpace(row.ProfileID)
 	row.Policy = decodeAccountPolicy(endUserID, policyJSON)
 	row.AllowedModels = decodeJSONStringList(modelsJSON)
+	row.Pricing = decodePricing("account", endUserID, pricingJSON)
 	return row, nil
 }
 
@@ -154,8 +168,8 @@ func effectiveAccountTx(ctx context.Context, tx *sql.Tx, tenantID, endUserID str
 		return out, nil
 	}
 	matrix := sqlapikey.ProfileQuotaMatrix(*profile)
-	// 累计消费是发给账号的额度，不归模板管。
-	matrix.Cost.Lifetime = out.Matrix.Cost.Lifetime
+	// 总额度是模板给的加上账号自己的，见 usage.EndUserQuota.TotalSpendingLimit。
+	matrix.Cost.Lifetime += out.Matrix.Cost.Lifetime
 	out.Matrix = matrix
 	out.AllowedModels = append([]string(nil), profile.AllowedModels...)
 	return out, nil
@@ -371,7 +385,7 @@ func (u User) AccountQuota() usage.EndUserQuota {
 		AllowedModels:        append([]string(nil), u.AllowedModels...),
 		AllowedChannels:      append([]string(nil), u.AllowedChannels...),
 		AllowedChannelGroups: append([]string(nil), u.AllowedChannelGroups...),
-		SystemPrompt:         u.SystemPrompt, AccessPolicy: policy.Clone(),
+		SystemPrompt:         u.SystemPrompt, AccessPolicy: policy.Clone(), Pricing: u.Pricing.Clone(),
 	}
 }
 

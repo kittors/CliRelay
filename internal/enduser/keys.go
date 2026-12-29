@@ -111,7 +111,7 @@ func (s *Service) ListKeys(ctx context.Context, tenantID, endUserID string) ([]A
 		SELECT id, tenant_id, end_user_id, key, name, disabled, COALESCE(is_default, false),
 			COALESCE(created_at, ''), COALESCE(updated_at, ''),
 			COALESCE(daily_spending_limit, 0), COALESCE(five_hour_spending_limit, 0), COALESCE(weekly_spending_limit, 0), COALESCE(monthly_spending_limit, 0),
-			COALESCE(access_policy, '{}')
+			COALESCE(access_policy, '{}'), COALESCE(pricing, '{}')
 		FROM api_keys WHERE tenant_id = ? AND end_user_id = ? AND key NOT LIKE 'sk-deleted-%'
 		ORDER BY disabled ASC, is_default DESC, created_at ASC
 	`, tenantID, endUserID)
@@ -126,8 +126,8 @@ func (s *Service) ListKeys(ctx context.Context, tenantID, endUserID string) ([]A
 		var ownerID sql.NullString
 		var disabledInt int
 		var isDefault bool
-		var policyJSON string
-		if err := rows.Scan(&k.ID, &k.TenantID, &ownerID, &k.Key, &k.Name, &disabledInt, &isDefault, &k.CreatedAt, &k.UpdatedAt, &k.DailySpendingLimit, &k.PeriodSpendingLimits.FiveHour, &k.PeriodSpendingLimits.Week, &k.PeriodSpendingLimits.Month, &policyJSON); err != nil {
+		var policyJSON, pricingJSON string
+		if err := rows.Scan(&k.ID, &k.TenantID, &ownerID, &k.Key, &k.Name, &disabledInt, &isDefault, &k.CreatedAt, &k.UpdatedAt, &k.DailySpendingLimit, &k.PeriodSpendingLimits.FiveHour, &k.PeriodSpendingLimits.Week, &k.PeriodSpendingLimits.Month, &policyJSON, &pricingJSON); err != nil {
 			return nil, err
 		}
 		if ownerID.Valid {
@@ -141,6 +141,7 @@ func (s *Service) ListKeys(ctx context.Context, tenantID, endUserID string) ([]A
 		policy := decodeAccountPolicy(k.ID, policyJSON)
 		k.QuotaLimits = sqlapikey.OwnedKeyQuotaMatrix(k.PeriodSpendingLimits, policy)
 		k.ModelRules = nonNilRules(policy.ModelRules)
+		k.Pricing = decodePricing("api key", k.ID, pricingJSON)
 		out = append(out, k)
 		ids = append(ids, k.ID)
 	}
@@ -158,11 +159,18 @@ func (s *Service) ListKeys(ctx context.Context, tenantID, endUserID string) ([]A
 	if err != nil {
 		return nil, err
 	}
+	realSpending, err := usage.QueryRealSpendingByAPIKeyIDsForTenant(tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
 		snapshot := snapshots[out[i].ID]
 		used := snapshot.PeriodSpending()
 		out[i].DailySpendingUsed = used.Day
 		out[i].LifetimeSpendingUsed = used.Lifetime
+		if real, ok := realSpending[out[i].ID]; ok {
+			out[i].RealSpending = &real
+		}
 		out[i].PeriodSpending = quota.BuildPeriodSpending(out[i].PeriodSpendingLimits, used)
 		view := keyUsageView(out[i].ID, snapshot, out[i].ModelRules)
 		out[i].QuotaUsage = &view

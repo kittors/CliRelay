@@ -23,18 +23,25 @@ type User struct {
 	// APIKeyCount is filled on list; 0 means unknown/none.
 	APIKeyCount int `json:"api_key_count,omitempty"`
 	// DailySpendingUsed is the account-level effective spend for the current project day.
-	DailySpendingUsed    float64                `json:"daily-spending-used"`
-	LifetimeSpendingUsed float64                `json:"lifetime-spending-used"`
-	PeriodSpending       []quota.PeriodSpending `json:"period-spending"`
-	CappedKeys           []quota.CappedKey      `json:"capped-keys,omitempty"`
+	DailySpendingUsed    float64 `json:"daily-spending-used"`
+	LifetimeSpendingUsed float64 `json:"lifetime-spending-used"`
+	// RealSpending is what the account's requests cost before its billing rate;
+	// absent when they were all billed at cost. Console only.
+	RealSpending   *quota.RealSpending    `json:"real-spending,omitempty"`
+	PeriodSpending []quota.PeriodSpending `json:"period-spending"`
+	CappedKeys     []quota.CappedKey      `json:"capped-keys,omitempty"`
 	// DailySpendingResetCount is the number of persisted manual reset events.
 	DailySpendingResetCount int `json:"daily-spending-reset-count"`
 
 	// Account-level quota/permissions: shared by every API key under this user.
-	PermissionProfileID  string                     `json:"permission-profile-id,omitempty"`
-	DailyLimit           int                        `json:"daily-limit,omitempty"`
-	TotalQuota           int                        `json:"total-quota,omitempty"`
+	PermissionProfileID string `json:"permission-profile-id,omitempty"`
+	DailyLimit          int    `json:"daily-limit,omitempty"`
+	TotalQuota          int    `json:"total-quota,omitempty"`
+	// SpendingLimit 是账号自己的总额度；ProfileSpendingLimit 是绑定的模板给的那部分。
+	// 生效的是两者之和。QuotaLimits.Cost.Lifetime 与 SpendingLimit 一致：绑定模板后账号
+	// 仍可改自己的这一份，读出来的值必须能原样写回去。
 	SpendingLimit        float64                    `json:"spending-limit,omitempty"`
+	ProfileSpendingLimit float64                    `json:"profile-spending-limit,omitempty"`
 	DailySpendingLimit   float64                    `json:"daily-spending-limit,omitempty"`
 	PeriodSpendingLimits quota.PeriodSpendingLimits `json:"period-spending-limits"`
 	ConcurrencyLimit     int                        `json:"concurrency-limit,omitempty"`
@@ -51,6 +58,10 @@ type User struct {
 	QuotaLimits quota.Matrix       `json:"quota-limits"`
 	ModelRules  []quota.ModelRule  `json:"model-rules"`
 	ModelRoutes []quota.ModelRoute `json:"model-routes"`
+	// Pricing 是账号自己的计费倍率；ProfilePricing 是绑定的模板的，账号没设到的模型
+	// 用它。两者都只给管理端：门户只看折后的金额（见 handlers 的 portalUser）。
+	Pricing        quota.Pricing `json:"pricing,omitzero"`
+	ProfilePricing quota.Pricing `json:"profile-pricing,omitzero"`
 	// QuotaUsage 是总额度各格与每条规则当前的用量，只在列表等需要展示进度的接口填充。
 	QuotaUsage *quota.UsageView `json:"quota-usage,omitempty"`
 	// CappedCells 是本次修改连带压低的 Key 额度格子（CappedKeys 只含其中美元周期部分）。
@@ -81,6 +92,8 @@ type QuotaPatch struct {
 	// ModelRules / ModelRoutes 非 nil 时整体替换。
 	ModelRules  *[]quota.ModelRule  `json:"model-rules,omitempty"`
 	ModelRoutes *[]quota.ModelRoute `json:"model-routes,omitempty"`
+	// Pricing 非 nil 时整体替换计费倍率。
+	Pricing *quota.Pricing `json:"pricing,omitempty"`
 }
 
 // KeyPatch 修改账号下的一把 Key。nil 字段表示不修改。
@@ -95,6 +108,9 @@ type KeyPatch struct {
 	// ModelRules 非 nil 时整体替换 Key 的按模型规则。Key 不配置模型路由：路由决定
 	// 请求实际用哪个模型，属于账号/模板层的权限，不随某一把 Key 变化。
 	ModelRules *[]quota.ModelRule
+	// Pricing 非 nil 时整体替换这把 Key 的计费倍率，它优先于账号与模板的倍率。
+	// 只有管理员能改，门户接口不接受它。
+	Pricing *quota.Pricing
 }
 
 type APIKey struct {
@@ -119,7 +135,11 @@ type APIKey struct {
 	QuotaLimits quota.Matrix      `json:"quota-limits"`
 	ModelRules  []quota.ModelRule `json:"model-rules"`
 	QuotaUsage  *quota.UsageView  `json:"quota-usage,omitempty"`
-	ExpiresAt   *time.Time        `json:"expires_at,omitempty"`
+	// Pricing 是这把 Key 自己的计费倍率，没设时跟随账号；只给管理端。
+	Pricing quota.Pricing `json:"pricing,omitzero"`
+	// RealSpending 是倍率之前的真实花费，全按原价计费时没有；只给管理端。
+	RealSpending *quota.RealSpending `json:"real-spending,omitempty"`
+	ExpiresAt    *time.Time          `json:"expires_at,omitempty"`
 }
 
 type LoginResult struct {

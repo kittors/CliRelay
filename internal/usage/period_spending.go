@@ -275,7 +275,7 @@ func queryGroupedPeriodCost(tenantID string, subject periodSubject, ids []string
 		return nil, fmt.Errorf("%w: invalid subject", ErrQuotaUsageUnavailable)
 	}
 	var b strings.Builder
-	b.WriteString(`SELECT ` + column + `, COALESCE(SUM(cost_total), 0) FROM usage_rollup_buckets WHERE tenant_id = ? AND bucket_kind = ? AND ` + column + ` IN (` + placeholders(len(ids)) + `)`)
+	b.WriteString(`SELECT ` + column + `, COALESCE(SUM(` + rollupBilledCostSQL + `), 0) FROM usage_rollup_buckets WHERE tenant_id = ? AND bucket_kind = ? AND ` + column + ` IN (` + placeholders(len(ids)) + `)`)
 	args := make([]any, 0, len(ids)+4)
 	args = append(args, normalizeTenantID(tenantID), kind)
 	for _, id := range ids {
@@ -334,7 +334,7 @@ func queryFiveHourCostByAnchors(tenantID string, subject periodSubject, ids []st
 		return nil, ErrQuotaUsageUnavailable
 	}
 	var b strings.Builder
-	b.WriteString(`SELECT ` + column + `, COALESCE(SUM(cost_total), 0) FROM usage_rollup_buckets WHERE tenant_id = ? AND bucket_kind = ? AND bucket_start < ? AND (`)
+	b.WriteString(`SELECT ` + column + `, COALESCE(SUM(` + rollupBilledCostSQL + `), 0) FROM usage_rollup_buckets WHERE tenant_id = ? AND bucket_kind = ? AND bucket_start < ? AND (`)
 	args := make([]any, 0, len(pairs)*2+3)
 	args = append(args, normalizeTenantID(tenantID), rollupBucketQuotaMinuteUTC, windows.keys.FiveHourTo)
 	for i, pair := range pairs {
