@@ -1,8 +1,13 @@
 # Channel groups and scheduling
 
-A **channel** is one AI account or one upstream key. A **channel group** puts several together. It decides where a request may go, and how requests are spread.
+With several accounts connected, the gateway has to pick one for every request. This page explains how it picks, and how to keep some people on some accounts.
 
-With one or two channels you can skip this page; the default group is enough.
+<Flow name="route" />
+
+- A **channel** is one AI account or one upstream key.
+- A **channel group** puts several together, and a request is served by one of them.
+
+With one or two accounts you can skip this page; the default group is enough.
 
 ## When you need a group
 
@@ -10,6 +15,26 @@ With one or two channels you can skip this page; the default group is enough.
 - One tool should only use some accounts: give the group a **path** and put it into the tool's address.
 
 With the path `/coding`, the address is `https://relay.example.com/coding/v1`.
+
+<Shot name="groups" alt="The Channel Groups page: pool capacity at the top, groups below">
+
+1. **New group**.
+2. **Simulate a request**: see where it would go without sending it.
+3. **Scheduling**: how this group picks an account.
+4. **Path**: put it into a tool's address, and the tool stays in this group.
+5. **Pool capacity**: what all accounts of a vendor have left together, and whether it lasts until the reset.
+
+</Shot>
+
+Open a group:
+
+<Shot name="group-edit" alt="The Edit group dialog">
+
+1. **Path**: starts with `/`. Keep it short.
+2. **Distribution**: see the table below. If you are not sure, leave the default.
+3. **Session stickiness**: best left on; it is explained below.
+
+</Shot>
 
 ## How requests are spread
 
@@ -41,7 +66,19 @@ One name for the client, several real models behind it, in order or by weight. I
 
 ## Why did it go there
 
-Channel Groups → Simulate a request: pick a key and a model, and the page lists every step, which channels were ruled out and why, and which one was chosen. Faster than reading logs.
+When somebody says it does not work, come here first; it is faster than reading logs. Press Simulate a request at the top right of Channel Groups:
+
+<Shot name="simulation" alt="The result of a simulated request">
+
+1. **Whose key**: the person who got the error.
+2. **Which model** they asked for.
+3. **The result**: green means it works, and names the account that serves it. Otherwise it says where it stopped.
+4. **Every check on the way**: fix the one that did not pass.
+5. **Why this account was not chosen**: it was just rate limited, for example, and rests a while longer.
+
+</Shot>
+
+Nothing is sent and nothing is spent.
 
 ::: info Editing routing in config.yaml does nothing
 Routing, proxies, API keys and quota templates live in the database. The first start imports them from `config.yaml` and removes them from the file. After that, use the panel.

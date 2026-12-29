@@ -1,0 +1,631 @@
+/**
+ * 文档里的每一张界面图：打开哪一页、点几下、截哪一块、圈哪几处。
+ * marks 的顺序就是图上的编号，要和文档里那张图下面 1. 2. 3. 的说明一一对应。
+ * 编号都贴在框外面：默认左上角，写成 [元素, "tr"] 换到右上角；目标很小就用 "l" "r" "t" "b" 放到旁边。
+ */
+import type { Locator, Page } from "playwright-core";
+import type { Mode } from "./mock.ts";
+
+type Say = <T extends string | RegExp>(zh: T, en: T) => T;
+type At = "tl" | "tr" | "bl" | "br" | "l" | "r" | "t" | "b";
+type Mark = Locator | [Locator, At];
+export type Shot = {
+  path: string;
+  mode?: Mode;
+  options?: Record<string, unknown>;
+  size?: [width: number, height: number];
+  wait?: number;
+  prepare?: (page: Page, say: Say) => Promise<unknown>;
+  crop?: (page: Page, say: Say) => Locator[];
+  pad?: number;
+  maxHeight?: number;
+  marks?: (page: Page, say: Say) => Mark[];
+};
+
+const WINDOW: [number, number] = [1100, 700];
+const TALL: [number, number] = [1100, 1400];
+const PORTAL: [number, number] = [1080, 820];
+
+const pause = (page: Page, ms = 1100) => page.waitForTimeout(ms);
+const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
+const dialog = (page: Page) => page.getByRole("dialog").last();
+const inDialog = (page: Page, name: string | RegExp) => dialog(page).getByRole("button", { name, exact: true });
+const field = (page: Page, name: string | RegExp) => dialog(page).getByRole("textbox", { name });
+const menu = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
+const rows = (page: Page) => page.locator("main [role=rowgroup] [role=row], main tbody tr").filter({ visible: true });
+const cell = (row: Locator, index: number) => row.locator("[role=gridcell], td").nth(index);
+const portalTab = async (page: Page, id: string) => {
+  await page.locator(`[role=tab][data-id=${id}]`).click();
+  await pause(page, 1500);
+};
+/** 包住这段文字、又比它大一圈的那一块。 */
+const block = (page: Page, text: string | RegExp, up = 1) =>
+  page.getByText(text, { exact: typeof text === "string" }).first().locator(`xpath=ancestor::*[${up}]`);
+
+// ── 几张图共用的步骤 ──
+const newUser = async (page: Page, say: Say) => {
+  await button(page, say("新建门户用户", "New portal user")).click();
+  await pause(page);
+  await dialog(page).getByRole("textbox").first().fill(say("林一", "Alice Chen"));
+};
+const userMenu = async (page: Page, index: number) => {
+  await rows(page).nth(index).getByRole("button").last().click();
+  await pause(page, 600);
+};
+const addAccount = async (page: Page, say: Say) => {
+  await button(page, say("添加 AI 账号", "Add AI account")).click();
+  await pause(page);
+};
+const editTemplate = (index: number, zh: RegExp, en: RegExp) => async (page: Page, say: Say) => {
+  await page.locator("main").getByRole("button", { name: say(/编辑/, /Edit/) }).nth(index).click();
+  await pause(page, 900);
+  await dialog(page).getByRole("tab", { name: say(zh, en) }).click();
+  await pause(page, 900);
+};
+const copyRole = async (page: Page, say: Say) => {
+  await rows(page).nth(1).getByRole("button", { name: say("复制一份再改", "Copy and adjust") }).click();
+  await pause(page);
+  await dialog(page).getByRole("textbox").first().fill(say("用户运营（能看正文）", "User Operations with content"));
+};
+
+const accountCard = (page: Page, say: Say) =>
+  page
+    .getByRole("checkbox", { name: say("选择 research@example.com", "Select research@example.com") })
+    .locator("xpath=ancestor::section[1]");
+
+export const SHOTS: Record<string, Shot> = {
+  // ── 三个登录口 ──
+  login: {
+    path: "/login",
+    mode: "signed-out",
+    size: [1000, 760],
+    wait: 7000,
+    crop: (page) => [page.locator("form").first().locator("xpath=ancestor::section[1]")],
+    pad: 26,
+    marks: (page) => [
+      [page.getByRole("textbox").nth(0), "tr"],
+      [page.getByRole("textbox").nth(1), "tr"],
+    ],
+  },
+  "login-portal": {
+    path: "/portal",
+    mode: "signed-out",
+    options: { portal: true },
+    size: [1080, 660],
+    marks: (page, say) => [
+      [page.getByRole("textbox").nth(0), "tr"],
+      [page.getByRole("textbox").nth(1), "tr"],
+      [page.getByRole("link", { name: say("只有 Key，没有账号？", "Only have a key?") }), "tr"],
+    ],
+  },
+  "login-key": {
+    path: "/key",
+    mode: "signed-out",
+    options: { portal: true },
+    size: [1080, 660],
+    marks: (page, say) => [
+      [page.getByRole("textbox").first(), "tr"],
+      [button(page, say("查看用量", "Check usage")), "tr"],
+    ],
+  },
+
+  // ── 用户门户 ──
+  "portal-home": {
+    path: "/portal",
+    mode: "portal",
+    size: [1080, 640],
+    marks: (page, say) => [
+      [page.getByRole("region", { name: say("剩余额度", "Remaining quota") }).getByText("$13.80").first().locator("xpath=.."), "r"],
+      [page.getByRole("group", { name: say("切换额度周期", "Switch quota period") }), "bl"],
+      [page.getByRole("region", { name: say("服务一切正常", "Everything is running normally") }), "tr"],
+      [page.locator("[role=tab][data-id=keys]"), "b"],
+    ],
+  },
+  "portal-keys": {
+    path: "/portal",
+    mode: "portal",
+    size: [1080, 860],
+    prepare: (page) => portalTab(page, "keys"),
+    marks: (page, say) => [
+      [button(page, say("新建 Key", "New Key")), "bl"],
+      [page.getByText("sk-9fK2••••••a81f"), "tr"],
+      [page.getByRole("listitem").filter({ hasText: "MacBook" }).getByRole("button", { name: say("更多操作", "More actions") }), "br"],
+      [page.getByRole("button", { name: say(/^复制接入地址/, /^Copy Address/) }), "tl"],
+    ],
+  },
+  "portal-key-menu": {
+    path: "/portal",
+    mode: "portal",
+    size: [1080, 860],
+    prepare: async (page, say) => {
+      await portalTab(page, "keys");
+      await page.getByRole("listitem").filter({ hasText: "MacBook" }).getByRole("button", { name: say("更多操作", "More actions") }).click();
+      await pause(page, 700);
+    },
+    crop: (page) => [page.getByRole("listitem").filter({ hasText: "MacBook" }).first(), page.getByRole("menu")],
+    pad: 20,
+    marks: (page, say) => [
+      [page.getByRole("menuitem", { name: say("重置本 Key 配额", "Reset this Key quota") }), "l"],
+      [page.getByRole("menuitem", { name: say("轮换密钥", "Rotate key") }), "l"],
+      [page.getByRole("menuitem", { name: say("删除", "Delete") }), "l"],
+    ],
+  },
+  "portal-requests": {
+    path: "/portal",
+    mode: "portal",
+    size: [1080, 900],
+    prepare: async (page) => {
+      await portalTab(page, "logs");
+      await page.locator("[data-testid=portal-ledger] tbody tr button").nth(1).click();
+      await pause(page, 1500);
+    },
+    marks: (page, say) => [
+      [page.getByRole("group", { name: say("时间范围", "Time range") }), "bl"],
+      [page.locator("[data-testid=portal-ledger] tbody tr").filter({ hasText: "10:56:18" }).first(), "tr"],
+      [page.getByText("9100409").first(), "tr"],
+      [page.getByRole("region", { name: say("重试过程", "Retry attempts") }), "tr"],
+    ],
+  },
+  "portal-models": {
+    path: "/portal",
+    mode: "portal",
+    size: [1080, 640],
+    prepare: (page) => portalTab(page, "models"),
+    marks: (page) => [
+      [page.locator("[role=tab][data-id=models]"), "br"],
+      [page.getByText("gpt-5.6-sol").first(), "tl"],
+    ],
+  },
+  "portal-phone": { path: "/portal", mode: "portal", size: [390, 844] },
+
+  // ── 门户用户 ──
+  "portal-users": {
+    path: "/access/end-users",
+    size: [1140, 600],
+    marks: (page, say) => [
+      [menu(page, say("门户用户", "Portal Users")), "tl"],
+      [button(page, say("新建门户用户", "New portal user")), "bl"],
+      [cell(rows(page).nth(0), 3), "bl"],
+      [cell(rows(page).nth(0), 4), "bl"],
+      [cell(rows(page).nth(0), 8), "bl"],
+    ],
+  },
+  "portal-user-new": {
+    path: "/access/end-users",
+    size: TALL,
+    prepare: newUser,
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("textbox").nth(0), "tr"],
+      [dialog(page).getByRole("textbox").nth(1), "tr"],
+      [dialog(page).getByRole("combobox"), "tr"],
+      [inDialog(page, say("新建门户用户", "New portal user")), "tr"],
+    ],
+  },
+  "portal-user-created": {
+    path: "/access/end-users",
+    size: TALL,
+    prepare: async (page, say) => {
+      await newUser(page, say);
+      await inDialog(page, say("新建门户用户", "New portal user")).click();
+      await pause(page, 1500);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).locator("code").nth(0), "tr"],
+      [dialog(page).locator("code").nth(2), "tr"],
+      [dialog(page).locator("code").nth(3), "tr"],
+      [inDialog(page, say(/^复制邀请信息$/, /^Copy (the )?invit/i)), "tl"],
+    ],
+  },
+  "portal-user-menu": {
+    path: "/access/end-users",
+    size: [1140, 600],
+    prepare: (page) => userMenu(page, 0),
+    crop: (page) => [page.getByRole("menu"), cell(rows(page).nth(0), 4)],
+    pad: 14,
+    marks: (page, say) => [
+      [page.getByRole("menuitem", { name: say("停用这个用户", "Disable user") }), "l"],
+      [page.getByRole("menuitem", { name: say("重置账号配额", "Reset account quota") }), "l"],
+      [page.getByRole("menuitem", { name: say("上游冻结记录", "Upstream freezes") }), "l"],
+      [page.getByRole("menuitem", { name: say("门户功能", "Portal features") }), "l"],
+      [page.getByRole("menuitem", { name: say("重置密码", "Reset password") }), "l"],
+    ],
+  },
+  "portal-user-features": {
+    path: "/access/end-users",
+    size: TALL,
+    prepare: async (page, say) => {
+      await userMenu(page, 4);
+      await page.getByRole("menuitem", { name: say("门户功能", "Portal features") }).click();
+      await pause(page, 1500);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByText(say(/^用的是额度模板/, /^Uses the quota template/)).first(), "l"],
+      [dialog(page).getByRole("region", { name: say("我的 Key", "My keys") }), "tr"],
+      [dialog(page).getByRole("img").last(), "tr"],
+      [dialog(page).getByRole("link", { name: say(/^改所有人的/, /^Change it for everybody/) }), "b"],
+    ],
+  },
+
+  // ── 额度模板 ──
+  templates: {
+    path: "/access/api-key-permissions",
+    size: [1100, 560],
+    marks: (page, say) => [
+      [button(page, say("新建模板", "New template")), "bl"],
+      [page.getByText(say("5 个账号", "5 accounts")).first(), "tr"],
+      [page.locator("main").getByRole("button", { name: say(/编辑/, /Edit/) }).first(), "br"],
+    ],
+  },
+  "template-quota": {
+    path: "/access/api-key-permissions",
+    size: [1100, 640],
+    prepare: editTemplate(0, /^额度/, /^Quota/),
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("group", { name: say("模板额度", "Template quota") }).getByRole("textbox").nth(0), "b"],
+      [dialog(page).getByRole("group", { name: say("模板额度", "Template quota") }).getByRole("textbox").nth(2), "b"],
+      [dialog(page).getByRole("group", { name: say("模板额度", "Template quota") }).getByRole("textbox").nth(3), "b"],
+      [dialog(page).getByRole("complementary").getByText(say(/^保存后同步/, /synced|sync/i)), "t"],
+    ],
+  },
+  "template-features": {
+    path: "/access/api-key-permissions",
+    size: [1100, 640],
+    prepare: editTemplate(2, /^门户功能/, /^Portal features/),
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("radio").nth(1).locator("xpath=ancestor-or-self::*[self::label or @role='radio'][1]"), "tr"],
+      [dialog(page).getByRole("switch", { name: say("服务状态", "Service status") }), "l"],
+      [dialog(page).getByRole("img", { name: say(/^用户看到的门户/, /portal/i) }).last(), "tr"],
+    ],
+  },
+
+  // ── 门户设置 ──
+  "portal-settings": {
+    path: "/access/portal-settings",
+    size: [1100, 860],
+    marks: (page, say) => [
+      [page.getByRole("textbox", { name: say("公告", "Notice") }), "tr"],
+      [page.getByRole("switch", { name: say("服务状态", "Service status") }), "bl"],
+      [page.getByRole("complementary").getByRole("img").first(), "tr"],
+      [page.getByRole("complementary").getByRole("list").last(), "tl"],
+    ],
+  },
+
+  // ── 后台成员与角色 ──
+  members: {
+    path: "/governance/users",
+    size: [1100, 560],
+    marks: (page, say) => [
+      [menu(page, say("后台成员", "Admin Members")), "tl"],
+      [button(page, say("添加成员", "Add member")), "bl"],
+      [cell(rows(page).nth(1), 2), "bl"],
+      [rows(page).nth(1).getByRole("button", { name: say("重置密码", "Reset password") }), "br"],
+      [cell(rows(page).nth(1), 1), "bl"],
+    ],
+  },
+  "member-new": {
+    path: "/governance/users",
+    size: TALL,
+    prepare: async (page, say) => {
+      await button(page, say("添加成员", "Add member")).click();
+      await pause(page);
+      await dialog(page).getByRole("textbox").nth(0).fill("owen");
+      await dialog(page).getByRole("textbox").nth(1).fill(say("欧文", "Owen Brooks"));
+      await dialog(page).getByRole("radio", { name: say(/^用户运营/, /^User Operations/) }).click();
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("textbox").nth(0), "tr"],
+      [dialog(page).getByRole("radiogroup").nth(0), "tr"],
+      [dialog(page).getByRole("radio", { name: say(/^用户运营/, /^User Operations/) }), "tr"],
+      [inDialog(page, say("添加成员", "Add member")), "tr"],
+    ],
+  },
+  roles: {
+    path: "/governance/roles",
+    size: [1100, 480],
+    marks: (page, say) => [
+      [cell(rows(page).nth(1), 0), "bl"],
+      [cell(rows(page).nth(1), 2), "br"],
+      [rows(page).nth(1).getByRole("button", { name: say("复制一份再改", "Copy and adjust") }), "br"],
+    ],
+  },
+  "role-copy": {
+    path: "/governance/roles",
+    size: TALL,
+    prepare: copyRole,
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("combobox"), "tr"],
+      [dialog(page).getByRole("textbox").first(), "tr"],
+      [inDialog(page, say("下一步：调整权限", "Next: adjust permissions")), "tr"],
+    ],
+  },
+  "role-permissions": {
+    path: "/governance/roles",
+    size: [1100, 1100],
+    prepare: async (page, say) => {
+      await copyRole(page, say);
+      await inDialog(page, say("下一步：调整权限", "Next: adjust permissions")).click();
+      await pause(page, 1500);
+      await dialog(page).getByRole("checkbox", { name: say("请求日志", "request logs"), exact: true }).scrollIntoViewIfNeeded();
+      await dialog(page).getByRole("checkbox", { name: say("查看请求正文", "Read request bodies") }).evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await pause(page, 500);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("treeitem", { name: say(/^查看请求日志/, /^View request logs/) }), "tr"],
+      [dialog(page).getByRole("treeitem", { name: say(/^查看请求正文/, /^Read request bodies/) }), "tr"],
+      [dialog(page).getByRole("button").last(), "tr"],
+    ],
+  },
+
+  // ── 接入上游 ──
+  accounts: {
+    path: "/access/ai-accounts",
+    size: [1100, 620],
+    marks: (page, say) => [
+      [menu(page, say("AI 账号", "AI Accounts")), "tl"],
+      [button(page, say("添加 AI 账号", "Add AI account")), "bl"],
+    ],
+  },
+  "account-add": {
+    path: "/access/ai-accounts",
+    size: TALL,
+    prepare: addAccount,
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("tablist"), "br"],
+      [inDialog(page, say("前往 Codex 登录", "Sign in with Codex")), "r"],
+      [dialog(page).getByRole("figure"), "tr"],
+      [dialog(page).getByRole("listitem").nth(2), "tr"],
+    ],
+  },
+  "account-import": {
+    path: "/access/ai-accounts",
+    size: TALL,
+    prepare: async (page, say) => {
+      await addAccount(page, say);
+      await dialog(page).getByRole("radio", { name: say("Refresh Token 导入", "Refresh token import") }).click();
+      await pause(page, 900);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("radio", { name: say("Refresh Token 导入", "Refresh token import") }), "t"],
+      [dialog(page).getByRole("textbox"), "tr"],
+      [inDialog(page, say("导入", "Import")), "r"],
+      [dialog(page).getByRole("tab", { name: say("认证文件", "Auth files") }), "tr"],
+    ],
+  },
+  "account-card": {
+    path: "/access/ai-accounts",
+    size: [1100, 1260],
+    crop: (page, say) => [accountCard(page, say)],
+    pad: 8,
+    marks: (page, say) => [
+      [accountCard(page, say).getByText("MAX 20X"), "l"],
+      [accountCard(page, say).getByText(say(/剩余 18 天/, /18d left/)), "t"],
+      [accountCard(page, say).getByText(say(/^成功率/, /^Success Rate/)).first(), "r"],
+      [accountCard(page, say).getByText(say(/5小时/, /5h/)).first(), "l"],
+      [accountCard(page, say).getByRole("button", { name: say("更多操作", "More actions") }), "r"],
+    ],
+  },
+  providers: {
+    path: "/access/ai-providers",
+    size: [1100, 560],
+    prepare: async (page) => {
+      await page.getByRole("tab", { name: /OpenAI/ }).last().click();
+      await pause(page, 900);
+    },
+    marks: (page, say) => [
+      [menu(page, say("AI 供应商", "AI Providers")), "tl"],
+      [page.locator("main").getByRole("tablist").first(), "bl"],
+      [button(page, say("新建", "New")), "bl"],
+    ],
+  },
+  "provider-new": {
+    path: "/access/ai-providers",
+    size: TALL,
+    prepare: async (page, say) => {
+      await page.getByRole("tab", { name: /OpenAI/ }).last().click();
+      await pause(page, 700);
+      await button(page, say("新建", "New")).click();
+      await pause(page);
+      await dialog(page).getByRole("textbox").nth(0).fill("OpenRouter");
+      await dialog(page).getByRole("textbox").nth(1).fill("https://openrouter.ai/api/v1");
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("textbox").nth(0), "l"],
+      [dialog(page).getByRole("textbox").nth(1), "r"],
+      [field(page, say("粘贴 API 密钥", "Paste API key")), "l"],
+      [inDialog(page, say("新建", "Create")), "tr"],
+    ],
+  },
+  "model-plaza": {
+    path: "/models/plaza",
+    size: [1100, 620],
+    marks: (page, say) => [
+      [menu(page, say("模型广场", "Model Plaza")), "tl"],
+      [page.getByRole("heading", { name: "claude-opus-5-6" }), "tr"],
+    ],
+  },
+  proxies: {
+    path: "/models/proxies",
+    size: [1100, 460],
+    marks: (page, say) => [
+      [button(page, say("新建代理", "New proxy")), "bl"],
+      [cell(rows(page).nth(1), 3), "br"],
+    ],
+  },
+
+  // ── 渠道分组 ──
+  groups: {
+    path: "/models/channel-groups",
+    size: [1280, 780],
+    marks: (page, say) => [
+      [button(page, say("新建分组", "New group")), "b"],
+      [button(page, say("模拟请求", "Simulate a request")), "b"],
+      [cell(rows(page).nth(1), 6), "bl"],
+      [cell(rows(page).nth(1), 7), "br"],
+      [page.getByRole("region", { name: say("池容量", "Pool capacity") }), "br"],
+    ],
+  },
+  "group-edit": {
+    path: "/models/channel-groups",
+    size: [1100, 1700],
+    prepare: async (page) => {
+      await rows(page).nth(1).getByRole("button").first().click();
+      await pause(page, 1500);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [field(page, say("访问路径", "Path")), "tr"],
+      [dialog(page).getByRole("combobox", { name: say("分配方式", "Distribution") }), "tr"],
+      [dialog(page).getByRole("checkbox", { name: say("启用会话粘性", "Enable session stickiness") }), "tl"],
+    ],
+  },
+  simulation: {
+    path: "/models/channel-groups",
+    size: TALL,
+    prepare: async (page, say) => {
+      await button(page, say("模拟请求", "Simulate a request")).click();
+      await pause(page);
+      const pick = async (index: number, name: RegExp) => {
+        await dialog(page).getByRole("combobox").nth(index).click();
+        await pause(page, 500);
+        await page.getByRole("option", { name }).first().click();
+        await pause(page, 400);
+      };
+      await pick(0, say(/^林一/, /^Alice/));
+      await pick(1, /gpt-5\.6-sol/);
+      await inDialog(page, say("开始模拟", "Simulate")).click();
+      await pause(page, 1500);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("combobox").nth(0), "l"],
+      [dialog(page).getByRole("combobox").nth(1), "r"],
+      [dialog(page).getByRole("paragraph").filter({ hasText: say(/^由 .* 处理$/, /^Served by/) }).locator("xpath=../.."), "tr"],
+      [dialog(page).getByRole("list").first(), "tr"],
+      [dialog(page).getByRole("row").filter({ hasText: "ci@example.com" }), "tr"],
+    ],
+  },
+
+  // ── 监控、日志、告警 ──
+  monitor: {
+    path: "/runtime/monitor",
+    size: [1100, 840],
+    marks: (page, say) => [
+      [page.getByRole("heading", { name: say("健康评分", "Health score") }).locator("xpath=.."), "tr"],
+      [page.getByRole("heading", { name: say(/^实时流量/, /^Live traffic/) }).locator("xpath=.."), "tr"],
+      [page.getByRole("heading", { name: say(/^在途请求/, /^Requests in flight/) }), "tr"],
+    ],
+  },
+  logs: {
+    path: "/runtime/request-logs",
+    size: [1240, 620],
+    marks: (page, say) => [
+      [page.getByRole("tablist", { name: say("时间范围", "Time range") }), "bl"],
+      [page.getByRole("tablist", { name: say("按状态过滤", "Filter by status") }), "bl"],
+      [page.getByRole("search").getByRole("button").first(), "tr"],
+      [rows(page).nth(1).getByRole("button").first(), "bl"],
+    ],
+  },
+  "logs-filter": {
+    path: "/runtime/request-logs",
+    size: [1100, 640],
+    prepare: async (page) => {
+      await page.getByRole("search").getByRole("button").first().click();
+      await pause(page);
+    },
+    marks: (page, say) => [
+      [dialog(page).getByRole("searchbox"), "t"],
+      [dialog(page).getByRole("tablist"), "l"],
+      [dialog(page).getByRole("group", { name: say("右侧数字", "Rank by") }), "r"],
+    ],
+  },
+  "log-failed": {
+    path: "/runtime/request-logs",
+    size: [1280, 1300],
+    prepare: async (page) => {
+      const row = rows(page).filter({ hasText: /失败|Failed/ }).first();
+      await row.getByRole("button").first().click();
+      await pause(page, 1500);
+    },
+    crop: (page, say) => [
+      rows(page).filter({ hasText: /失败|Failed/ }).first(),
+      button(page, say("查看错误详情", "View error details")).locator("xpath=ancestor::*[@role='gridcell' or self::td][1]"),
+    ],
+    pad: 6,
+    marks: (page, say) => [
+      [button(page, say("查看错误详情", "View error details")), "r"],
+      [page.locator("dt, [role=term]").filter({ hasText: say(/^请求 ID$/, /^Request ID$/) }).first().locator("xpath=.."), "l"],
+      [page.locator("dt, [role=term]").filter({ hasText: say(/^渠道$/, /^Channel$/) }).first().locator("xpath=.."), "r"],
+    ],
+  },
+  "usage-board": {
+    path: "/runtime/usage-board",
+    size: [1180, 820],
+    marks: (page, say) => [
+      [page.getByRole("radiogroup", { name: say("图表看哪个指标", "Metric shown in the chart") }), "tr"],
+      [page.getByRole("table").first(), "bl"],
+      [page.getByRole("radiogroup", { name: say("按什么统计", "Group by") }), "l"],
+    ],
+  },
+  alerts: {
+    path: "/system/alerts",
+    size: [1100, 640],
+    marks: (page, say) => [
+      [page.getByRole("switch").first(), "bl"],
+      [button(page, say("新建通道", "New channel")), "bl"],
+      [page.getByRole("tab", { name: say("规则", "Rules") }), "br"],
+    ],
+  },
+  masking: {
+    path: "/runtime/privacy-masking",
+    size: [1100, 700],
+    marks: (page, say) => [
+      [page.getByRole("tab", { name: say("设置", "Settings") }), "br"],
+      [page.getByRole("figure").first(), "tr"],
+    ],
+  },
+
+  // ── 系统 ──
+  system: {
+    path: "/runtime/system",
+    size: [1100, 860],
+    marks: (page, say) => [
+      [page.getByText("v0.7.11", { exact: true }).first().locator("xpath=ancestor::section[1]"), "tr"],
+      [page.getByText("v0.8.17", { exact: true }).first().locator("xpath=ancestor::section[1]"), "tr"],
+      [button(page, say("检查 Docker 更新", "Check Docker Update")), "l"],
+    ],
+  },
+  update: {
+    path: "/runtime/system",
+    options: { update: true },
+    size: TALL,
+    prepare: async (page, say) => {
+      await button(page, say("检查 Docker 更新", "Check Docker Update")).click();
+      await pause(page, 1800);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("definition").first(), "tl"],
+      [inDialog(page, say("立即更新", "Update now")), "tr"],
+    ],
+  },
+  config: {
+    path: "/system/config",
+    size: [1100, 720],
+    marks: (page, say) => [
+      [page.getByRole("textbox", { name: say("搜索设置", "Search settings") }).or(page.getByRole("searchbox")), "tl"],
+      [page.getByRole("tab", { name: say("源码编辑", "Source Editor") }), "tr"],
+      [page.getByRole("textbox", { name: say("监听端口", "Port") }), "tl"],
+    ],
+  },
+};

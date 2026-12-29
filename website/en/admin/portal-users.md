@@ -2,49 +2,88 @@
 
 A portal user is somebody who uses the gateway. Each has one account with as many API keys as needed, all sharing one quota.
 
+<Shot name="portal-users" alt="The Portal Users page: menu on the left, list on the right">
+
+1. **Where it is**: Portal & Users → Portal Users in the menu.
+2. **New portal user**: press it to add somebody.
+3. **Source**: which quota template they are on.
+4. **Quota usage**: how much is used, and how much is allowed. Orange means it is almost used up.
+5. **What you can do with this person**: see usage, manage their keys, edit them. The rest is behind <Icon name="more" />.
+
+</Shot>
+
 ## Create one
 
-1. Portal & Users → Portal Users → New portal user.
-2. Enter a **display name**. An empty username and password are generated.
-3. Pick a [quota template](/en/admin/quota-templates). Without one there is no limit, or set the quota by hand below.
-4. Save.
+Press New portal user at the top right. One field is enough.
 
-The dialog shows the portal address, the username, the password and a first API key. **The password and the key are shown only once.**
+<Shot name="portal-user-new" alt="The New portal user dialog">
 
-Press Copy invitation and send the whole text; the address is in it. The person chooses a new password on the first sign-in.
+1. **Display name**: required. A real name or a team is fine.
+2. **Username and password**: leave them empty and they are generated.
+3. **Quota template**: pick one, and how much they may use is settled. Without one there is no limit. See [Quota templates](/en/admin/quota-templates).
+4. **New portal user**: press it when you are done.
 
-![Portal users](../../../docs/images/readme-showcase/portal-accounts.png)
+</Shot>
+
+## Send it to them
+
+After saving, this appears. Everything the person needs is in it.
+
+<Shot name="portal-user-created" alt="The details shown after a user is created">
+
+1. **Portal address**: they open it in a browser.
+2. **Password**: shown only once. They choose their own on the first sign-in.
+3. **Initial API key**: goes into Claude Code, Codex and other tools.
+4. **Copy invitation**: press it and paste into a chat. All of the above is in the text.
+
+</Shot>
+
+::: warning Once closed, it is gone
+The password and the key are shown only once. If you forgot to copy them, Reset password behind <Icon name="more" /> makes a new password, and Rotate key under Manage API Keys makes a new key.
+:::
 
 ## They only want a key
 
-Create a portal user all the same and send only the key. They can open `/manage/key` and paste it to see its usage without signing in.
+Create a portal user all the same and send only the key. They open `/manage/key` and paste it to see its usage, without signing in.
 
 With one account per person, a lost key is simply replaced, and usage and quota stay with the person.
 
-## What they get in the portal
+## Changing something later
 
-Portal features in the person's menu lists every feature, whether they get it, and what decides it. Change it in the [portal settings](/en/admin/portal-settings) for everybody, or in their [quota template](/en/admin/quota-templates).
+Press <Icon name="more" /> at the end of the person's row. The usual things are here:
 
-## Disable, release, delete
+<Shot name="portal-user-menu" alt="The menu of one portal user">
 
-| Action | Effect |
-| --- | --- |
-| **Disable** | They cannot sign in, and all their keys stop at once. You can enable them again at any time |
-| **Upstream freeze** | Not your doing: an upstream refused a request over content safety, and the gateway stopped their use of **that upstream only**. The others keep working. Read the reason, then release it by hand |
-| **Delete** | Cannot be undone, and their keys are disabled too |
+1. **Disable user**: they cannot sign in, and all their keys stop at once. You can enable them again at any time.
+2. **Reset account quota**: they used up this period and need it now. This clears what was used, and they can go on. Request logs do not change, and every reset is recorded with who did it.
+3. **Upstream freezes**: an upstream refused a request of theirs. Read the reason and release it here.
+4. **Portal features**: what they can and cannot see in the portal.
+5. **Reset password**: they forgot it. A new one is generated; the old one and every signed-in device stop working.
 
-How many refusals cause a freeze is set under Portal Users → Upstream freezes. 0 only records them.
+</Shot>
 
-## They forgot their password
-
-Choose Reset password in the list. A new random one is generated; the old one and every signed-in device stop working.
+- **To give them more for good**, do not keep resetting. Give them another [quota template](/en/admin/quota-templates), or set a quota on the account.
+- **Delete** cannot be undone, and their keys are disabled too. If you are not sure, disable them first.
 
 ## A key leaked
 
-Open Manage API Keys, find the key and press Rotate key. The old one stops at once; send them the new one. They can do this in the portal themselves.
+Press the key icon in their row, Manage API Keys, find the key and press Rotate key. The old one stops at once; send them the new one. They can do this in the portal themselves.
 
-## Give them more in this period
+## They say something is missing in the portal
 
-Reset account quota clears what was used in the periods you pick, and they can go on. Request logs do not change, and every reset is recorded with who did it.
+Portal features says, line by line, whether they get it and what decided it:
 
-To give them more for good, change the quota template, or set a quota on the account.
+<Shot name="portal-user-features" alt="The portal features of one user, with the portal as they see it">
+
+1. **Which template they are on**: look here first; a template may have turned something off.
+2. **Why it is not shown**: anything that differs from everybody else has its reason.
+3. **The portal as they see it**: dashed boxes are what they do not see now.
+4. **Where to change it**: for everybody in the [portal settings](/en/admin/portal-settings), for people on the same template in the [quota template](/en/admin/quota-templates).
+
+</Shot>
+
+## What an upstream freeze is
+
+Not your doing. An upstream refused a request of theirs over content safety, and the gateway stopped their use of **that upstream only**, so that your accounts do not suffer. The others keep working. Read the reason, then release it by hand.
+
+How many refusals it takes is set under Portal Users → More settings → Upstream freezes. 0 only records them.

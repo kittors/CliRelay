@@ -1,8 +1,21 @@
 # Claude Code, Codex and others
 
-Every tool needs two things: an **address** and a **key**. Use the key you were given, or create one under My keys in the portal.
+Every tool needs two things: an **address** and a **key**. Both are on the My keys page of the portal, and in the invitation your administrator sent you.
 
-Replace `https://relay.example.com` with your address. On your own machine it is `http://localhost:8317`.
+<Shot name="portal-keys" alt="The My keys page has both the address and the keys">
+
+1. **New Key**: no key yet, or lost it? Create one here. The full key is shown only once, so copy it right away.
+2. **Existing keys** show only their first and last characters, so that you can tell them apart.
+3. **More actions**: replace or delete a key.
+4. **Address**: the icon on the right copies it.
+
+</Shot>
+
+The address has three parts:
+
+<Address />
+
+Some tools want the `/v1` at the end and some do not. **Check this first when a tool cannot connect; it is the most common mistake.**
 
 | Tool | Address |
 | --- | --- |
@@ -10,7 +23,7 @@ Replace `https://relay.example.com` with your address. On your own machine it is
 | Codex, OpenAI SDKs, most clients | `https://relay.example.com/v1` |
 | Gemini CLI | `https://relay.example.com` (no `/v1beta`) |
 
-A missing or extra `/v1` is the most common mistake. Check it first when a tool cannot connect.
+In the examples below, replace `https://relay.example.com` with your address. On your own machine it is `http://localhost:8317`.
 
 ## Claude Code
 
@@ -113,7 +126,16 @@ One address serves the models of every vendor. The gateway converts between prot
 
 ## Which model names to use
 
-The ones listed under Models in the portal. Or ask the API:
+Everything listed under Models in the portal works. Click a name to copy it, and use it exactly as it is:
+
+<Shot name="portal-models" alt="The Models page of the portal">
+
+1. **Models**: open this tab.
+2. **The model name**: click to copy it.
+
+</Shot>
+
+Or ask the API:
 
 ```bash
 curl https://relay.example.com/v1/models -H "Authorization: Bearer sk-your-key"

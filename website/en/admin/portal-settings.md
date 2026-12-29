@@ -2,7 +2,14 @@
 
 Portal & Users → Portal Settings decides what **every user** gets to see in the portal. Where some people should differ, change it in their [quota template](/en/admin/quota-templates#portal-features).
 
-The notice and the switches are on the left. The picture on the right is the portal as people see it: flip a switch and its place in the picture fills in, or turns into a dashed outline. A dashed outline is something people cannot see now.
+<Shot name="portal-settings" alt="The Portal Settings page: notice and switches on the left, the portal as people see it on the right">
+
+1. **Notice**: one sentence that appears at the top of everybody's portal.
+2. **Switches**: one per feature. They take effect as soon as you flip them; there is nothing to save.
+3. **What people see**: the picture changes with the switches. Dashed boxes are what they do not see now.
+4. **Addresses to share**: the icon copies them.
+
+</Shot>
 
 ## Addresses to share
 
@@ -11,7 +18,7 @@ The notice and the switches are on the left. The picture on the right is the por
 | `/manage/portal` | people with a username and password |
 | `/manage/key` | people who only have a key |
 
-Both addresses are under the picture, with buttons to copy or open them. The older `/manage/apikey-lookup` and `/manage/apikey-usage` redirect here, so links you already sent keep working.
+The older `/manage/apikey-lookup` and `/manage/apikey-usage` redirect here, so links you already sent keep working.
 
 ## Notice
 
@@ -21,7 +28,7 @@ For a typo, tick Small correction, and people who pressed Got it are not shown i
 
 ## What the portal has
 
-One switch per feature. It takes effect as soon as you flip it; there is nothing to save. The switches are grouped by where people see them. A switch that needs another one stays folded away until you turn that one on.
+The switches are grouped by where people see them. A switch that needs another one stays folded away until you turn that one on.
 
 **Usage page**
 
@@ -36,7 +43,7 @@ One switch per feature. It takes effect as soon as you flip it; there is nothing
 
 | Feature | What people see | At first |
 | --- | --- | --- |
-| Manage their own keys | They create, change, rotate and delete their keys. When off, they can look and copy | on |
+| Manage their own keys | They create, change, rotate and delete their keys. When off, they can only look | on |
 
 **Pages of their own**
 
@@ -48,7 +55,16 @@ One switch per feature. It takes effect as soon as you flip it; there is nothing
 
 ## Why somebody does not see a feature
 
-Portal & Users → Portal Users, then Portal features in that person's menu. It lists what they get. Where they differ from everybody else, it says what decided it; anything without a reason follows the portal settings.
+Portal & Users → Portal Users, then <Icon name="more" /> → Portal features in that person's row. It says line by line what they get:
+
+<Shot name="portal-user-features" alt="The portal features of one user">
+
+1. **Which template they are on**: a template may have turned something off.
+2. **Why it is not shown**: anything that differs has its reason. Without a reason it follows this page.
+3. **The portal as they see it**: dashed boxes are not shown to them.
+4. **Where to change it**: the link takes you there.
+
+</Shot>
 
 ## Who can change this page
 

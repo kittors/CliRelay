@@ -1,25 +1,40 @@
 # User portal and key lookup
 
-This page is for people who **use** the gateway. You need one of these:
+This page is for people who **use** the gateway. You do not need to know anything about running it, only one of these:
 
 | You have | Open | You see |
 | --- | --- | --- |
-| a username and password | `http://your-host/manage/portal` | everything: quota, requests, your keys, available models |
-| only a key | `http://your-host/manage/key` | the quota and usage of that key |
+| a username and password | `http://your-host/manage/portal` | everything: what is left, every request, your keys, available models |
+| only a key | `http://your-host/manage/key` | what is left on that key and what it used |
 
-Ask your administrator for the host name. The older addresses `/manage/apikey-lookup` and `/manage/apikey-usage` still work and take you to the new ones.
+Ask whoever gave you the key what `your-host` is. The older addresses `/manage/apikey-lookup` and `/manage/apikey-usage` still work and take you to the new ones.
 
-![User portal home](../../../docs/images/readme-showcase/portal-home.png)
+## Sign in
 
-## The first sign-in
+<Shot name="login-portal" alt="The sign-in page of the user portal">
 
-You are asked to choose your own password: at least 12 characters with an upper-case letter, a lower-case letter and a symbol.
+1. **Username**: the one your administrator sent you.
+2. **Password**: you choose your own on the first sign-in, at least 12 characters with an upper-case letter, a lower-case letter and a symbol.
+3. **Only have a key**: go here and paste it.
+
+</Shot>
 
 A few wrong attempts in a row lock the sign-in for a while; the page says how long. If you forgot the password, ask your administrator to reset it.
 
 ## How much is left
 
-The water tank on the first page is what you have left. A quota may be counted over several periods; click to switch between them:
+This is the first thing you see. The water in the tank is what you have left.
+
+<Shot name="portal-home" alt="The portal's first page: what is left on one side, service status on the other">
+
+1. **What is left**: less water, less quota. The tank also says whether you will make it to the reset at your current pace.
+2. **Another period**: 5 hours, today and this week are counted separately. Click to switch.
+3. **Is it working**: a vendor that has trouble changes colour here. If this part is missing, your administrator has not turned it on.
+4. **My keys**: all your keys are on this page.
+
+</Shot>
+
+With several limits set, **the first one you reach stops you**. This is when they come back:
 
 | Period | Comes back |
 | --- | --- |
@@ -29,23 +44,61 @@ The water tank on the first page is what you have left. A quota may be counted o
 | This month | on the 1st |
 | Total | never by itself |
 
-With several limits set, the first one you reach stops you. Next to it is an estimate of whether you will make it to the reset at your current pace.
+On a phone it is the same, with the menu at the bottom:
+
+<Shot name="portal-phone" alt="The portal's first page on a phone" />
 
 ## My keys
 
-- **Use one key per tool and per computer.** You can then see their costs separately, and losing one means replacing only one.
-- You can copy a key again on this page at any time.
-- A key can have a smaller limit of its own. All keys share the quota of the account.
-- If a key may have leaked, press Rotate key. The old one stops working at once; put the new one into your tools.
+A key is the text your tools use to pay with your quota. **Use one per computer and per tool**: you can see their costs separately, and losing one means replacing only one.
 
-No button to create a key? Your administrator manages the keys; ask them.
+<Shot name="portal-keys" alt="The My keys page, one card per key">
 
-## Requests
+1. **New Key**: get another one. If the button is missing, your administrator manages the keys; ask them.
+2. **The key**: only its first and last characters. The full key is shown once, when you create it, so copy it right away.
+3. **More actions**: replace it or delete it.
+4. **Address**: what your tools ask for next to the key.
 
-Every request with its model, duration, tokens and cost. Open one to see whether it was retried.
+</Shot>
+
+More actions opens this:
+
+<Shot name="portal-key-menu" alt="The menu of one key">
+
+1. **Reset this Key quota**: this key has a limit of its own and reached it. This clears it, and the key goes on.
+2. **Rotate key**: press it if the key may have leaked. The old one stops at once; put the new one into your tools.
+3. **Delete**: you do not need it any more. Tools that use it stop working at once.
+
+</Shot>
+
+Forgot to copy a key? Nobody can show it in full again. Create a new one and delete the old one.
+
+All keys share the quota of your account. Under Edit you can give one key a smaller limit, so that it cannot use up everything.
+
+## Every request
+
+Requests has one line per call: the model, how long it took and what it cost.
+
+<Shot name="portal-requests" alt="The Requests page with one request opened">
+
+1. **Which days** to show.
+2. **Open a line**: a receipt and the details appear below it.
+3. **Request number**: send this to your administrator when you need help.
+4. **Retries**: the first account failed and another one took over? You can see it here.
+
+</Shot>
 
 You will not find the text of your requests here. That is normal: the gateway does not store it by default.
 
+## Which models you can use
+
+<Shot name="portal-models" alt="The Models page">
+
+1. **Models**: open this tab. The numbers are prices per million tokens.
+2. **The model name**: click to copy it, and use it exactly as it is.
+
+</Shot>
+
 ## When it does not work
 
-Look for a red or yellow notice on the page, then check [Common questions](/en/help/faq). When you write to your administrator, include the **request ID** and **roughly when** it happened.
+Look for a red or yellow notice on the page, then check [Common questions](/en/help/faq). When you write to your administrator, include the **request number** and **roughly when** it happened.

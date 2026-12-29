@@ -1,6 +1,10 @@
 # Docker Compose 与备份
 
+还没装的，先跟着[快速开始](/start/quick-start)装起来。这一页讲装好以后有哪些东西、怎么备份。
+
 ## 装好之后有什么
+
+<Flow name="compose" />
 
 | 服务 | 作用 |
 | --- | --- |
@@ -31,6 +35,10 @@ docker compose exec cli-proxy-api ./cli-proxy-api -tui   # 终端管理界面
 
 ## 备份
 
+::: danger 没有备份，坏了就全没了
+账号、Key、用量记录都在数据库里。至少每天备份一次，并且存到另一台机器上。
+:::
+
 数据库要用 `pg_dump` 导出。直接复制正在运行的 `postgres-data/`，恢复出来可能是坏的。
 
 ```bash
@@ -41,7 +49,7 @@ docker compose exec -T postgres sh -c \
 tar czf clirelay-files-$(date +%F).tar.gz .env config.yaml auths data
 ```
 
-这两个文件里有全部凭据，存到别的机器上，而且只有你自己能读。
+会得到两个文件：一个是数据库，一个是配置和账号凭据。里面什么都有，存到别的机器上，而且只有你自己能读。
 
 ## 恢复
 
@@ -66,9 +74,19 @@ docker compose up -d
 - 要改密码：登录后在右上角的账号菜单里改。
 - 忘了：让另一个平台管理员在「后台成员」里重置。所以[至少留两个平台管理员](/start/people)。
 
-## 不是所有东西都能改 config.yaml
+## 改配置
 
-路由、代理池、API Key 和额度模板存在数据库里，第一次启动时从 `config.yaml` 导入并从文件里移除。之后请在面板里改。其余配置见[配置项](/reference/config)。
+不用上服务器改文件，在面板里「系统设置」→「配置面板」就能改，保存后多数马上生效：
+
+<Shot name="config" alt="配置面板页面">
+
+1. **搜索设置**：直接打你要找的，比如「端口」「日志」。
+2. **源码编辑**：想看整份 `config.yaml` 就切到这里。
+3. **一项一格**：带「需重启」标记的，保存后重启才生效。
+
+</Shot>
+
+路由、代理池、API Key 和额度模板存在数据库里，不在这个文件里：第一次启动时从 `config.yaml` 导入并从文件里移除，之后到各自的页面改。其余配置见[配置项](/reference/config)。
 
 ## 时区
 
