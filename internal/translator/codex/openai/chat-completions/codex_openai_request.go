@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/translator/common"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -29,10 +30,9 @@ import (
 // Returns:
 //   - []byte: The transformed request data in OpenAI Responses API format
 func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream bool) []byte {
-	// One string copy of the request backs every lookup below. GetBytes would
-	// copy each result out of the slice instead, and messages is nearly the
-	// whole request.
-	rawJSON := string(inputRawJSON)
+	// One view of the request backs every lookup below. GetBytes would copy each
+	// result out of the slice instead, and messages is nearly the whole request.
+	rawJSON := jsonview.String(inputRawJSON)
 	fields := readChatRequestFields(rawJSON)
 
 	// Build tool name shortening map from original tools (if any)
@@ -67,8 +67,14 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 	// 13–15% of the relay's CPU. The parts themselves are written by hand too
 	// (codex_openai_request_json.go): building one with sjson copied its
 	// screenshot twice more before it reached the buffer.
+	//
+	// The buffer starts with room for the envelope that goes in front of the
+	// history (see spliceInput). The history comes out a little longer than it
+	// went in, by a few names in every part; an eighth is more than that for one
+	// made of screenshots, and a buffer that has to grow copies it all.
 	var inputBuf bytes.Buffer
-	inputBuf.Grow(len(rawJSON))
+	inputBuf.Grow(envelopeRoom + len(rawJSON) + len(rawJSON)/8)
+	inputBuf.Write(make([]byte, envelopeRoom))
 	inputBuf.WriteByte('[')
 	inputFirst := true
 	appendInput := func(raw string) {
@@ -332,7 +338,7 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 		}
 	}
 
-	body := spliceInput(out, inputBuf.Bytes())
+	body := spliceInput(out, &inputBuf)
 	if format.Kind == common.OutputFormatJSONObject {
 		// JSON mode needs the word "json" somewhere in the conversation. The
 		// check reads the history, so it runs once the history is in.
@@ -351,21 +357,30 @@ func appendArrayElement(buf *bytes.Buffer, first *bool, raw string) {
 	buf.WriteString(raw)
 }
 
-// spliceInput writes input in place of the empty input array the envelope was
-// built with, copying the history once.
-func spliceInput(envelope string, input []byte) []byte {
+// envelopeRoom is what is left free in front of the history for the part of the
+// envelope that goes before it. That part is a few short members.
+const envelopeRoom = 1 << 10
+
+// spliceInput writes the history in buf, behind envelopeRoom free bytes, in
+// place of the empty input array the envelope was built with. The envelope is
+// written around it, so the history is not copied again.
+func spliceInput(envelope string, buf *bytes.Buffer) []byte {
 	placeholder := gjson.Get(envelope, "input")
 	if placeholder.Raw != "[]" || placeholder.Index <= 0 {
 		// Unreachable while the envelope is built as above; sjson produces the
 		// same bytes, only with more copying.
-		body, _ := sjson.SetRawBytes([]byte(envelope), "input", input)
+		body, _ := sjson.SetRawBytes([]byte(envelope), "input", buf.Bytes()[envelopeRoom:])
 		return body
 	}
-	end := placeholder.Index + len(placeholder.Raw)
-	body := make([]byte, 0, len(envelope)-len(placeholder.Raw)+len(input))
-	body = append(body, envelope[:placeholder.Index]...)
-	body = append(body, input...)
-	return append(body, envelope[end:]...)
+	before, after := envelope[:placeholder.Index], envelope[placeholder.Index+len(placeholder.Raw):]
+	buf.WriteString(after)
+	if len(before) > envelopeRoom {
+		// A model name of a kilobyte.
+		return append([]byte(before), buf.Bytes()[envelopeRoom:]...)
+	}
+	body := buf.Bytes()[envelopeRoom-len(before):]
+	copy(body, before)
+	return body
 }
 
 // shortenNameIfNeeded applies the simple shortening rule for a single name.

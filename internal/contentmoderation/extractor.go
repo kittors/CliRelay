@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonstrict"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
 	"github.com/tidwall/gjson"
 )
@@ -70,7 +71,7 @@ func (x *extraction) run(format sdktranslator.Format, payload []byte) bool {
 		x.unreadable = err
 		return false
 	}
-	root := gjson.ParseBytes(payload)
+	root := jsonview.Parse(payload)
 	x.declaredDescriptions(root)
 	switch format {
 	case sdktranslator.FormatOpenAIResponse:

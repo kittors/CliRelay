@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/misc"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	"github.com/tidwall/gjson"
 )
 
@@ -13,7 +14,7 @@ import (
 // It returns ok=true only when the URL uses base64 encoding and carries non-empty data.
 func ParseDataURL(raw string) (mimeType, data string, ok bool) {
 	trimmed := strings.TrimSpace(raw)
-	if !strings.HasPrefix(strings.ToLower(trimmed), "data:") {
+	if !hasURLScheme(trimmed, "data:") {
 		return "", "", false
 	}
 	header, payload, found := strings.Cut(trimmed[5:], ",")
@@ -47,7 +48,7 @@ func ResolveFileData(fileData, filename string) (mimeType, base64Data string, ok
 	if trimmed == "" {
 		return "", "", false
 	}
-	if strings.HasPrefix(strings.ToLower(trimmed), "data:") {
+	if hasURLScheme(trimmed, "data:") {
 		mime, data, parsed := ParseDataURL(trimmed)
 		if !parsed {
 			return "", "", false
@@ -158,8 +159,16 @@ func ExtractImageURL(raw gjson.Result) string {
 
 // IsRemoteImageURL reports whether raw uses an http or https scheme.
 func IsRemoteImageURL(raw string) bool {
-	lower := strings.ToLower(strings.TrimSpace(raw))
-	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+	trimmed := strings.TrimSpace(raw)
+	return hasURLScheme(trimmed, "http://") || hasURLScheme(trimmed, "https://")
+}
+
+// hasURLScheme reports whether url starts with scheme, which is lowercase
+// ASCII, in any case. Only the start is folded: url may be a data URL holding a
+// screenshot, and folding all of it for the sake of five bytes took a fifth of
+// the time a long conversation spent in the relay.
+func hasURLScheme(url, scheme string) bool {
+	return len(url) >= len(scheme) && strings.ToLower(url[:len(scheme)]) == scheme
 }
 
 // FormatDataURL formats a MIME type and raw base64 payload as a data URL.
@@ -227,7 +236,7 @@ func ValidateRequestAttachments(from, to string, rawJSON []byte) error {
 		return nil
 	}
 
-	root := gjson.ParseBytes(rawJSON)
+	root := jsonview.Parse(rawJSON)
 	switch src {
 	case "openai":
 		return validateOpenAIChatAttachments(root, dst, to)

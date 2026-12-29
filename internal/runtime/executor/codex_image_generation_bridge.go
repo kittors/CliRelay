@@ -7,6 +7,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/codexcarrier"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -109,29 +110,45 @@ func codexBridgeImageModel(auth *cliproxyauth.Auth) string {
 // edits is an optional tally of what the bridge changed (see codexBodyEdits).
 func maybeEnsureCodexImageGenerationTool(body []byte, auth *cliproxyauth.Auth, baseModel string, headers http.Header, edits ...*codexBodyEdits) []byte {
 	body = repairCodexImageCarrierModel(body, baseModel)
-	if requestHasLocalImageGenTool(body) {
-		return stripHostedImageGenerationTools(body)
+	// The request is read once and asked many times: the checks below look at small members
+	// next to an input that can be tens of megabytes. It is read again only after an edit.
+	// The edits never touch the input, so items stays right throughout.
+	request := jsonview.ParseObject(body)
+	items := codexInputItems(request)
+	if requestHasLocalImageGenTool(request, items) {
+		return stripHostedImageGenerationTools(body, request)
 	}
-	if codexInternalSubagent(body, headers) {
+	if codexInternalSubagent(request, headers) {
 		return body
 	}
-	intent := classifyCodexImageGenerationIntent(body)
+	intent := gradeCodexImageIntent(request.View("input"), items)
 	if codexImageGenerationBridgeEnabled(auth) {
-		body = ensureCodexImageGenerationTool(body, baseModel, auth, headers, intent, edits...)
-		if requestHasHostedImageGenerationTool(body) {
-			body = ensureCodexImageGenerationBridgeInstructions(body)
-			if intent.forcesToolChoice() && codexImageToolChoiceForceable(body) {
+		if bridged := ensureCodexImageGenerationTool(body, request, items, baseModel, auth, headers, intent, edits...); !samePayloadStorage(bridged, body) {
+			body, request = bridged, jsonview.ParseObject(bridged)
+		}
+		if hasHostedImageGenerationTool(request) {
+			body = ensureCodexImageGenerationBridgeInstructions(body, request)
+			if intent.forcesToolChoice() && codexImageToolChoiceForceable(request) {
 				body = forceCodexImageGenerationToolChoice(body)
 				firstCodexEdits(edits).noteToolChoiceForced()
 			}
+			request = jsonview.ParseObject(body)
 		}
 	}
-	return omitCodexReasoningEffortForImageCall(body, intent, edits...)
+	return omitCodexReasoningEffortForImageCall(body, request, intent, edits...)
+}
+
+// codexInputItems lists the input items of a request, none when input is not an array.
+func codexInputItems(request jsonview.Object) []gjson.Result {
+	if input := request.View("input"); input.IsArray() {
+		return input.Array()
+	}
+	return nil
 }
 
 // codexRequestSetsReasoningEffort reports whether the request names a reasoning effort.
-func codexRequestSetsReasoningEffort(body []byte) bool {
-	effort := gjson.GetBytes(body, "reasoning.effort")
+func codexRequestSetsReasoningEffort(request jsonview.Object) bool {
+	effort := request.View("reasoning.effort")
 	return effort.Type == gjson.String && strings.TrimSpace(effort.String()) != ""
 }
 
@@ -152,15 +169,15 @@ func codexRequestSetsReasoningEffort(body []byte) bool {
 //
 // Requests that will not call the tool keep their effort: lowering the reasoning of an
 // ordinary coding turn because an image tool happens to be attached would be the wrong trade.
-func omitCodexReasoningEffortForImageCall(body []byte, intent codexImageIntent, edits ...*codexBodyEdits) []byte {
-	if !requestHasHostedImageGenerationTool(body) || !codexRequestSetsReasoningEffort(body) {
+func omitCodexReasoningEffortForImageCall(body []byte, request jsonview.Object, intent codexImageIntent, edits ...*codexBodyEdits) []byte {
+	if !hasHostedImageGenerationTool(request) || !codexRequestSetsReasoningEffort(request) {
 		return body
 	}
-	pinned := strings.TrimSpace(gjson.GetBytes(body, "tool_choice.type").String()) == "image_generation"
+	pinned := strings.TrimSpace(request.View("tool_choice.type").String()) == "image_generation"
 	if !pinned && !intent.wantsImage() {
 		return body
 	}
-	effort := gjson.GetBytes(body, "reasoning.effort").String()
+	effort := request.View("reasoning.effort").String()
 	updated, err := sjson.DeleteBytes(body, "reasoning.effort")
 	if err != nil {
 		return body
@@ -189,13 +206,13 @@ func omitCodexReasoningEffortForImageCall(body []byte, intent codexImageIntent, 
 // Labels come from codex-rs subagent_header_value: "review", "compact",
 // "memory_consolidation", "collab_spawn", internal session sources, and free-form labels
 // such as "guardian". Only collab_spawn is a user-facing agent.
-func codexInternalSubagent(body []byte, headers http.Header) bool {
+func codexInternalSubagent(request jsonview.Object, headers http.Header) bool {
 	label := ""
 	if headers != nil {
 		label = strings.TrimSpace(headers.Get(codexSubagentHeader))
 	}
 	if label == "" {
-		label = strings.TrimSpace(gjson.GetBytes(body, codexSubagentMetadata).String())
+		label = strings.TrimSpace(request.View(codexSubagentMetadata).String())
 	}
 	return label != "" && !strings.EqualFold(label, codexSpawnedAgentSubagent)
 }
@@ -205,14 +222,14 @@ func codexInternalSubagent(body []byte, headers http.Header) bool {
 // "auto" ("none", "required", a named tool), or when it asked for a JSON reply through
 // text.format: a forced image call cannot produce that document. The hosted tool stays
 // attached either way, so the model can still call it.
-func codexImageToolChoiceForceable(body []byte) bool {
-	choice := gjson.GetBytes(body, "tool_choice")
+func codexImageToolChoiceForceable(request jsonview.Object) bool {
+	choice := request.View("tool_choice")
 	if choice.Exists() && choice.Type != gjson.Null {
 		if choice.Type != gjson.String || !strings.EqualFold(strings.TrimSpace(choice.String()), "auto") {
 			return false
 		}
 	}
-	switch strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "text.format.type").String())) {
+	switch strings.ToLower(strings.TrimSpace(request.View("text.format.type").String())) {
 	case "json_schema", "json_object":
 		return false
 	}
@@ -225,12 +242,7 @@ func codexImageToolChoiceForceable(body []byte) bool {
 // ignores what the user attached, "edit" transforms it. Picking generate for a turn that
 // carries an image is how "make this logo blue" silently returns an unrelated new logo.
 // Only recent turns count — an image from twenty turns ago is context, not the edit target.
-func requestCarriesImageInput(body []byte) bool {
-	input := gjson.GetBytes(body, "input")
-	if !input.IsArray() {
-		return false
-	}
-	items := input.Array()
+func requestCarriesImageInput(items []gjson.Result) bool {
 	for i := len(items) - 1; i >= 0 && i >= len(items)-4; i-- {
 		item := items[i]
 		role := strings.TrimSpace(item.Get("role").String())
@@ -256,8 +268,8 @@ func forceCodexImageGenerationToolChoice(body []byte) []byte {
 	return body
 }
 
-func requestHasLocalImageGenTool(body []byte) bool {
-	tools := gjson.GetBytes(body, "tools")
+func requestHasLocalImageGenTool(request jsonview.Object, items []gjson.Result) bool {
+	tools := request.View("tools")
 	if tools.IsArray() {
 		for _, tool := range tools.Array() {
 			if isImageGenerationFunctionTool(tool) {
@@ -266,11 +278,7 @@ func requestHasLocalImageGenTool(body []byte) bool {
 		}
 	}
 	// Responses Lite embeds tools inside input additional_tools items.
-	input := gjson.GetBytes(body, "input")
-	if !input.IsArray() {
-		return false
-	}
-	for _, item := range input.Array() {
+	for _, item := range items {
 		if strings.TrimSpace(item.Get("type").String()) != "additional_tools" {
 			continue
 		}
@@ -288,7 +296,11 @@ func requestHasLocalImageGenTool(body []byte) bool {
 }
 
 func requestHasHostedImageGenerationTool(body []byte) bool {
-	tools := gjson.GetBytes(body, "tools")
+	return hasHostedImageGenerationTool(jsonview.ParseObject(body))
+}
+
+func hasHostedImageGenerationTool(request jsonview.Object) bool {
+	tools := request.View("tools")
 	if !tools.IsArray() {
 		return false
 	}
@@ -302,8 +314,8 @@ func requestHasHostedImageGenerationTool(body []byte) bool {
 
 // stripHostedImageGenerationTools removes Responses-native image_generation tools
 // so the model prefers the client's local image_gen namespace when present.
-func stripHostedImageGenerationTools(body []byte) []byte {
-	tools := gjson.GetBytes(body, "tools")
+func stripHostedImageGenerationTools(body []byte, request jsonview.Object) []byte {
+	tools := request.View("tools")
 	if tools.IsArray() {
 		kept := make([]any, 0, len(tools.Array()))
 		removed := false
@@ -322,15 +334,15 @@ func stripHostedImageGenerationTools(body []byte) []byte {
 			}
 		}
 	}
-	choiceType := strings.TrimSpace(gjson.GetBytes(body, "tool_choice.type").String())
+	choiceType := strings.TrimSpace(request.View("tool_choice.type").String())
 	if choiceType == "image_generation" {
 		body, _ = sjson.SetBytes(body, "tool_choice", "auto")
 	}
 	return body
 }
 
-func ensureCodexImageGenerationBridgeInstructions(body []byte) []byte {
-	instructions := gjson.GetBytes(body, "instructions")
+func ensureCodexImageGenerationBridgeInstructions(body []byte, request jsonview.Object) []byte {
+	instructions := request.View("instructions")
 	if instructions.Exists() && instructions.Type == gjson.String {
 		text := instructions.String()
 		if strings.Contains(text, codexImageGenerationBridgeMarker) {
@@ -372,8 +384,8 @@ func codexImageGenerationBridgeEnabled(auth *cliproxyauth.Auth) bool {
 	return true
 }
 
-func ensureCodexImageGenerationTool(body []byte, baseModel string, auth *cliproxyauth.Auth, headers http.Header, intent codexImageIntent, edits ...*codexBodyEdits) []byte {
-	if isCodexResponsesLiteRequest(body, headers) && !intent.wantsImage() {
+func ensureCodexImageGenerationTool(body []byte, request jsonview.Object, items []gjson.Result, baseModel string, auth *cliproxyauth.Auth, headers http.Header, intent codexImageIntent, edits ...*codexBodyEdits) []byte {
+	if isCodexResponsesLiteRequest(request, headers) && !intent.wantsImage() {
 		// Responses Lite carries its tools inside input[].additional_tools, and a hosted tool
 		// at the top level is not something Lite traffic is otherwise observed to send. Adding
 		// it to every Lite turn would put all Lite conversations behind an unverified upstream
@@ -386,7 +398,7 @@ func ensureCodexImageGenerationTool(body []byte, baseModel string, auth *cliprox
 	if isCodexFreePlanAuth(auth) {
 		return body
 	}
-	if !intent.wantsImage() && codexRequestSetsReasoningEffort(body) {
+	if !intent.wantsImage() && codexRequestSetsReasoningEffort(request) {
 		// A turn that asks for no image keeps its reasoning effort and goes without the tool.
 		// The Codex backend hands any effort to the image call as complexity and the image model
 		// rejects them all (see omitCodexReasoningEffortForImageCall), so a model that reached
@@ -397,7 +409,7 @@ func ensureCodexImageGenerationTool(body []byte, baseModel string, auth *cliprox
 	}
 
 	action := "generate"
-	if requestCarriesImageInput(body) {
+	if requestCarriesImageInput(items) {
 		// The edit action transforms what the user attached; generate would invent
 		// an unrelated picture and ignore it.
 		action = "edit"
@@ -405,7 +417,7 @@ func ensureCodexImageGenerationTool(body []byte, baseModel string, auth *cliprox
 	toolJSON := codexHostedImageTool(action, auth)
 	toolArrayJSON := codexHostedImageToolArray(action, auth)
 
-	tools := gjson.GetBytes(body, "tools")
+	tools := request.View("tools")
 	if !tools.Exists() || !tools.IsArray() {
 		body, _ = sjson.SetRawBytes(body, "tools", toolArrayJSON)
 		firstCodexEdits(edits).noteImageBridgeTool()
@@ -443,11 +455,11 @@ func isImageGenerationFunctionTool(tool gjson.Result) bool {
 	return false
 }
 
-func isCodexResponsesLiteRequest(body []byte, headers http.Header) bool {
+func isCodexResponsesLiteRequest(request jsonview.Object, headers http.Header) bool {
 	if headers != nil && strings.EqualFold(strings.TrimSpace(headers.Get(codexResponsesLiteHeader)), "true") {
 		return true
 	}
-	value := gjson.GetBytes(body, codexResponsesLiteMetadata)
+	value := request.View(codexResponsesLiteMetadata)
 	if !value.Exists() {
 		return false
 	}

@@ -59,7 +59,9 @@ def load_allowlist(root: Path) -> dict[str, Any]:
 
 
 def go_files(root: Path) -> list[Path]:
-    skip_dirs = {".git", ".gocache", ".tmp-go", "vendor"}
+    # third_party holds other projects' code, kept as they lay it out so that it
+    # can be compared with the original and updated from it.
+    skip_dirs = {".git", ".gocache", ".tmp-go", "vendor", "third_party"}
     files: list[Path] = []
     for path in root.rglob("*.go"):
         relative_parts = path.relative_to(root).parts

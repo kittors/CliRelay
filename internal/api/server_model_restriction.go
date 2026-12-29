@@ -398,7 +398,7 @@ func extractRequestedModel(c *gin.Context) (string, error) {
 	var bodyObj struct {
 		Model string `json:"model"`
 	}
-	if err := bodyutil.DecodeJSONRequestBody(c, bodyutil.ModelRequestBodyLimit(), &bodyObj); err != nil {
+	if err := bodyutil.DecodeJSONRequestMembers(c, bodyutil.ModelRequestBodyLimit(), &bodyObj, "model"); err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(bodyObj.Model), nil

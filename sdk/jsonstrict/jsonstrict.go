@@ -74,18 +74,24 @@ func IsDuplicate(err error) bool {
 // Check reports whether data is one strict JSON text (see the package
 // comment). The error is an *Error.
 func Check(data []byte) error {
-	c := newChecker()
-	if err := c.feed(data); err != nil {
-		return err
-	}
-	return c.finish()
+	return newChecker().checkBytes(data)
 }
 
 // CheckReader is Check for a body read from r. It reads r to the end in small
 // pieces and never holds the body: a large request spilled to disk stays
 // there. An error of r itself is returned as it is, not as an *Error.
 func CheckReader(r io.Reader) error {
-	c := newChecker()
+	return newChecker().checkReader(r)
+}
+
+func (c *checker) checkBytes(data []byte) error {
+	if err := c.feed(data); err != nil {
+		return err
+	}
+	return c.finish()
+}
+
+func (c *checker) checkReader(r io.Reader) error {
 	buf := make([]byte, readChunk)
 	for {
 		n, err := r.Read(buf)
