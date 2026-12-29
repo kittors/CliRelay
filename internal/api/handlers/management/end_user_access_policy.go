@@ -50,6 +50,9 @@ func accessPolicyCapabilities() gin.H {
 		// 账号、模板与 Key 的 pricing（计费倍率）；模板的 quota-limits.cost.lifetime
 		// 是给每个账号的总额度，与账号自己的相加。
 		"billing-rates": true,
+		// PUT /end-users/:id/portal-access 与 /api-key-entries/:id/portal-access：
+		// 单个账号、单把 Key 各自的门户开关。
+		"portal-subjects": true,
 	}
 }
 
