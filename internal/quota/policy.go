@@ -319,12 +319,10 @@ func MatchingRules(rules []ModelRule, model string) []ModelRule {
 // 它们继续作为那些格子的唯一真源，策略只承载其余格子。
 type ColumnLayout struct {
 	cells map[Metric]map[Period]bool
-	// forbidden 是这类对象根本不拥有的格子：既不在列里，也不允许写进策略。
-	forbidden map[Metric]map[Period]bool
 }
 
 func newColumnLayout(cells ...Cell) ColumnLayout {
-	layout := ColumnLayout{cells: map[Metric]map[Period]bool{}, forbidden: map[Metric]map[Period]bool{}}
+	layout := ColumnLayout{cells: map[Metric]map[Period]bool{}}
 	for _, cell := range cells {
 		if layout.cells[cell.Metric] == nil {
 			layout.cells[cell.Metric] = map[Period]bool{}
@@ -332,16 +330,6 @@ func newColumnLayout(cells ...Cell) ColumnLayout {
 		layout.cells[cell.Metric][cell.Window] = true
 	}
 	return layout
-}
-
-func (l ColumnLayout) withForbidden(cells ...Cell) ColumnLayout {
-	for _, cell := range cells {
-		if l.forbidden[cell.Metric] == nil {
-			l.forbidden[cell.Metric] = map[Period]bool{}
-		}
-		l.forbidden[cell.Metric][cell.Window] = true
-	}
-	return l
 }
 
 var (
@@ -355,12 +343,12 @@ var (
 		Cell{Metric: MetricCost, Window: PeriodLifetime},
 		Cell{Metric: MetricRequests, Window: PeriodDay},
 		Cell{Metric: MetricRequests, Window: PeriodLifetime})...)
-	// ProfileColumnLayout：模板没有 spending_limit 列——累计消费是发给账号的额度，
-	// 不是可复用的权限属性，所以模板的 cost×lifetime 恒为 0（见 ProfileOwnsCell）。
+	// ProfileColumnLayout：模板没有 spending_limit 列，它的累计消费放在策略里，
+	// 含义是「绑定这个模板的每个账号各有这么多总额度」，与账号自己的 spending_limit
+	// 相加后生效（见 ProfileOwnsCell）。
 	ProfileColumnLayout = newColumnLayout(append(append([]Cell(nil), costPeriodCells...),
 		Cell{Metric: MetricRequests, Window: PeriodDay},
-		Cell{Metric: MetricRequests, Window: PeriodLifetime})...).
-		withForbidden(Cell{Metric: MetricCost, Window: PeriodLifetime})
+		Cell{Metric: MetricRequests, Window: PeriodLifetime})...)
 	// StandaloneKeyColumnLayout：未归属账号的 Key 和账号一样拥有全部固定列。
 	StandaloneKeyColumnLayout = AccountColumnLayout
 	// OwnedKeyColumnLayout：归属账号的 Key 只有美元四周期子额度列；其余固定列在
@@ -374,30 +362,12 @@ func (l ColumnLayout) Has(metric Metric, window Period) bool {
 	return l.cells[metric][window]
 }
 
-// Owns 报告这类对象是否拥有某格（列承载或策略承载）。
-func (l ColumnLayout) Owns(metric Metric, window Period) bool {
-	return !l.forbidden[metric][window]
-}
-
-// StripColumnCells 清零由固定列承载的格子与不拥有的格子，得到应写入策略的部分。
+// StripColumnCells 清零由固定列承载的格子，得到应写入策略的部分。
 func (l ColumnLayout) StripColumnCells(m Matrix) Matrix {
 	out := m
 	for _, metric := range OrderedMetrics {
 		for _, window := range OrderedWindows {
-			if l.Has(metric, window) || !l.Owns(metric, window) {
-				out.Set(metric, window, 0)
-			}
-		}
-	}
-	return out
-}
-
-// OwnedCellsOnly 清零这类对象不拥有的格子。
-func (l ColumnLayout) OwnedCellsOnly(m Matrix) Matrix {
-	out := m
-	for _, metric := range OrderedMetrics {
-		for _, window := range OrderedWindows {
-			if !l.Owns(metric, window) {
+			if l.Has(metric, window) {
 				out.Set(metric, window, 0)
 			}
 		}
@@ -423,10 +393,12 @@ func (l ColumnLayout) Merge(columns, policy Matrix) Matrix {
 	return l.ColumnCellsOnly(columns).Add(l.StripColumnCells(policy))
 }
 
-// ProfileOwnsCell 报告模板是否拥有某格。模板不拥有累计消费：账号绑定模板后，
-// 累计消费仍由账号自己的 spending_limit 决定。
+// ProfileOwnsCell 报告绑定模板后某格是否完全由模板决定、账号不能单独改。
+//
+// 累计消费是例外：模板给出的总额度之外，账号还能单独加（手动发放、充值都写在账号的
+// spending_limit 上），生效的是两者之和，所以这一格账号始终可以改。
 func ProfileOwnsCell(metric Metric, window Period) bool {
-	return ProfileColumnLayout.Owns(metric, window)
+	return metric != MetricCost || window != PeriodLifetime
 }
 
 // WindowHasLimit 报告某个窗口是否配置了任何限额（总额度矩阵任一度量，或任一按模型

@@ -32,6 +32,16 @@ func (h *Handler) GetPortalBillingOverview(c *gin.Context) {
 		respondBillingError(c, err)
 		return
 	}
+	display, err := accountPortalDisplay(c.Request.Context(), user)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
+		return
+	}
+	if !display.Balance {
+		for i := range overview.Targets {
+			overview.Targets[i].WithholdBalance()
+		}
+	}
 	c.JSON(http.StatusOK, overview)
 }
 
@@ -204,6 +214,14 @@ func (h *Handler) PostPublicKeyBillingOverview(c *gin.Context) {
 	if err != nil {
 		respondBillingError(c, err)
 		return
+	}
+	display, err := h.publicSubjectDisplay(c, publicUsageSubject{TenantID: strings.TrimSpace(row.TenantID), APIKey: row.Key, APIKeyRow: row})
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
+		return
+	}
+	if !display.Balance {
+		overview.Target.WithholdBalance()
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, overview)

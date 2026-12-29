@@ -179,13 +179,15 @@ func checkQueryConsumerDays(t *testing.T) {
 		t.Fatalf("another tenant sees %+v (%v)", other, err)
 	}
 
-	// One caller's own part: everything a user sent, or only what a key did.
+	// One caller's own part: everything a user sent, or only what a key did, in
+	// the amount they were billed. The console above keeps the real cost.
+	execTestSQL(t, `UPDATE usage_rollup_buckets SET billed_delta = -0.05 WHERE bucket_kind = 'day' AND bucket_start = '2026-12-18' AND api_key_id = 'k1' AND auth_subject_id = 'authsub_a'`)
 	for _, ask := range []struct {
 		tenant, user, key string
 		want              []string
 	}{
-		{usageBoardTenant, "u1", "", []string{"authsub_a 30 0.3", "authsub_b 30 0.3"}},
-		{usageBoardTenant, "", "k1", []string{"authsub_a 10 0.1", "authsub_b 30 0.3"}},
+		{usageBoardTenant, "u1", "", []string{"authsub_a 30 0.25", "authsub_b 30 0.3"}},
+		{usageBoardTenant, "", "k1", []string{"authsub_a 10 0.05", "authsub_b 30 0.3"}},
 		{usageBoardTenant, "", "k3", nil},
 		{usageBoardTenant, "", "", nil},
 		{"bbbbbbbb-0000-0000-0000-000000000002", "u1", "", nil},

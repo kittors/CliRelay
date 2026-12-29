@@ -287,7 +287,7 @@ func (h *Handler) GetAPIKeyEntries(c *gin.Context) {
 		}
 	}
 	setVersionHeader(c, version)
-	c.JSON(200, gin.H{"api-key-entries": entries})
+	c.JSON(200, gin.H{"api-key-entries": entries, "capabilities": accessPolicyCapabilities()})
 }
 
 // ResetAPIKeyDailySpending sets today's spending baseline so effective used becomes 0.
@@ -485,6 +485,9 @@ func (h *Handler) PatchAPIKeyEntry(c *gin.Context) {
 		return
 	}
 	if err := h.apiKeySettings(c).PatchEntry(body.ID, body.Index, body.Match, *body.Value); err != nil {
+		if writeAccessPolicyError(c, err) {
+			return
+		}
 		var exceeds *quota.LimitExceedsAccountError
 		switch {
 		case errors.Is(err, quota.ErrPeriodDayLegacyConflict):

@@ -401,16 +401,23 @@ type PortalPlanView struct {
 }
 
 type PortalTargetView struct {
-	BindingID        string           `json:"binding_id"`
-	TargetKind       TargetKind       `json:"target_kind"`
-	TargetID         string           `json:"target_id"`
-	Label            string           `json:"label"`
-	KeyMasked        string           `json:"key_masked,omitempty"`
-	ExpiresAt        *time.Time       `json:"expires_at,omitempty"`
-	LifetimeLimitUSD float64          `json:"lifetime_limit_usd"`
-	LifetimeUsedUSD  float64          `json:"lifetime_used_usd"`
-	Note             string           `json:"note,omitempty"`
-	Plans            []PortalPlanView `json:"plans"`
+	BindingID        string     `json:"binding_id"`
+	TargetKind       TargetKind `json:"target_kind"`
+	TargetID         string     `json:"target_id"`
+	Label            string     `json:"label"`
+	KeyMasked        string     `json:"key_masked,omitempty"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	LifetimeLimitUSD float64    `json:"lifetime_limit_usd"`
+	LifetimeUsedUSD  float64    `json:"lifetime_used_usd"`
+	// BalanceHidden says that the two above are withheld, not zero.
+	BalanceHidden bool             `json:"balance_hidden,omitempty"`
+	Note          string           `json:"note,omitempty"`
+	Plans         []PortalPlanView `json:"plans"`
+}
+
+// WithholdBalance leaves out how much of its allowance the target has used.
+func (v *PortalTargetView) WithholdBalance() {
+	v.LifetimeLimitUSD, v.LifetimeUsedUSD, v.BalanceHidden = 0, 0, true
 }
 
 type PortalOverview struct {

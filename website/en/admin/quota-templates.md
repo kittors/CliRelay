@@ -31,6 +31,8 @@ Open a template and choose Quota on the left:
 
 The three rows count money, requests and tokens. Usually the first row is all you need.
 
+The last column, Total, is a **total allowance**: each user has one of their own, spent once, never refilled by itself. To give one person more, fill in Total on their account; it is **added to** what the template gives. $100 from the template and $20 of their own make $120.
+
 The other entries on the left are there when you need them:
 
 | Open | To set |
@@ -39,9 +41,32 @@ The other entries on the left are there when you need them:
 | Access scope | Which channel groups, channels and models may be used. Nothing selected means no restriction |
 | Rate limits & prompt | How many requests at once and per minute, and a text added to every request |
 
+### Billing rate
+
+A request really cost $1. With a rate of 0.6, only $0.6 is taken off the person's quota, and $0.6 is what they see. Choose Billing rate on the left:
+
+<Shot name="template-rate" alt="The billing rate of a template">
+
+1. **All models**: 0.6 is a discount to 60%, 1.5 adds half, 0 charges nothing. Empty means 1, the real cost.
+2. **Worked out for you**: what is taken off for a real cost of $1.
+3. **Per model**: a different rate for some models. A pattern such as `claude-opus-*` covers a family.
+
+</Shot>
+
+Input, output and cached tokens are all included: the request is priced at the model's prices first, then multiplied by the rate.
+
+A rate can be set in three places, and the one closest to the request counts: **the key → the user → the quota template**. Set nowhere, it is 1.
+
+| Who is looking | What they see |
+| --- | --- |
+| You: dashboard, monitoring, request logs, spending and totals of AI accounts | the **real cost**, whatever the rate |
+| Portal users and people looking up a key | the amount after the rate, which is also what their quota is charged. They see neither the rate nor the original price |
+
+Open a request under Request Logs to see both: what it really cost, and how much was charged at which rate. Changing a rate affects later requests only.
+
 ### Portal features
 
-What people on this template see in the portal. By default the same as everybody. To make it differ, choose Set for this template:
+What people on this template see in the portal. By default the same as everybody. To make it differ, choose Set for this template. For one person or one key, see [Only for some people](/en/admin/portal-settings#only-for-some-people).
 
 <Shot name="template-features" alt="The portal features of a template, with the portal as people see it">
 
@@ -68,8 +93,9 @@ Midnight follows `timezone` in `config.yaml`. Empty uses the server's time zone,
 ## Template, account, key: which one counts
 
 - With a template, the quota comes from it and is read-only on the user.
-- The one exception is the lifetime spending limit, which is always set on the user.
-- A key can only have less than its account. When you lower a template, key limits above it are lowered too, and you are told how many.
+- The one exception is Total in the Spending row: the user's own cell can always be filled in, and is added to the template's.
+- A **billing rate** can be set on every level, see [above](#billing-rate). Somebody on a template can still have a rate of their own.
+- The limits of a key can only be lower than those of its account. When you lower a template, key limits above it are lowered too, and you are told how many.
 
 ## Deleting a template
 

@@ -31,6 +31,9 @@ var (
 	ErrValidation              = errors.New("validation failed")
 	ErrDuplicateKeyName        = errors.New("duplicate key name")
 	ErrLastKey                 = errors.New("cannot delete last api key")
+	ErrDuplicateTemplateName   = errors.New("duplicate key template name")
+	ErrTooManyTemplates        = errors.New("too many key templates")
+	ErrTemplateChanged         = errors.New("key template was changed by somebody else")
 	ErrNotFound                = errors.New("not found")
 	ErrPeriodDayLegacyConflict = errors.New("period day legacy conflict")
 	// ErrQuotaLegacyConflict：同一个额度格子在旧字段（daily-limit 等）与 quota-limits
@@ -123,20 +126,20 @@ const userSelect = `SELECT id, tenant_id, username, display_name, status, must_c
 	COALESCE(five_hour_spending_limit, 0), COALESCE(weekly_spending_limit, 0), COALESCE(monthly_spending_limit, 0),
 	COALESCE(concurrency_limit, 0), COALESCE(rpm_limit, 0), COALESCE(tpm_limit, 0),
 	COALESCE(allowed_models, '[]'), COALESCE(allowed_channels, '[]'), COALESCE(allowed_channel_groups, '[]'),
-	COALESCE(system_prompt, ''), COALESCE(access_policy, '{}')
+	COALESCE(system_prompt, ''), COALESCE(access_policy, '{}'), COALESCE(pricing, '{}')
 	FROM end_users`
 
 func scanUser(scanner interface{ Scan(dest ...any) error }) (User, error) {
 	var u User
 	var lastLogin, lockedUntil sql.NullTime
-	var modelsJSON, channelsJSON, groupsJSON, policyJSON string
+	var modelsJSON, channelsJSON, groupsJSON, policyJSON, pricingJSON string
 	err := scanner.Scan(
 		&u.ID, &u.TenantID, &u.Username, &u.DisplayName, &u.Status,
 		&u.MustChangePassword, &lastLogin, &u.FailedLoginCount, &u.LockStage, &lockedUntil,
 		&u.CreatedAt, &u.UpdatedAt, &u.Version,
 		&u.PermissionProfileID, &u.DailyLimit, &u.TotalQuota, &u.SpendingLimit, &u.DailySpendingLimit,
 		&u.PeriodSpendingLimits.FiveHour, &u.PeriodSpendingLimits.Week, &u.PeriodSpendingLimits.Month, &u.ConcurrencyLimit, &u.RPMLimit, &u.TPMLimit,
-		&modelsJSON, &channelsJSON, &groupsJSON, &u.SystemPrompt, &policyJSON,
+		&modelsJSON, &channelsJSON, &groupsJSON, &u.SystemPrompt, &policyJSON, &pricingJSON,
 	)
 	if err != nil {
 		return u, err
@@ -154,6 +157,7 @@ func scanUser(scanner interface{ Scan(dest ...any) error }) (User, error) {
 	u.AllowedChannels = decodeJSONStringList(channelsJSON)
 	u.AllowedChannelGroups = decodeJSONStringList(groupsJSON)
 	setUserAccessPolicy(&u, decodeAccountPolicy(u.ID, policyJSON))
+	u.Pricing = decodePricing("account", u.ID, pricingJSON)
 	return u, nil
 }
 

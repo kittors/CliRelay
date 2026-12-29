@@ -49,7 +49,15 @@ func (s *Service) CreateKeyWithPatch(ctx context.Context, tenantID, endUserID st
 	if account.Status != "active" {
 		return result, fmt.Errorf("%w: cannot create api key for non-active end user", ErrValidation)
 	}
-	matrix, policy, err := planKeyQuota(quota.Matrix{}, quota.AccessPolicy{}, patch, account)
+	template, err := templateOfPatchTx(ctx, tx, tenantID, endUserID, patch)
+	if err != nil {
+		return result, err
+	}
+	matrix, policy, err := planKeyQuota(template.QuotaLimits, quota.AccessPolicy{ModelRules: template.ModelRules}, patch, account)
+	if err != nil {
+		return result, err
+	}
+	pricing, err := planKeyPricing(quota.Pricing{}, patch)
 	if err != nil {
 		return result, err
 	}
@@ -69,12 +77,17 @@ func (s *Service) CreateKeyWithPatch(ctx context.Context, tenantID, endUserID st
 	if _, err = tx.ExecContext(ctx, `
 		INSERT INTO api_keys (key, id, name, disabled, end_user_id, is_default, tenant_id, created_at, updated_at,
 			permission_profile_id, daily_limit, total_quota, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit,
-			concurrency_limit, rpm_limit, tpm_limit, allowed_models, allowed_channels, allowed_channel_groups, system_prompt, access_policy)
+			concurrency_limit, rpm_limit, tpm_limit, allowed_models, allowed_channels, allowed_channel_groups, system_prompt, access_policy, pricing)
 		VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?,
-			'', 0, 0, 0, ?, ?, ?, ?, 0, 0, 0, '[]', '[]', '[]', '', ?)
+			'', 0, 0, 0, ?, ?, ?, ?, 0, 0, 0, '[]', '[]', '[]', '', ?, ?)
 	`, plain, id, name, endUserID, isDefault, tenantID, now, now,
-		cols.Period.Day, cols.Period.FiveHour, cols.Period.Week, cols.Period.Month, quota.EncodeAccessPolicy(policy)); err != nil {
+		cols.Period.Day, cols.Period.FiveHour, cols.Period.Week, cols.Period.Month, quota.EncodeAccessPolicy(policy), quota.EncodePricing(pricing)); err != nil {
 		return result, err
+	}
+	if template.ID != "" {
+		if err = followTemplateTx(ctx, tx, id, template.ID); err != nil {
+			return result, err
+		}
 	}
 	if err = commitKeyChange(ctx, tx, tenantID); err != nil {
 		return result, err
@@ -83,7 +96,8 @@ func (s *Service) CreateKeyWithPatch(ctx context.Context, tenantID, endUserID st
 		ID: id, TenantID: tenantID, EndUserID: endUserID, Name: name, IsDefault: isDefault,
 		KeyMasked: MaskAPIKey(plain), CreatedAt: now, UpdatedAt: now,
 		DailySpendingLimit: cols.Period.Day, PeriodSpendingLimits: cols.Period,
-		QuotaLimits: matrix, ModelRules: nonNilRules(policy.ModelRules),
+		QuotaLimits: matrix, ModelRules: nonNilRules(policy.ModelRules), Pricing: pricing,
+		TemplateID: template.ID, TemplateName: template.Name,
 	}
 	result.PlaintextKey = plain
 	return result, nil
@@ -113,22 +127,41 @@ func (s *Service) UpdateKeyWithPatch(ctx context.Context, tenantID, endUserID, k
 	if err != nil {
 		return err
 	}
-	var currentName, policyJSON string
+	var currentName, policyJSON, pricingJSON string
 	var disabledInt int
 	var period quota.PeriodSpendingLimits
 	// 已暂停的 Key 也能改名、调额度与恢复；已删除（密钥被作废成 sk-deleted-…）的不行。
 	if err := tx.QueryRowContext(ctx, `
 		SELECT name, disabled, COALESCE(daily_spending_limit,0), COALESCE(five_hour_spending_limit,0),
-		       COALESCE(weekly_spending_limit,0), COALESCE(monthly_spending_limit,0), COALESCE(access_policy,'{}')
+		       COALESCE(weekly_spending_limit,0), COALESCE(monthly_spending_limit,0), COALESCE(access_policy,'{}'), COALESCE(pricing,'{}')
 		FROM api_keys WHERE tenant_id = ? AND end_user_id = ? AND id = ? AND key NOT LIKE 'sk-deleted-%'
-	`, tenantID, endUserID, keyID).Scan(&currentName, &disabledInt, &period.Day, &period.FiveHour, &period.Week, &period.Month, &policyJSON); err != nil {
+	`, tenantID, endUserID, keyID).Scan(&currentName, &disabledInt, &period.Day, &period.FiveHour, &period.Week, &period.Month, &policyJSON, &pricingJSON); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		return err
 	}
 	currentPolicy := decodeAccountPolicy(keyID, policyJSON)
-	matrix, policy, err := planKeyQuota(sqlapikey.OwnedKeyQuotaMatrix(period, currentPolicy), currentPolicy, patch, account)
+	currentMatrix := sqlapikey.OwnedKeyQuotaMatrix(period, currentPolicy)
+	template, err := templateOfPatchTx(ctx, tx, tenantID, endUserID, patch)
+	if err != nil {
+		return err
+	}
+	matrix, policy := currentMatrix, currentPolicy
+	if template.ID != "" {
+		matrix, policy = template.QuotaLimits, quota.AccessPolicy{ModelRules: template.ModelRules}
+	}
+	matrix, policy, err = planKeyQuota(matrix, policy, patch, account)
+	if err != nil {
+		return err
+	}
+	// 改了模板管的值却没说跟哪个模板，就不再跟随，否则下次改模板会把这次的改动盖掉。
+	if patch.TemplateID != nil || matrix != currentMatrix || quota.EncodeAccessPolicy(policy) != quota.EncodeAccessPolicy(currentPolicy) {
+		if err := followTemplateTx(ctx, tx, keyID, template.ID); err != nil {
+			return err
+		}
+	}
+	pricing, err := planKeyPricing(decodePricing("api key", keyID, pricingJSON), patch)
 	if err != nil {
 		return err
 	}
@@ -162,9 +195,9 @@ func (s *Service) UpdateKeyWithPatch(ctx context.Context, tenantID, endUserID, k
 	}
 	res, err := tx.ExecContext(ctx, `
 		UPDATE api_keys SET name = ?, disabled = ?, daily_spending_limit = ?, five_hour_spending_limit = ?,
-		       weekly_spending_limit = ?, monthly_spending_limit = ?, access_policy = ?, updated_at = ?
+		       weekly_spending_limit = ?, monthly_spending_limit = ?, access_policy = ?, pricing = ?, updated_at = ?
 		WHERE tenant_id = ? AND end_user_id = ? AND id = ? AND key NOT LIKE 'sk-deleted-%'
-	`, currentName, nextDisabled, cols.Period.Day, cols.Period.FiveHour, cols.Period.Week, cols.Period.Month, quota.EncodeAccessPolicy(policy),
+	`, currentName, nextDisabled, cols.Period.Day, cols.Period.FiveHour, cols.Period.Week, cols.Period.Month, quota.EncodeAccessPolicy(policy), quota.EncodePricing(pricing),
 		now, tenantID, endUserID, keyID)
 	if err != nil {
 		return err
@@ -212,6 +245,14 @@ func planKeyQuota(current quota.Matrix, policy quota.AccessPolicy, patch KeyPatc
 		return quota.Matrix{}, quota.AccessPolicy{}, err
 	}
 	return next, nextPolicy, nil
+}
+
+// planKeyPricing 是 Key 修改后自己的倍率；没有带上就保持不变。
+func planKeyPricing(current quota.Pricing, patch KeyPatch) (quota.Pricing, error) {
+	if patch.Pricing == nil {
+		return current, nil
+	}
+	return quota.NormalizePricing(*patch.Pricing)
 }
 
 func quotaPkgResolveLegacyDay(legacy *float64, patch *quota.PeriodSpendingLimitsPatch) (*quota.PeriodSpendingLimitsPatch, error) {

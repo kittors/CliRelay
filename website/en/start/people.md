@@ -47,7 +47,7 @@ The wrong door is the most common reason why somebody cannot sign in: a panel ac
 ## What decides what they can do
 
 - **Admin members** depend on their **admin role**: which pages they open and what they change. [Five are ready to use](/en/admin/roles), so you rarely build one.
-- **Portal users** depend on their **quota template**: how much they may use, and which models. See [Quota templates](/en/admin/quota-templates).
+- **Portal users** depend on their **quota template**: how much they may use, and which models. See [Quota templates](/en/admin/quota-templates). What the portal shows them comes from the [portal settings](/en/admin/portal-settings), which can also be changed for one person.
 
 The two never mix. Another template does not show a portal user anything of the panel, and another role does not give an admin member a single request.
 
@@ -56,6 +56,8 @@ The two never mix. Another template does not show a portal user anything of the 
 - A **tenant** is a separate space with its own accounts, keys, routing and data. If it is only you, the default system tenant is enough.
 - A **tenant administrator** runs everything in one tenant, including the roles of others.
 - A **platform administrator** runs the whole platform: all tenants, the configuration, updates, menus and IP access control. The `admin` of a new installation is one.
+
+Creating a tenant, handing over its account and changing its username or password: see [Tenants](/en/admin/tenants).
 
 ::: warning Keep at least two platform administrators
 With only one, a lost password leaves nobody who can reset it. Add a second one under Admin Members and give it the platform administrator role.

@@ -1,7 +1,9 @@
 package jsonstrict
 
 import (
+	"encoding/binary"
 	"fmt"
+	"math/bits"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -75,6 +77,8 @@ type checker struct {
 	litPos  int
 	// offset is the body offset of the piece being fed.
 	offset int64
+	// outline, when set, takes the members of the top-level object.
+	outline *Outline
 }
 
 func newChecker() *checker { return &checker{state: stValue} }
@@ -88,6 +92,31 @@ var plain = func() (t [256]bool) {
 	return t
 }()
 
+// skipPlain returns the index of the first byte of p from i on that is not
+// plain, or len(p). It reads eight bytes at a time: a request is mostly
+// strings, and a conversation with screenshots is tens of megabytes of them.
+func skipPlain(p []byte, i int) int {
+	const (
+		ones  = 0x0101010101010101
+		highs = 0x8080808080808080
+	)
+	for ; i+8 <= len(p); i += 8 {
+		w := binary.LittleEndian.Uint64(p[i:])
+		quote, slash := w^(ones*'"'), w^(ones*'\\')
+		// A byte is flagged when subtracting borrows into its high bit and the
+		// bit was clear before: a control character in w, a zero in the others.
+		// The lowest flag is exact; one above it can be a borrow, and is not read.
+		found := ((w-ones*0x20)&^w | (quote-ones)&^quote | (slash-ones)&^slash) & highs
+		if found != 0 {
+			return i + bits.TrailingZeros64(found)/8
+		}
+	}
+	for i < len(p) && plain[p[i]] {
+		i++
+	}
+	return i
+}
+
 func isSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
 
 func isDigit(b byte) bool { return b >= '0' && b <= '9' }
@@ -97,10 +126,7 @@ func (c *checker) feed(p []byte) error {
 		b := p[i]
 		switch c.state {
 		case stString:
-			j := i
-			for j < len(p) && plain[p[j]] {
-				j++
-			}
+			j := skipPlain(p, i)
 			if c.key && j > i {
 				c.flushHigh()
 				c.keyBuf = append(c.keyBuf, p[i:j]...)
@@ -184,9 +210,11 @@ func (c *checker) feed(p []byte) error {
 			switch {
 			case isSpace(b):
 			case b == ',':
+				c.endMember(i)
 				c.stack[len(c.stack)-1].hasName = false
 				c.state = stObjectName
 			case b == '}':
+				c.endMember(i)
 				c.pop()
 			default:
 				return c.fail(i, "expected ',' or '}' after a member")
@@ -283,6 +311,7 @@ func (c *checker) number(i int, b byte) (state, bool, error) {
 }
 
 func (c *checker) beginValue(i int, b byte) error {
+	c.beginMember(i, b)
 	switch {
 	case b == '{', b == '[':
 		if len(c.stack) >= MaxDepth {
@@ -312,6 +341,24 @@ func (c *checker) beginValue(i int, b byte) error {
 		return c.fail(i, "invalid character "+describe(b)+" where a value should be")
 	}
 	return nil
+}
+
+// beginMember and endMember note where the value of a member of the top-level
+// object starts, and where the ',' or '}' after it is.
+func (c *checker) beginMember(i int, b byte) {
+	switch {
+	case c.outline == nil || len(c.stack) > 1:
+	case len(c.stack) == 0:
+		c.outline.Object = b == '{'
+	case c.stack[0].object:
+		c.outline.begin(c.stack[0].name, c.offset+int64(i))
+	}
+}
+
+func (c *checker) endMember(i int) {
+	if c.outline != nil && len(c.stack) == 1 {
+		c.outline.end(c.offset + int64(i))
+	}
 }
 
 // valueEnded is the state after a value: what the enclosing array or object

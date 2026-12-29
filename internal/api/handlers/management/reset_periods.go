@@ -31,12 +31,12 @@ func (h *Handler) PostPublicResetPeriods(c *gin.Context) {
 		writeError(c, http.StatusUnauthorized, "invalid_api_key", "Invalid API key：该密钥不存在或已停用")
 		return
 	}
-	allowed, err := h.publicSubjectAllowed(c, subject, portalaccess.ResetPeriods)
+	settings, scope, err := h.publicSubjectAccess(c, subject)
 	if err != nil {
 		writeInternalError(c, "读取门户功能权限", err)
 		return
 	}
-	if !allowed {
+	if !settings.Allowed(scope, portalaccess.ResetPeriods) {
 		c.JSON(http.StatusOK, poolperiods.Answer{})
 		return
 	}
@@ -45,6 +45,9 @@ func (h *Handler) PostPublicResetPeriods(c *gin.Context) {
 		log.WithError(err).Warn("reset periods: could not be computed")
 		writeError(c, http.StatusInternalServerError, "reset_periods_failed", "重置周期暂时无法计算，请稍后重试")
 		return
+	}
+	if !settings.Allowed(scope, portalaccess.RequestCosts) {
+		answer.WithholdCosts()
 	}
 	c.JSON(http.StatusOK, answer)
 }

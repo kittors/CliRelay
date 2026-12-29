@@ -1,8 +1,9 @@
 package translator
 
 import (
-	"bytes"
+	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
 )
@@ -12,7 +13,7 @@ import (
 // in legitimate text out of the report.
 const minLeakedImageBytes = 32 * 1024
 
-var dataImageMarker = []byte("data:image/")
+const dataImageMarker = "data:image/"
 
 // warnOnLeakedImages logs when a translated request carries a base64 image
 // inside a JSON string instead of an image block.
@@ -23,10 +24,10 @@ var dataImageMarker = []byte("data:image/")
 // base64 as text: one screenshot becomes millions of tokens and the request
 // fails as "prompt is too long", which points nowhere near the cause.
 func warnOnLeakedImages(from, to Format, model string, out []byte) {
-	if len(out) < minLeakedImageBytes || !bytes.Contains(out, dataImageMarker) {
+	if len(out) < minLeakedImageBytes || !strings.Contains(jsonview.String(out), dataImageMarker) {
 		return
 	}
-	path, size := findLeakedImage(gjson.ParseBytes(out), "")
+	path, size := findLeakedImage(jsonview.Parse(out), "")
 	if path == "" {
 		return
 	}
@@ -42,7 +43,7 @@ func findLeakedImage(value gjson.Result, path string) (string, int) {
 	case value.Type == gjson.String:
 		s := value.Str
 		if len(s) >= minLeakedImageBytes {
-			if idx := bytes.Index([]byte(s), dataImageMarker); idx > 0 {
+			if idx := strings.Index(s, dataImageMarker); idx > 0 {
 				return path, len(s)
 			}
 		}

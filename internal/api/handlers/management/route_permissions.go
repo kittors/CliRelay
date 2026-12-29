@@ -102,6 +102,8 @@ func permissionForManagementRequest(method, path string) string {
 		return "platform.tenants.read"
 	case relative == "/tenants" && method == http.MethodPost:
 		return "platform.tenants.create"
+	case strings.HasPrefix(relative, "/tenants/") && strings.Contains(relative, "/admins/"):
+		return "platform.users.manage"
 	case strings.HasPrefix(relative, "/tenants/"):
 		return "platform.tenants.update"
 	case relative == "/users" && method == http.MethodGet:
@@ -364,7 +366,8 @@ func permissionForManagementRequest(method, path string) string {
 	// permission: it makes the server call out to an address the caller chose.
 	case relative == "/alerts" || strings.HasPrefix(relative, "/alerts/"),
 		// What the tenant's portal users are shown, and which of them get what.
-		relative == "/service-status", relative == "/quota-resets", relative == "/portal-access":
+		relative == "/service-status", relative == "/quota-resets", relative == "/portal-access",
+		relative == "/announcements" || strings.HasPrefix(relative, "/announcements/"):
 		if write {
 			return "tenant_settings.write"
 		}

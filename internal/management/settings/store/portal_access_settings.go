@@ -14,6 +14,10 @@ import (
 // the settings in.
 var ErrPortalAccessNotPersistent = errors.New("the portal access settings cannot be saved: no settings store is attached")
 
+// portalAccessAttempts bounds how often an update is applied again on top of a
+// concurrent one.
+const portalAccessAttempts = 4
+
 // PortalAccessSettings stores which portal features a tenant gives to whom, as
 // a runtime_settings row of that tenant.
 type PortalAccessSettings struct{}
@@ -61,7 +65,7 @@ func (s PortalAccessSettings) Update(ctx context.Context, tenantID string, chang
 		return portalaccess.Settings{}, ErrPortalAccessNotPersistent
 	}
 	var lastErr error
-	for range serviceStatusAttempts {
+	for range portalAccessAttempts {
 		current, version, err := s.Load(ctx, tenantID)
 		if err != nil && version == 0 {
 			return portalaccess.Settings{}, err

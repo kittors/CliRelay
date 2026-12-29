@@ -164,7 +164,7 @@ func (h *Handler) PostEndUserAPIKeyPeriodSpendingReset(c *gin.Context) {
 }
 
 func (h *Handler) PostPortalAPIKeyPeriodSpendingReset(c *gin.Context) {
-	user, ok := h.portalFeatureAccess(c, portalaccess.ManageKeys)
+	user, ok := h.portalFeatureAccess(c, portalaccess.KeyLimits)
 	if !ok {
 		return
 	}

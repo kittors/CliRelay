@@ -47,6 +47,12 @@ func accessPolicyCapabilities() gin.H {
 		// GET/POST /end-users/access-freezes*、门户 GET /v0/portal/access-freezes：
 		// 上游以内容安全为由拒绝后按上游类型冻结的记录、证据、解冻与阈值。
 		"access-freezes": true,
+		// 账号、模板与 Key 的 pricing（计费倍率）；模板的 quota-limits.cost.lifetime
+		// 是给每个账号的总额度，与账号自己的相加。
+		"billing-rates": true,
+		// PUT /end-users/:id/portal-access 与 /api-key-entries/:id/portal-access：
+		// 单个账号、单把 Key 各自的门户开关。
+		"portal-subjects": true,
 	}
 }
 
@@ -71,6 +77,10 @@ func decorateEndUsers(items []enduser.User) error {
 		if err != nil {
 			return err
 		}
+		realSpending, err := usage.QueryRealSpendingByEndUsersForTenant(tenantID, ids)
+		if err != nil {
+			return err
+		}
 		profiles := usage.ListAPIKeyPermissionProfilesForTenant(tenantID)
 		acctExpiries, _ := billingAccountExpiriesForTenant(tenantID)
 		for _, i := range indexes {
@@ -80,6 +90,9 @@ func decorateEndUsers(items []enduser.User) error {
 			used := snapshot.PeriodSpending()
 			items[i].DailySpendingUsed = used.Day
 			items[i].LifetimeSpendingUsed = used.Lifetime
+			if real, ok := realSpending[items[i].ID]; ok {
+				items[i].RealSpending = &real
+			}
 			items[i].PeriodSpending = quota.BuildPeriodSpending(items[i].PeriodSpendingLimits, used)
 			view := snapshot.UsageView(effective.AccessPolicy.ModelRules)
 			// What the account's requests in flight on this node hold; the
@@ -186,11 +199,13 @@ type keyMutationBody struct {
 	PeriodSpendingLimits *quota.PeriodSpendingLimitsPatch `json:"period-spending-limits"`
 	QuotaLimits          *quota.MatrixPatch               `json:"quota-limits"`
 	ModelRules           *[]quota.ModelRule               `json:"model-rules"`
+	Pricing              *quota.Pricing                   `json:"pricing"`
+	TemplateID           *string                          `json:"template_id"`
 }
 
 func (b keyMutationBody) isEmpty() bool {
 	return b.Name == nil && b.Disabled == nil && b.DailySpendingLimit == nil && b.PeriodSpendingLimits == nil &&
-		b.QuotaLimits == nil && b.ModelRules == nil
+		b.QuotaLimits == nil && b.ModelRules == nil && b.Pricing == nil && b.TemplateID == nil
 }
 
 // bindKeyMutation 解析请求体并把旧的日额度字段并入周期补丁；失败时已写好响应。
@@ -211,7 +226,7 @@ func bindKeyMutation(c *gin.Context) (keyMutationBody, enduser.KeyPatch, bool) {
 	}
 	return body, enduser.KeyPatch{
 		Name: body.Name, Disabled: body.Disabled, Period: periodPatch,
-		QuotaLimits: body.QuotaLimits, ModelRules: body.ModelRules,
+		QuotaLimits: body.QuotaLimits, ModelRules: body.ModelRules, Pricing: body.Pricing, TemplateID: body.TemplateID,
 	}, true
 }
 

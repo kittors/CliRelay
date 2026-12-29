@@ -171,6 +171,7 @@ func (s *Service) PublicUsageLogs(input PublicLogQueryInput) (map[string]any, er
 		MatchNoModels:      input.MatchNoModels,
 		MatchNoStatuses:    input.MatchNoStatuses,
 		MatchNoClientNames: input.MatchNoClientNames,
+		Billed:             true,
 	}
 	if params.EndUserID == "" {
 		params.TenantID = usage.ResolveAPIKeyTenant(input.APIKey)

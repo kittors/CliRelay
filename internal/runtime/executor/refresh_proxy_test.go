@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -220,8 +221,9 @@ func TestCodexAuthClientIdentityUsesConfiguredOrDefaultFingerprint(t *testing.T)
 	t.Parallel()
 
 	ua, orig := codexAuthClientIdentity(&config.Config{}, &cliproxyauth.Auth{Provider: "codex"}, context.Background())
-	if ua != config.DefaultCodexFingerprintUserAgent || orig != config.DefaultCodexFingerprintOriginator {
-		t.Fatalf("default identity = (%q, %q), want (%q, %q)", ua, orig, config.DefaultCodexFingerprintUserAgent, config.DefaultCodexFingerprintOriginator)
+	wantUA := identityfingerprint.CodexUserAgentAtCurrentRelease(config.DefaultCodexFingerprintUserAgent)
+	if ua != wantUA || orig != config.DefaultCodexFingerprintOriginator {
+		t.Fatalf("default identity = (%q, %q), want (%q, %q)", ua, orig, wantUA, config.DefaultCodexFingerprintOriginator)
 	}
 
 	customCfg := &config.Config{

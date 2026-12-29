@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
 )
@@ -197,7 +198,22 @@ func ApplyThinking(body []byte, model string, fromFormat string, toFormat string
 	}).Debug("thinking: processed config to apply |")
 
 	// 6. Apply configuration using provider-specific applier
-	return applier.Apply(body, *validated, modelInfo)
+	return applyConfig(applier, body, *validated, modelInfo, !suffixResult.HasSuffix)
+}
+
+// validBodyApplier is a ProviderApplier that can be told the body is known to be
+// valid JSON, so that it does not read a long conversation again to find out.
+type validBodyApplier interface {
+	ApplyToValidBody(body []byte, config ThinkingConfig, modelInfo *registry.ModelInfo) ([]byte, error)
+}
+
+// applyConfig applies config. fromBody says it was read out of body, which
+// extractThinkingConfig does only from valid JSON.
+func applyConfig(applier ProviderApplier, body []byte, config ThinkingConfig, modelInfo *registry.ModelInfo, fromBody bool) ([]byte, error) {
+	if trusting, ok := applier.(validBodyApplier); ok && fromBody {
+		return trusting.ApplyToValidBody(body, config, modelInfo)
+	}
+	return applier.Apply(body, config, modelInfo)
 }
 
 // parseSuffixToConfig converts a raw suffix string to ThinkingConfig.
@@ -286,7 +302,7 @@ func applyUserDefinedModel(body []byte, modelInfo *registry.ModelInfo, fromForma
 	}).Debug("thinking: applying config for user-defined model (skip validation)")
 
 	config = normalizeUserDefinedConfig(config, modelInfo, fromFormat, toFormat)
-	return applier.Apply(body, config, modelInfo)
+	return applyConfig(applier, body, config, modelInfo, !suffixResult.HasSuffix)
 }
 
 func normalizeUserDefinedConfig(config ThinkingConfig, modelInfo *registry.ModelInfo, fromFormat, toFormat string) ThinkingConfig {
@@ -387,11 +403,21 @@ func extractThinkingConfigForModel(body []byte, provider string, modelInfo *regi
 }
 
 // extractThinkingConfig extracts provider-specific thinking config from request body.
+//
+// A body that is not valid JSON has no config. That is checked once there is one
+// to return: the check reads the whole conversation.
 func extractThinkingConfig(body []byte, provider string) ThinkingConfig {
-	if len(body) == 0 || !gjson.ValidBytes(body) {
+	if len(body) == 0 {
 		return ThinkingConfig{}
 	}
+	config := readThinkingConfig(jsonview.ParseObject(body), provider)
+	if hasThinkingConfig(config) && !gjson.ValidBytes(body) {
+		return ThinkingConfig{}
+	}
+	return config
+}
 
+func readThinkingConfig(body jsonview.Object, provider string) ThinkingConfig {
 	switch provider {
 	case "claude":
 		return extractClaudeConfig(body)
@@ -433,20 +459,20 @@ func hasThinkingConfig(config ThinkingConfig) bool {
 // Claude Sonnet 5.5's thinking-off setting. An effort without adaptive
 // thinking is not a thinking config: on Opus 4.7 and 4.8 it sets effort while
 // thinking stays off.
-func extractClaudeConfig(body []byte) ThinkingConfig {
-	thinkingType := gjson.GetBytes(body, "thinking.type").String()
+func extractClaudeConfig(body jsonview.Object) ThinkingConfig {
+	thinkingType := body.Get("thinking.type").String()
 	switch thinkingType {
 	case "disabled", "between_tools":
 		return ThinkingConfig{Mode: ModeNone, Budget: 0}
 	case "adaptive":
-		if effort := strings.TrimSpace(gjson.GetBytes(body, "output_config.effort").String()); effort != "" {
+		if effort := strings.TrimSpace(body.Get("output_config.effort").String()); effort != "" {
 			return ThinkingConfig{Mode: ModeLevel, Level: ThinkingLevel(effort)}
 		}
 		return ThinkingConfig{Mode: ModeAuto, Budget: -1}
 	}
 
 	// Check budget_tokens
-	if budget := gjson.GetBytes(body, "thinking.budget_tokens"); budget.Exists() {
+	if budget := body.Get("thinking.budget_tokens"); budget.Exists() {
 		value := int(budget.Int())
 		switch value {
 		case 0:
@@ -476,17 +502,17 @@ func extractClaudeConfig(body []byte) ThinkingConfig {
 //
 // Priority: thinkingLevel is checked first (Gemini 3 format), then thinkingBudget (Gemini 2.5 format).
 // This allows newer Gemini 3 level-based configs to take precedence.
-func extractGeminiConfig(body []byte, provider string) ThinkingConfig {
+func extractGeminiConfig(body jsonview.Object, provider string) ThinkingConfig {
 	prefix := "generationConfig.thinkingConfig"
 	if provider == "gemini-cli" || provider == "antigravity" {
 		prefix = "request.generationConfig.thinkingConfig"
 	}
 
 	// Check thinkingLevel first (Gemini 3 format takes precedence)
-	level := gjson.GetBytes(body, prefix+".thinkingLevel")
+	level := body.Get(prefix + ".thinkingLevel")
 	if !level.Exists() {
 		// Google official Gemini Python SDK sends snake_case field names
-		level = gjson.GetBytes(body, prefix+".thinking_level")
+		level = body.Get(prefix + ".thinking_level")
 	}
 	if level.Exists() {
 		value := level.String()
@@ -501,10 +527,10 @@ func extractGeminiConfig(body []byte, provider string) ThinkingConfig {
 	}
 
 	// Check thinkingBudget (Gemini 2.5 format)
-	budget := gjson.GetBytes(body, prefix+".thinkingBudget")
+	budget := body.Get(prefix + ".thinkingBudget")
 	if !budget.Exists() {
 		// Google official Gemini Python SDK sends snake_case field names
-		budget = gjson.GetBytes(body, prefix+".thinking_budget")
+		budget = body.Get(prefix + ".thinking_budget")
 	}
 	if budget.Exists() {
 		value := int(budget.Int())
@@ -528,9 +554,9 @@ func extractGeminiConfig(body []byte, provider string) ThinkingConfig {
 //
 // OpenAI uses level-based thinking configuration only, no numeric budget support.
 // The "none" value is treated specially to return ModeNone.
-func extractOpenAIConfig(body []byte) ThinkingConfig {
+func extractOpenAIConfig(body jsonview.Object) ThinkingConfig {
 	// Check reasoning_effort (OpenAI Chat Completions format)
-	if effort := gjson.GetBytes(body, "reasoning_effort"); effort.Exists() {
+	if effort := body.Get("reasoning_effort"); effort.Exists() {
 		value := effort.String()
 		if value == "none" {
 			return ThinkingConfig{Mode: ModeNone, Budget: 0}
@@ -547,9 +573,9 @@ func extractOpenAIConfig(body []byte) ThinkingConfig {
 //   - reasoning.effort: "none", "low", "medium", "high"
 //
 // This is similar to OpenAI but uses nested field "reasoning.effort" instead of "reasoning_effort".
-func extractCodexConfig(body []byte) ThinkingConfig {
+func extractCodexConfig(body jsonview.Object) ThinkingConfig {
 	// Check reasoning.effort (Codex / OpenAI Responses API format)
-	if effort := gjson.GetBytes(body, "reasoning.effort"); effort.Exists() {
+	if effort := body.Get("reasoning.effort"); effort.Exists() {
 		value := effort.String()
 		if value == "none" {
 			return ThinkingConfig{Mode: ModeNone, Budget: 0}
@@ -569,9 +595,9 @@ func extractCodexConfig(body []byte) ThinkingConfig {
 // Returns ModeBudget with Budget=1 as a sentinel value indicating "enabled".
 // The actual budget/configuration is determined by the iFlow applier based on model capabilities.
 // Budget=1 is used because iFlow models don't use numeric budgets; they only support on/off.
-func extractIFlowConfig(body []byte) ThinkingConfig {
+func extractIFlowConfig(body jsonview.Object) ThinkingConfig {
 	// GLM format: chat_template_kwargs.enable_thinking
-	if enabled := gjson.GetBytes(body, "chat_template_kwargs.enable_thinking"); enabled.Exists() {
+	if enabled := body.Get("chat_template_kwargs.enable_thinking"); enabled.Exists() {
 		if enabled.Bool() {
 			// Budget=1 is a sentinel meaning "enabled" (iFlow doesn't use numeric budgets)
 			return ThinkingConfig{Mode: ModeBudget, Budget: 1}
@@ -580,7 +606,7 @@ func extractIFlowConfig(body []byte) ThinkingConfig {
 	}
 
 	// MiniMax format: reasoning_split
-	if split := gjson.GetBytes(body, "reasoning_split"); split.Exists() {
+	if split := body.Get("reasoning_split"); split.Exists() {
 		if split.Bool() {
 			// Budget=1 is a sentinel meaning "enabled" (iFlow doesn't use numeric budgets)
 			return ThinkingConfig{Mode: ModeBudget, Budget: 1}

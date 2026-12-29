@@ -33,8 +33,10 @@ func EffectiveAPIKeyRowWithProfiles(row APIKeyRow, profiles []PermissionProfileS
 	row.AllowedChannels = append([]string(nil), matched.AllowedChannels...)
 	row.AllowedChannelGroups = append([]string(nil), matched.AllowedChannelGroups...)
 	row.SystemPrompt = matched.SystemPrompt
-	// 模板不拥有累计消费，那一格仍是 Key 自己的 spending_limit 列，不在策略里。
+	// 模板给的总额度与 Key 自己的 spending_limit 相加，见 TotalSpendingLimit。
 	row.AccessPolicy = matched.AccessPolicy.Clone()
+	row.ProfileSpendingLimit = matched.AccessPolicy.Limits.Cost.Lifetime
+	row.ProfilePricing = matched.Pricing.Clone()
 	return row
 }
 

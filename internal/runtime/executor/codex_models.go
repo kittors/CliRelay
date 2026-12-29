@@ -15,6 +15,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/codexclientver"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	sdkmodelcatalog "github.com/router-for-me/CLIProxyAPI/v6/sdk/modelcatalog"
 	log "github.com/sirupsen/logrus"
@@ -133,7 +134,7 @@ func resolveCodexModelsClientVersion(cfg *config.Config, auth *cliproxyauth.Auth
 		fp := cfg.IdentityFingerprint.Codex
 		if v := strings.TrimSpace(fp.Version); v != "" {
 			candidate = v
-		} else if v := codexVersionFromUserAgent(fp.UserAgent); v != "" {
+		} else if v := identityfingerprint.CodexUserAgentVersion(fp.UserAgent); v != "" {
 			// Ignore the historical default UA (0.118) which truncates the manifest.
 			if !strings.HasPrefix(v, "0.118") {
 				candidate = v
@@ -196,34 +197,6 @@ func parseCodexVersionPart(parts []string, i int) int {
 	return n
 }
 
-func codexVersionFromUserAgent(ua string) string {
-	ua = strings.TrimSpace(ua)
-	if ua == "" {
-		return ""
-	}
-	// codex_cli_rs/0.150.0 ... or codex-tui/0.118.0 ...
-	for _, prefix := range []string{"codex_cli_rs/", "codex-tui/", "codex-cli/", "Codex Desktop/"} {
-		idx := strings.Index(strings.ToLower(ua), strings.ToLower(prefix))
-		if idx < 0 {
-			continue
-		}
-		rest := ua[idx+len(prefix):]
-		end := 0
-		for end < len(rest) {
-			c := rest[end]
-			if (c >= '0' && c <= '9') || c == '.' {
-				end++
-				continue
-			}
-			break
-		}
-		if end > 0 {
-			return rest[:end]
-		}
-	}
-	return ""
-}
-
 // FetchCodexModels retrieves the live model list for a Codex auth, for display.
 //
 // - OAuth / ChatGPT backend base: GET {base}/models?client_version=... (manifest)
@@ -278,7 +251,18 @@ func requestCodexModelList(ctx context.Context, auth *cliproxyauth.Auth, cfg *co
 	}
 
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	// The account asks for its models as the client it is everywhere else, not as
+	// a second one, and the version is the same in the query, the Version header
+	// and the User-Agent. It gates the list, so it is the newer of what the
+	// account presents and what the list needs. The identity is only looked up
+	// here: a caller listing models teaches the account nothing.
 	clientVer := resolveCodexModelsClientVersion(cfg, auth)
+	userAgent, originator := codexAuthClientIdentity(cfg, auth, context.Background())
+	if own := identityfingerprint.CodexUserAgentVersion(userAgent); compareCodexClientVersion(own, clientVer) > 0 {
+		clientVer = own
+	} else if own != clientVer {
+		userAgent = codexUserAgentAtVersion(userAgent, clientVer)
+	}
 	modelsURL, isManifest := buildCodexModelsURL(baseURL, codexUsesAPIKey(auth), clientVer)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, modelsURL, nil)
@@ -289,10 +273,9 @@ func requestCodexModelList(ctx context.Context, auth *cliproxyauth.Auth, cfg *co
 	req.Header.Set("Authorization", "Bearer "+token)
 
 	if isManifest {
-		// Align with Codex CLI manifest probe headers. Version gates the model list.
-		req.Header.Set("Originator", codexOriginator)
+		req.Header.Set("Originator", originator)
 		req.Header.Set("Version", clientVer)
-		req.Header.Set("User-Agent", "codex_cli_rs/"+clientVer)
+		req.Header.Set("User-Agent", userAgent)
 		if accountID := codexAccountID(auth); accountID != "" {
 			req.Header.Set("Chatgpt-Account-Id", accountID)
 		}

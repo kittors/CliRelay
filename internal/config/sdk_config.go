@@ -214,9 +214,22 @@ type APIKeyEntry struct {
 	// PeriodSpendingLimits contains fixed 5h/day/week/month USD limits. Day mirrors DailySpendingLimit.
 	PeriodSpendingLimits quota.PeriodSpendingLimits `yaml:"period-spending-limits,omitempty" json:"period-spending-limits"`
 
+	// ProfileSpendingLimit is the total its permission profile gives a standalone key
+	// on top of SpendingLimit. Management list only; not persisted.
+	ProfileSpendingLimit float64 `yaml:"-" json:"profile-spending-limit,omitempty"`
+
+	// Pricing is the key's own billing rate and ProfilePricing the one of its
+	// permission profile, which applies where the key has none (internal/quota/pricing.go).
+	// Management list only: PATCH /api-key-entries changes Pricing, a full replace keeps it.
+	Pricing        *quota.Pricing `yaml:"-" json:"pricing,omitempty"`
+	ProfilePricing *quota.Pricing `yaml:"-" json:"profile-pricing,omitempty"`
+
 	// PeriodSpending and LifetimeSpendingUsed are management-list runtime facts.
 	PeriodSpending       []quota.PeriodSpending `yaml:"-" json:"period-spending"`
 	LifetimeSpendingUsed float64                `yaml:"-" json:"lifetime-spending-used"`
+	// RealSpending is what the key's requests cost before its billing rate;
+	// absent when they were all billed at cost.
+	RealSpending *quota.RealSpending `yaml:"-" json:"real-spending,omitempty"`
 
 	// DailySpendingUsed is the effective project-day USD cost for this key (management list only).
 	// After a same-day manual reset, only costs after the reset baseline count.

@@ -2,12 +2,12 @@ package management
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/announcement"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/servicestatus"
@@ -17,8 +17,13 @@ import (
 
 // The service status has two sides:
 //
-//	GET/PUT /service-status                    the tenant's notice to its users
+//	GET/PUT /service-status                    whether the tenant publishes it
 //	POST    /v0/management/public/service-status   what its users read
+//
+// Whether it is published is a switch of package portalaccess; the first pair is
+// for a panel from before 2026-12-29, which knows no other place for it. Both
+// sides also carry a notice, for panels from before 2026-12-30: what the tenant
+// has to say is an announcement now (announcements.go).
 //
 // The public side answers whoever proves to be one of the tenant's users the way
 // the other public lookups do (a portal session, or the key itself), and says
@@ -53,25 +58,26 @@ func (h *Handler) PostPublicServiceStatus(c *gin.Context) {
 		writeError(c, http.StatusUnauthorized, "invalid_api_key", "Invalid API key：该密钥不存在或已停用")
 		return
 	}
-	access, profileID, err := h.publicSubjectAccess(c, subject)
+	access, scope, err := h.publicSubjectAccess(c, subject)
 	if err != nil {
 		writeInternalError(c, "读取门户功能权限", err)
 		return
 	}
-	// The notice is addressed to everyone, whatever else they may see.
-	settings, _, err := store.ServiceStatusSettings{}.Load(c.Request.Context(), subject.TenantID)
+	// What the tenant says needs no permission, whatever else the user may see.
+	live, err := h.liveAnnouncements(c.Request.Context(), subject)
 	if err != nil {
 		writeInternalError(c, "读取公告", err)
 		return
 	}
-	response := serviceStatusResponse{Notice: settings.Notice, NoticeAt: settings.NoticeAt}
-	if access.Allowed(profileID, portalaccess.ServiceStatus) {
-		pools := access.Allowed(profileID, portalaccess.AccountPools)
+	notice, noticeAt := noticeOf(live)
+	response := serviceStatusResponse{Notice: notice, NoticeAt: noticeAt}
+	if access.Allowed(scope, portalaccess.ServiceStatus) {
+		pools := access.Allowed(scope, portalaccess.AccountPools)
 		status, err := h.serviceStatus(c.Request.Context(), subject.TenantID, pools)
 		switch {
 		case err == nil:
 			response.Enabled, response.Pools, response.Status = true, pools, &status
-		case settings.Notice != "":
+		case notice != "":
 			// The notice needs none of the figures, and this is when it matters most.
 			log.WithError(err).Warn("service status: could not be computed")
 		default:
@@ -119,67 +125,71 @@ func (h *Handler) computeServiceStatus(ctx context.Context, tenantID string, poo
 	return servicestatus.Build(in), nil
 }
 
+// noticeOf is the first of the live announcements as the one notice an older
+// panel has room for.
+func noticeOf(live []announcement.Announcement) (string, *time.Time) {
+	if len(live) == 0 {
+		return "", nil
+	}
+	first := live[0]
+	if first.Title == "" {
+		return first.Body, &first.RevisedAt
+	}
+	return first.Title + "\n" + first.Body, &first.RevisedAt
+}
+
 // serviceStatusSettingsResponse is the body of GET and PUT /service-status.
 // Its enabled and show_pools are the switches of portalaccess.ServiceStatus and
 // portalaccess.AccountPools, under the names a panel from before 2026-12-29 knows
 // them by.
 type serviceStatusSettingsResponse struct {
-	servicestatus.Settings
-	NoticeMaxLength int `json:"notice_max_length"`
-	// NoticeEdits says that notice_base and notice_quiet are understood, so the
-	// panel offers a quiet edit only where it does something.
-	NoticeEdits bool `json:"notice_edits"`
+	Enabled         bool       `json:"enabled"`
+	ShowPools       bool       `json:"show_pools"`
+	Notice          string     `json:"notice"`
+	NoticeAt        *time.Time `json:"notice_at,omitempty"`
+	NoticeMaxLength int        `json:"notice_max_length"`
 }
 
-func (h *Handler) answerServiceStatusSettings(c *gin.Context, tenantID string, settings servicestatus.Settings) {
-	access, _, err := store.PortalAccessSettings{}.Load(c.Request.Context(), tenantID)
+func (h *Handler) answerServiceStatusSettings(c *gin.Context, tenantID string) {
+	ctx := c.Request.Context()
+	access, _, err := store.PortalAccessSettings{}.Load(ctx, tenantID)
 	if err != nil {
 		writeInternalError(c, "读取门户功能权限", err)
 		return
 	}
-	settings.Enabled, _ = access.On("", portalaccess.ServiceStatus)
-	settings.ShowPools, _ = access.On("", portalaccess.AccountPools)
-	c.JSON(http.StatusOK, serviceStatusSettingsResponse{Settings: settings, NoticeMaxLength: servicestatus.MaxNoticeRunes, NoticeEdits: true})
-}
-
-// GetServiceStatusSettings returns the effective tenant's notice.
-func (h *Handler) GetServiceStatusSettings(c *gin.Context) {
-	tenantID := strings.TrimSpace(effectiveTenantID(c))
-	settings, _, err := store.ServiceStatusSettings{}.Load(c.Request.Context(), tenantID)
+	// Without a reader, only what is said to everyone.
+	live, err := announcements().LiveFor(ctx, tenantID, announcement.Reader{}, time.Now())
 	if err != nil {
 		writeInternalError(c, "读取公告", err)
 		return
 	}
-	h.answerServiceStatusSettings(c, tenantID, settings)
+	response := serviceStatusSettingsResponse{NoticeMaxLength: announcement.MaxBodyRunes}
+	response.Enabled, _ = access.On(portalaccess.Scope{}, portalaccess.ServiceStatus)
+	response.ShowPools, _ = access.On(portalaccess.Scope{}, portalaccess.AccountPools)
+	response.Notice, response.NoticeAt = noticeOf(live)
+	c.JSON(http.StatusOK, response)
 }
 
-// PutServiceStatusSettings changes the fields the body names and keeps the rest.
+// GetServiceStatusSettings returns what the effective tenant publishes.
+func (h *Handler) GetServiceStatusSettings(c *gin.Context) {
+	h.answerServiceStatusSettings(c, strings.TrimSpace(effectiveTenantID(c)))
+}
+
+// PutServiceStatusSettings changes the switches the body names.
 func (h *Handler) PutServiceStatusSettings(c *gin.Context) {
 	var change struct {
-		servicestatus.Change
-		Enabled   *bool `json:"enabled"`
-		ShowPools *bool `json:"show_pools"`
+		Enabled   *bool   `json:"enabled"`
+		ShowPools *bool   `json:"show_pools"`
+		Notice    *string `json:"notice"`
 	}
 	if err := c.ShouldBindJSON(&change); err != nil {
 		writeInvalidBodyError(c, err)
 		return
 	}
-	tenantID := strings.TrimSpace(effectiveTenantID(c))
-	saved, err := store.ServiceStatusSettings{}.Update(c.Request.Context(), tenantID, func(s servicestatus.Settings) (servicestatus.Settings, error) {
-		return s.Apply(change.Change, time.Now())
-	})
-	switch {
-	case errors.Is(err, servicestatus.ErrNoticeTooLong):
-		writeError(c, http.StatusBadRequest, "notice_too_long", "公告不能超过 500 个字")
-		return
-	case errors.Is(err, servicestatus.ErrNoticeChanged):
-		writeError(c, http.StatusConflict, "notice_changed", "公告刚被别人改过，先看看现在的内容再改")
-		return
-	case errors.Is(err, store.ErrServiceStatusNotPersistent):
-		writeError(c, http.StatusServiceUnavailable, "service_status_not_persistent", "没有可用的数据库，设置无法保存")
-		return
-	case err != nil:
-		writeInternalError(c, "保存公告", err)
+	if change.Notice != nil {
+		// One notice cannot stand for a list of announcements, so an older panel
+		// is told instead of having its text dropped.
+		writeError(c, http.StatusConflict, "notice_moved", "公告已经搬到「公告」页，刷新页面后在那里发布")
 		return
 	}
 	switches := map[portalaccess.Feature]bool{}
@@ -189,11 +199,12 @@ func (h *Handler) PutServiceStatusSettings(c *gin.Context) {
 	if change.ShowPools != nil {
 		switches[portalaccess.AccountPools] = *change.ShowPools
 	}
+	tenantID := strings.TrimSpace(effectiveTenantID(c))
 	if len(switches) > 0 {
 		if _, err := h.savePortalAccess(c.Request.Context(), tenantID, portalaccess.Change{Default: switches}); err != nil {
 			writePortalAccessError(c, err)
 			return
 		}
 	}
-	h.answerServiceStatusSettings(c, tenantID, saved)
+	h.answerServiceStatusSettings(c, tenantID)
 }

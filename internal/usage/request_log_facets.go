@@ -51,7 +51,7 @@ func facetRequestCounts(totals map[string]FacetTotal) map[string]int64 {
 
 func queryModelFacet(db *sql.DB, params LogQueryParams) ([]string, map[string]FacetTotal, error) {
 	where, args := buildWhereClause(params)
-	rows, err := db.Query("SELECT model, COUNT(*), COALESCE(SUM(cost), 0) FROM request_logs"+where+" GROUP BY model ORDER BY model", args...)
+	rows, err := db.Query("SELECT model, COUNT(*), COALESCE(SUM("+params.costExpr()+"), 0) FROM request_logs"+where+" GROUP BY model ORDER BY model", args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("usage: model facet: %w", err)
 	}
@@ -112,7 +112,7 @@ func queryDistinctChannelRows(db *sql.DB, params LogQueryParams) ([]ChannelFilte
 			MAX(trim(coalesce(source, ''))) AS source,
 			MAX(trim(coalesce(model, ''))) AS model,
 			COUNT(*) AS requests,
-			COALESCE(SUM(cost), 0) AS cost
+			COALESCE(SUM(` + params.costExpr() + `), 0) AS cost
 		FROM request_logs` + where + `
 		GROUP BY
 			trim(coalesce(auth_subject_id, '')),

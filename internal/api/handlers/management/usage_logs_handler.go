@@ -165,6 +165,11 @@ func (h *UsageLogsHandler) GetPublicUsageLogs(c *gin.Context) {
 	if !ok {
 		return
 	}
+	display, err := h.publicSubjectDisplay(c, subject)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
+		return
+	}
 	payload, err := h.serviceForTenant(subject.TenantID).PublicUsageLogs(managementusagelogs.PublicLogQueryInput{
 		APIKey:             subject.APIKey,
 		EndUserID:          subject.EndUserID,
@@ -186,7 +191,7 @@ func (h *UsageLogsHandler) GetPublicUsageLogs(c *gin.Context) {
 		writeInternalError(c, "查询公开请求日志", err)
 		return
 	}
-	c.JSON(http.StatusOK, payload)
+	c.JSON(http.StatusOK, display.logs(payload))
 }
 
 // GetPublicUsageChartData returns pre-aggregated chart data for a specific API key.
@@ -200,9 +205,13 @@ func (h *UsageLogsHandler) GetPublicUsageChartData(c *gin.Context) {
 	if !ok {
 		return
 	}
+	display, err := h.publicSubjectDisplay(c, subject)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
+		return
+	}
 	service := h.serviceForTenant(subject.TenantID)
 	var payload map[string]any
-	var err error
 	// Portal session has EndUserID without a presented secret → account label.
 	// Secret lookup (even when the key is owned) must keep key-own-name labeling.
 	if subject.EndUserID != "" && strings.TrimSpace(subject.APIKey) == "" {
@@ -214,7 +223,7 @@ func (h *UsageLogsHandler) GetPublicUsageChartData(c *gin.Context) {
 		writeInternalError(c, "查询公开用量图表数据", err)
 		return
 	}
-	c.JSON(http.StatusOK, payload)
+	c.JSON(http.StatusOK, display.chart(payload))
 }
 
 // GetPublicLogContent returns the stored request/response content for a single log entry,

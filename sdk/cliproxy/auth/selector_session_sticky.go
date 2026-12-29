@@ -11,6 +11,7 @@ import (
 	"github.com/tidwall/gjson"
 
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 )
 
 const (
@@ -199,7 +200,33 @@ func sessionStickyKey(opts cliproxyexecutor.Options) string {
 	if key := metadataStringValue(opts.Metadata, cliproxyexecutor.ExecutionSessionMetadataKey); key != "" {
 		return "execution:" + key
 	}
+	if note, ok := opts.Metadata[bodySessionKeyMetadataKey].(*bodySessionKeyNote); ok && sameBytes(note.body, opts.OriginalRequest) {
+		return note.key
+	}
 	return bodySessionStickyKey(opts.OriginalRequest)
+}
+
+// bodySessionKeyMetadataKey remembers, in the metadata of an execution, the
+// session key read out of its body: every account picked for the request, and
+// every look for a free slot while it waits for one, asks for it again, and
+// reading it walks the whole conversation.
+const bodySessionKeyMetadataKey = "body_session_sticky_key"
+
+type bodySessionKeyNote struct {
+	// body is the OriginalRequest the key was read from.
+	body []byte
+	key  string
+}
+
+// rememberBodySessionKey notes the session key of a request that names its
+// session nowhere but in its body.
+func rememberBodySessionKey(opts cliproxyexecutor.Options) {
+	if opts.Metadata == nil || len(opts.OriginalRequest) == 0 ||
+		metadataStringValue(opts.Metadata, cliproxyexecutor.SessionStickyMetadataKey) != "" ||
+		metadataStringValue(opts.Metadata, cliproxyexecutor.ExecutionSessionMetadataKey) != "" {
+		return
+	}
+	opts.Metadata[bodySessionKeyMetadataKey] = &bodySessionKeyNote{body: opts.OriginalRequest, key: sessionStickyKey(opts)}
 }
 
 // SessionKeyFromRequestBody derives a stable session identity from an inbound
@@ -219,6 +246,13 @@ func bodySessionStickyKey(body []byte) string {
 	if len(body) == 0 || !gjson.ValidBytes(body) {
 		return ""
 	}
+	return SessionKeyFromParsedBody(jsonview.ParseObject(body))
+}
+
+// SessionKeyFromParsedBody is SessionKeyFromRequestBody for a caller that has
+// checked the body and read its top level already. Both walk the whole
+// conversation.
+func SessionKeyFromParsedBody(body jsonview.Object) string {
 	paths := []string{
 		"session_id",
 		"sessionId",
@@ -232,8 +266,8 @@ func bodySessionStickyKey(body []byte) string {
 		"metadata.user_id",
 	}
 	for _, path := range paths {
-		if key := gjson.GetBytes(body, path).String(); strings.TrimSpace(key) != "" {
-			return path + ":" + strings.TrimSpace(key)
+		if key := strings.TrimSpace(body.View(path).String()); key != "" {
+			return path + ":" + key
 		}
 	}
 	if text := cacheControlStickyText(body); text != "" {
@@ -245,10 +279,10 @@ func bodySessionStickyKey(body []byte) string {
 	return ""
 }
 
-func cacheControlStickyText(body []byte) string {
+func cacheControlStickyText(body jsonview.Object) string {
 	var builder strings.Builder
-	appendCacheControlText(&builder, gjson.GetBytes(body, "system"))
-	messages := gjson.GetBytes(body, "messages")
+	appendCacheControlText(&builder, body.View("system"))
+	messages := body.View("messages")
 	if messages.IsArray() {
 		messages.ForEach(func(_, msg gjson.Result) bool {
 			appendCacheControlText(&builder, msg.Get("content"))
@@ -276,8 +310,8 @@ func appendCacheControlText(builder *strings.Builder, value gjson.Result) {
 	}
 }
 
-func firstUserStickyText(body []byte) string {
-	if input := gjson.GetBytes(body, "input"); input.Exists() {
+func firstUserStickyText(body jsonview.Object) string {
+	if input := body.View("input"); input.Exists() {
 		if input.Type == gjson.String {
 			return strings.TrimSpace(input.String())
 		}
@@ -287,7 +321,7 @@ func firstUserStickyText(body []byte) string {
 			}
 		}
 	}
-	messages := gjson.GetBytes(body, "messages")
+	messages := body.View("messages")
 	if !messages.IsArray() {
 		return ""
 	}

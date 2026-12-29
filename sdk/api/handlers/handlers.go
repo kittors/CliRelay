@@ -406,7 +406,7 @@ func requestNeedsWriteTimeoutBypass(c *gin.Context) bool {
 	var request struct {
 		Stream flexibleJSONBool `json:"stream"`
 	}
-	if err := bodyutil.DecodeJSONRequestBody(c, bodyutil.ModelRequestBodyLimit(), &request); err != nil {
+	if err := bodyutil.DecodeJSONRequestMembers(c, bodyutil.ModelRequestBodyLimit(), &request, "stream"); err != nil {
 		return false
 	}
 	return request.Stream.Bool()

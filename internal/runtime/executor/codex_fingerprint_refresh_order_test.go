@@ -214,6 +214,7 @@ func resetIdentityFingerprintRuntimeStateForTest() {
 	runtimeIdentityFingerprintAsync.persists = map[string]struct{}{}
 	runtimeIdentityFingerprintAsync.Unlock()
 	resetRuntimeIdentityFingerprintColdLoaded()
+	codexIdentityColdLoads.Clear()
 
 	codexIdentityFingerprintSelectionCache.Lock()
 	codexIdentityFingerprintSelectionCache.entries = map[string]codexIdentityFingerprintSelectionEntry{}

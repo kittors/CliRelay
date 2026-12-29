@@ -69,6 +69,7 @@ func setupOwnedPublicUsageDB(t *testing.T) {
 	`); err != nil {
 		t.Fatalf("create portal auth tables: %v", err)
 	}
+	createAnnouncementsTable(t)
 }
 
 func getPublicUsageSnapshot(t *testing.T, h *Handler, apiKey string) struct {

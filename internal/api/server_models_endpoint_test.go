@@ -13,6 +13,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	managementauthfiles "github.com/router-for-me/CLIProxyAPI/v6/internal/management/authfiles"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
@@ -346,6 +347,32 @@ func TestEnrichOpenAIModelsWithCatalogLeavesUnknownModels(t *testing.T) {
 	}
 	if _, hasDesc := models[0]["description"]; hasDesc {
 		t.Fatal("unexpected description for unknown model")
+	}
+}
+
+// A key's price list is what its holder is billed; a model at the catalog price
+// and one without a price stay as they are.
+func TestApplyCallerBillingRates(t *testing.T) {
+	list := func() []map[string]interface{} {
+		return []map[string]interface{}{
+			{"id": "gpt-6.3-astra", "pricing": map[string]any{"mode": "token", "input_price_per_million": 10.0, "price_per_call": 0.5}},
+			{"id": "other", "pricing": map[string]any{"mode": "token", "input_price_per_million": 10.0}},
+			{"id": "unpriced"},
+		}
+	}
+	models := list()
+	applyCallerBillingRates(quota.Pricing{ModelRates: []quota.ModelRate{{Models: []string{"gpt-*"}, Rate: 0.6}}}, models)
+	priced := models[0]["pricing"].(map[string]any)
+	if priced["input_price_per_million"] != 6.0 || priced["price_per_call"] != 0.3 || priced["mode"] != "token" {
+		t.Fatalf("billed prices = %+v", priced)
+	}
+	if other := models[1]["pricing"].(map[string]any); other["input_price_per_million"] != 10.0 {
+		t.Fatalf("catalog prices = %+v", other)
+	}
+	models = list()
+	applyCallerBillingRates(quota.Pricing{}, models)
+	if got := models[0]["pricing"].(map[string]any)["input_price_per_million"]; got != 10.0 {
+		t.Fatalf("price without a rate = %v", got)
 	}
 }
 

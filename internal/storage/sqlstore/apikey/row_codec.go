@@ -39,7 +39,18 @@ func (r APIKeyRow) ToConfigEntry() config.APIKeyEntry {
 		CreatedAt:            r.CreatedAt,
 		EndUserID:            r.EndUserID,
 		IsDefault:            r.IsDefault,
+		ProfileSpendingLimit: r.ProfileSpendingLimit,
+		Pricing:              pricingOrNil(r.Pricing),
+		ProfilePricing:       pricingOrNil(r.ProfilePricing),
 	}
+}
+
+func pricingOrNil(pricing quota.Pricing) *quota.Pricing {
+	if pricing.IsZero() {
+		return nil
+	}
+	out := pricing.Clone()
+	return &out
 }
 
 func APIKeyRowFromConfig(entry config.APIKeyEntry) APIKeyRow {
@@ -138,7 +149,7 @@ const (
 	apiKeyRowColumns = `key, name, disabled, id, daily_limit, total_quota,
 		permission_profile_id, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
 		allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
-		end_user_id, is_default, access_policy`
+		end_user_id, is_default, access_policy, COALESCE(pricing, '{}')`
 	apiKeyRowColumnsWithTenant = `tenant_id, ` + apiKeyRowColumns
 )
 
@@ -148,8 +159,8 @@ func scanAPIKeyRowColumns(row scanner, withTenant bool) (*APIKeyRow, bool) {
 	var disabledInt int
 	var endUserID sql.NullString
 	var isDefault any
-	var modelsJSON, channelsJSON, channelGroupsJSON, policyJSON string
-	dest := make([]any, 0, 26)
+	var modelsJSON, channelsJSON, channelGroupsJSON, policyJSON, pricingJSON string
+	dest := make([]any, 0, 27)
 	if withTenant {
 		dest = append(dest, &entry.TenantID)
 	}
@@ -159,7 +170,7 @@ func scanAPIKeyRowColumns(row scanner, withTenant bool) (*APIKeyRow, bool) {
 		&entry.DailyLimit, &entry.TotalQuota, &entry.PermissionProfileID, &entry.SpendingLimit,
 		&entry.DailySpendingLimit, &entry.PeriodSpendingLimits.FiveHour, &entry.PeriodSpendingLimits.Week, &entry.PeriodSpendingLimits.Month, &entry.ConcurrencyLimit, &entry.RPMLimit, &entry.TPMLimit,
 		&modelsJSON, &channelsJSON, &channelGroupsJSON, &entry.SystemPrompt,
-		&entry.CreatedAt, &entry.UpdatedAt, &endUserID, &isDefault, &policyJSON,
+		&entry.CreatedAt, &entry.UpdatedAt, &endUserID, &isDefault, &policyJSON, &pricingJSON,
 	)
 	if err := row.Scan(dest...); err != nil {
 		if err != sql.ErrNoRows {
@@ -180,7 +191,18 @@ func scanAPIKeyRowColumns(row scanner, withTenant bool) (*APIKeyRow, bool) {
 		log.WithError(err).Errorf("sqlite/apikey: api key %s has an unreadable access_policy", entry.ID)
 	}
 	entry.AccessPolicy = policy
+	entry.Pricing = decodePricingColumn("api key", entry.ID, pricingJSON)
 	return &entry, true
+}
+
+// decodePricingColumn 解析 pricing 列。坏数据只可能来自手工改库，按「没有设」处理并
+// 记一条错误日志，请求照原价计费。
+func decodePricingColumn(kind, id, raw string) quota.Pricing {
+	pricing, err := quota.DecodePricing(raw)
+	if err != nil {
+		log.WithError(err).Errorf("sqlite/apikey: %s %s has an unreadable pricing column", kind, id)
+	}
+	return pricing
 }
 
 // boolish accepts Postgres bool and SQLite integer 0/1 for is_default.

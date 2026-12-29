@@ -13,13 +13,15 @@ import (
 )
 
 // permissionProfileDTO 是权限模板在管理接口上的形态：既有字段之外，以 quota-limits /
-// model-rules / model-routes 收发模板的访问策略。三个新字段在请求里缺失（旧版面板）
+// model-rules / model-routes / pricing 收发模板的访问策略。这些字段在请求里缺失（旧版面板）
 // 时保留模板原有的值，整表替换不会把新面板配置的规则清空。
 type permissionProfileDTO struct {
 	usage.APIKeyPermissionProfileRow
 	QuotaLimits *quota.Matrix       `json:"quota-limits"`
 	ModelRules  *[]quota.ModelRule  `json:"model-rules"`
 	ModelRoutes *[]quota.ModelRoute `json:"model-routes"`
+	// Pricing 是计费倍率（见 internal/quota/pricing.go）。
+	Pricing *quota.Pricing `json:"pricing"`
 	// PortalFeatures 是绑定这个模板的用户在门户里与租户默认不同的功能（见
 	// internal/portalaccess）；没写的功能跟随默认。同样地，缺省表示保留现有设置。
 	PortalFeatures *map[portalaccess.Feature]bool `json:"portal-features,omitempty"`
@@ -37,7 +39,8 @@ func permissionProfileDTOs(profiles []usage.APIKeyPermissionProfileRow) []permis
 		if routes == nil {
 			routes = []quota.ModelRoute{}
 		}
-		out = append(out, permissionProfileDTO{APIKeyPermissionProfileRow: profile, QuotaLimits: &limits, ModelRules: &rules, ModelRoutes: &routes})
+		pricing := profile.Pricing.Clone()
+		out = append(out, permissionProfileDTO{APIKeyPermissionProfileRow: profile, QuotaLimits: &limits, ModelRules: &rules, ModelRoutes: &routes, Pricing: &pricing})
 	}
 	return out
 }
@@ -68,9 +71,9 @@ func permissionProfilesFromDTOs(items []permissionProfileDTO, current []usage.AP
 	out := make([]usage.APIKeyPermissionProfileRow, 0, len(items))
 	for i, item := range items {
 		row := item.APIKeyPermissionProfileRow
-		policy := quota.AccessPolicy{}
+		policy, pricing := quota.AccessPolicy{}, quota.Pricing{}
 		if prev, ok := currentByID[strings.TrimSpace(row.ID)]; ok {
-			policy = prev.AccessPolicy.Clone()
+			policy, pricing = prev.AccessPolicy.Clone(), prev.Pricing.Clone()
 		}
 		if item.QuotaLimits != nil {
 			limits, err := quota.NormalizeMatrix(*item.QuotaLimits)
@@ -90,6 +93,9 @@ func permissionProfilesFromDTOs(items []permissionProfileDTO, current []usage.AP
 		if item.ModelRoutes != nil {
 			policy.ModelRoutes = *item.ModelRoutes
 		}
+		if item.Pricing != nil {
+			pricing = *item.Pricing
+		}
 		normalized, err := quota.NormalizeAccessPolicy(policy, quota.ProfileColumnLayout)
 		if err != nil {
 			return nil, &sqlapikey.ProfilePolicyError{Index: i, ProfileID: row.ID, Err: err}
@@ -98,6 +104,9 @@ func permissionProfilesFromDTOs(items []permissionProfileDTO, current []usage.AP
 			return nil, fmt.Errorf("permission profile %q: %w", row.ID, err)
 		}
 		row.AccessPolicy = normalized
+		if row.Pricing, err = quota.NormalizePricing(pricing); err != nil {
+			return nil, &sqlapikey.ProfilePolicyError{Index: i, ProfileID: row.ID, Err: err}
+		}
 		out = append(out, row)
 	}
 	return out, nil

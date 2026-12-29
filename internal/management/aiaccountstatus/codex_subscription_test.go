@@ -192,7 +192,7 @@ func TestReadCodexSubscriptionIfDue(t *testing.T) {
 	}
 	req := requests[0]
 	if req.URL.String() != codexAccountsCheckURL || req.Header.Get("Chatgpt-Account-Id") != "acct-read" ||
-		req.Header.Get("User-Agent") != config.DefaultCodexFingerprintUserAgent ||
+		req.Header.Get("User-Agent") != identityfingerprint.CodexUserAgentAtCurrentRelease(config.DefaultCodexFingerprintUserAgent) ||
 		req.Header.Get("Originator") != config.DefaultCodexFingerprintOriginator {
 		t.Fatalf("request %s headers %v", req.URL, req.Header)
 	}

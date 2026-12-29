@@ -11,7 +11,9 @@ The most common reason is **the wrong door**. The panel and the portal have sepa
 - A plain page with only a sign-in box is the **admin panel** at `/manage`, for people who run the gateway.
 - The blue one with the little robot is the **portal** at `/manage/portal`, for people who use it.
 
-The sign-in page links to the other side, and [these pictures](/en/start/people#what-the-three-doors-look-like) show both. If it was the right door, have an administrator reset the password.
+The sign-in page links to the other side, and [these pictures](/en/start/people#what-the-three-doors-look-like) show both.
+
+If it was the right door, check the **username** next: not the display name, and not the name of the tenant. Portal users are listed under Portal Users. A tenant administrator's username is under [Tenants](/en/admin/tenants), where a platform administrator can also rename the account and set a new password.
 
 ### "Too many failed attempts"
 
@@ -31,9 +33,9 @@ Another platform administrator resets it under Admin Members. Changing `CLIRELAY
 
 Your role does not include it. What you see is what you may use. Ask a tenant administrator for another role; see [Admin members and roles](/en/admin/roles).
 
-### Service status, payments or new keys in the portal
+### The balance, service status, payments or new keys in the portal
 
-Your administrator has not turned them on, or has turned them off for your quota template. They change it in [Portal settings](/en/admin/portal-settings).
+Your administrator has not turned them on, or has turned them off for you or your quota template. Portal settings in your row under Portal Users tells them which; see [Only for some people](/en/admin/portal-settings#only-for-some-people).
 
 ## Requests fail
 
@@ -116,6 +118,10 @@ The reverse proxy limits the size of a request. In nginx set `client_max_body_si
 ### The cost is 0
 
 The model has no price. Add one in the Model Catalog, and the cost of the last few days is worked out again.
+
+### A user sees another amount than I do
+
+They have a [billing rate](/en/admin/quota-templates#billing-rate). The panel always shows the real cost; what users see, and what their quota is charged, is after the rate. Open the request under Request Logs to see both.
 
 ### "Today" does not match my count
 

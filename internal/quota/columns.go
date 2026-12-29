@@ -28,7 +28,7 @@ func columnsMatrix(c ColumnValues) Matrix {
 
 // MatrixFromColumns 用 layout 把固定列与策略里的格子合成完整矩阵。
 func (l ColumnLayout) MatrixFromColumns(columns ColumnValues, policyLimits Matrix) Matrix {
-	return l.OwnedCellsOnly(l.Merge(columnsMatrix(columns), policyLimits))
+	return l.Merge(columnsMatrix(columns), policyLimits)
 }
 
 // ColumnsFromMatrix 取出矩阵中由 layout 的固定列承载的部分；不属于 layout 的列为 0。

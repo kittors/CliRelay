@@ -113,7 +113,7 @@ func appendClientNameCondition(conditions []string, args []interface{}, names []
 // without one.
 func queryDistinctClientNames(db *sql.DB, params LogQueryParams) ([]string, map[string]FacetTotal, error) {
 	where, args := buildWhereClause(params)
-	q := "SELECT client_name, COUNT(*) AS requests, COALESCE(SUM(cost), 0) FROM request_logs" + where +
+	q := "SELECT client_name, COUNT(*) AS requests, COALESCE(SUM(" + params.costExpr() + "), 0) FROM request_logs" + where +
 		fmt.Sprintf(" GROUP BY client_name ORDER BY requests DESC, client_name LIMIT %d", clientNameFacetLimit)
 	rows, err := db.Query(q, args...)
 	if err != nil {

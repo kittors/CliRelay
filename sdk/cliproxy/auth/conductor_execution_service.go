@@ -289,6 +289,7 @@ func (s executionService) newMixedScope(providers []string, req cliproxyexecutor
 
 	routeModel := req.Model
 	opts = ensureRequestedModelMetadata(opts, routeModel)
+	rememberBodySessionKey(opts)
 
 	sessionKey := safetySessionKeyFromOptions(opts)
 	avoidAuths, blockErr := s.manager.checkSessionSafety(sessionKey, time.Now())

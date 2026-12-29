@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS usage_rollup_buckets (
   effective_input_tokens  INTEGER NOT NULL DEFAULT 0,
   total_tokens            INTEGER NOT NULL DEFAULT 0,
   cost_total              REAL NOT NULL DEFAULT 0,
+  billed_delta            REAL NOT NULL DEFAULT 0,
   latency_sum_ms          INTEGER NOT NULL DEFAULT 0,
   latency_count           INTEGER NOT NULL DEFAULT 0,
   first_token_sum_ms      INTEGER NOT NULL DEFAULT 0,
@@ -108,7 +109,17 @@ type rollupEvent struct {
 	// does not keep everything Tokens would need to recompute it.
 	Cache cacheTotals
 	Cost  float64
-	At    time.Time
+	// Rate is what the request was billed at; nil means 1. Cost stays the real
+	// cost, see billed_cost.go.
+	Rate *float64
+	At   time.Time
+}
+
+func (ev rollupEvent) billingRate() float64 {
+	if ev.Rate == nil {
+		return 1
+	}
+	return *ev.Rate
 }
 
 func ensureUsageRollupTables(db *sql.DB) error {
@@ -120,6 +131,7 @@ func ensureUsageRollupTables(db *sql.DB) error {
 	}
 	migrateUsageRollupCacheColumns(db)
 	migrateUsageRollupGenerationColumns(db)
+	migrateUsageRollupBilledColumn(db)
 	return nil
 }
 
@@ -284,7 +296,7 @@ func runUsageRollupBackfillAtInitDBLeased(db *sql.DB, loc *time.Location, finalM
 		       COALESCE(model,''), COALESCE(source,''), COALESCE(channel_name,''),
 		       failed, streaming, latency_ms, first_token_ms,
 		       input_tokens, output_tokens, reasoning_tokens, cached_tokens, total_tokens,
-		       cost, timestamp, COALESCE(api_key,''),
+		       cost, billing_rate, timestamp, COALESCE(api_key,''),
 		       cache_read_tokens, cache_write_tokens, prompt_tokens
 		FROM request_logs
 		ORDER BY timestamp ASC, id ASC
@@ -299,14 +311,14 @@ func runUsageRollupBackfillAtInitDBLeased(db *sql.DB, loc *time.Location, finalM
 			failed, streaming                                                     int
 			latencyMs, firstTokenMs                                               int64
 			inTok, outTok, reasonTok, cachedTok, totalTok                         int64
-			cost                                                                  float64
+			cost, rate                                                            float64
 			cacheRead, cacheWrite, promptTok                                      sql.NullInt64
 		)
 		if err = rows.Scan(
 			&tenantID, &apiKeyID, &authSubjectID, &model, &source, &channel,
 			&failed, &streaming, &latencyMs, &firstTokenMs,
 			&inTok, &outTok, &reasonTok, &cachedTok, &totalTok,
-			&cost, &ts, &apiKey,
+			&cost, &rate, &ts, &apiKey,
 			&cacheRead, &cacheWrite, &promptTok,
 		); err != nil {
 			_ = rows.Close()
@@ -346,6 +358,7 @@ func runUsageRollupBackfillAtInitDBLeased(db *sql.DB, loc *time.Location, finalM
 			},
 			Cache: cacheTotalsFromStoredRow(cacheRead, cacheWrite, promptTok),
 			Cost:  cost,
+			Rate:  &rate,
 			At:    at,
 		}})
 	}
@@ -460,7 +473,7 @@ func projectUsageRollupTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 			model, source, channel_name,
 			request_count, success_count, failure_count, streaming_count,
 			input_tokens, output_tokens, reasoning_tokens, cached_tokens,
-			effective_input_tokens, total_tokens, cost_total,
+			effective_input_tokens, total_tokens, cost_total, billed_delta,
 			latency_sum_ms, latency_count, first_token_sum_ms, first_token_count,
 			cache_read_tokens, cache_write_tokens, cache_known_prompt_tokens,
 			generation_count, generation_output_tokens, generation_sum_ms, generation_speed_sum,
@@ -471,7 +484,7 @@ func projectUsageRollupTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 			?, ?, ?,
 			1, ?, ?, ?,
 			?, ?, ?, ?,
-			?, ?, ?,
+			?, ?, ?, ?,
 			?, ?, ?, ?,
 			?, ?, ?,
 			?, ?, ?, ?,
@@ -493,6 +506,7 @@ func projectUsageRollupTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 			effective_input_tokens = usage_rollup_buckets.effective_input_tokens + excluded.effective_input_tokens,
 			total_tokens = usage_rollup_buckets.total_tokens + excluded.total_tokens,
 			cost_total = usage_rollup_buckets.cost_total + excluded.cost_total,
+			billed_delta = usage_rollup_buckets.billed_delta + excluded.billed_delta,
 			latency_sum_ms = usage_rollup_buckets.latency_sum_ms + excluded.latency_sum_ms,
 			latency_count = usage_rollup_buckets.latency_count + excluded.latency_count,
 			first_token_sum_ms = usage_rollup_buckets.first_token_sum_ms + excluded.first_token_sum_ms,
@@ -516,7 +530,7 @@ func projectUsageRollupTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 			ev.Model, ev.Source, ev.ChannelName,
 			successInc, failureInc, streamingInc,
 			ev.Tokens.InputTokens, ev.Tokens.OutputTokens, ev.Tokens.ReasoningTokens, ev.Tokens.CachedTokens,
-			effectiveInput, ev.Tokens.TotalTokens, ev.Cost,
+			effectiveInput, ev.Tokens.TotalTokens, ev.Cost, billedDelta(ev.Cost, ev.billingRate()),
 			ev.LatencyMs, latencyCount, ev.FirstTokenMs, firstTokenCount,
 			ev.Cache.ReadTokens, ev.Cache.WriteTokens, ev.Cache.KnownPromptTokens,
 			generation.Count, generation.OutputTokens, generation.SumMs, generation.SpeedSum,
@@ -565,9 +579,9 @@ func projectLogWriteTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 }
 
 // touchFiveHourWindowAnchorsTx 为本次消费涉及的 Key 与账号各自开窗。只有真正
-// 产生费用的请求才开窗：5h 是美元额度，让零成本请求提前开窗会白白吃掉窗口。
+// 扣到额度的请求才开窗：5h 是美元额度，让零成本或倍率为 0 的请求提前开窗会白白吃掉窗口。
 func touchFiveHourWindowAnchorsTx(tx usageWriteTx, ev rollupEvent) error {
-	if ev.Cost <= 0 {
+	if ev.Cost*ev.billingRate() <= 0 {
 		return nil
 	}
 	at := ev.At

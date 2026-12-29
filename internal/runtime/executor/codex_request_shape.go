@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/routetrace"
 	"github.com/tidwall/gjson"
 )
@@ -263,7 +264,7 @@ func codexShapeSentHeaders(h http.Header) codexShapeHeaders {
 	session := firstNonEmptyString(h.Get("Session-Id"), h.Get("Session_id"))
 	return codexShapeHeaders{
 		Version:         codexShapeVersion(h.Get("Version")),
-		UAVersion:       codexShapeVersion(codexVersionFromUserAgent(h.Get("User-Agent"))),
+		UAVersion:       codexShapeVersion(identityfingerprint.CodexUserAgentVersion(h.Get("User-Agent"))),
 		WindowCounter:   codexWindowCounter(h.Get("X-Codex-Window-Id")),
 		RoutingHint:     strings.TrimSpace(h.Get("X-Codex-Routing-Hint")) != "",
 		ContentEncoding: codexShapeEncoding(h.Get("Content-Encoding")),
