@@ -46,7 +46,7 @@
 
 手机上打开也一样，菜单在屏幕底部：
 
-<Shot name="portal-phone" alt="手机上的用户门户首页" />
+<Phone alt="手机上的用户门户首页" />
 
 ## 我的 Key
 

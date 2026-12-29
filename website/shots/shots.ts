@@ -176,7 +176,8 @@ export const SHOTS: Record<string, Shot> = {
       [page.getByText("gpt-5.6-sol").first(), "tl"],
     ],
   },
-  "portal-phone": { path: "/portal", mode: "portal", size: [390, 844] },
+  // 装进 components/Phone.vue 的 iPhone 里：屏幕 402×874，减去 62 高的状态栏。
+  "portal-phone": { path: "/portal", mode: "portal", size: [402, 812] },
 
   // ── 门户用户 ──
   "portal-users": {
