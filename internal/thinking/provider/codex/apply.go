@@ -11,6 +11,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -44,8 +45,18 @@ func init() {
 //	  }
 //	}
 func (a *Applier) Apply(body []byte, config thinking.ThinkingConfig, modelInfo *registry.ModelInfo) ([]byte, error) {
+	return apply(body, config, modelInfo, gjson.ValidBytes)
+}
+
+// ApplyToValidBody is Apply for a body that has already been checked to be valid
+// JSON.
+func (a *Applier) ApplyToValidBody(body []byte, config thinking.ThinkingConfig, modelInfo *registry.ModelInfo) ([]byte, error) {
+	return apply(body, config, modelInfo, func([]byte) bool { return true })
+}
+
+func apply(body []byte, config thinking.ThinkingConfig, modelInfo *registry.ModelInfo, valid func([]byte) bool) ([]byte, error) {
 	if thinking.IsUserDefinedModel(modelInfo) {
-		return applyCompatibleCodex(body, config)
+		return applyCompatibleCodex(body, config, valid)
 	}
 	if modelInfo.Thinking == nil {
 		return body, nil
@@ -56,13 +67,12 @@ func (a *Applier) Apply(body []byte, config thinking.ThinkingConfig, modelInfo *
 		return body, nil
 	}
 
-	if len(body) == 0 || !gjson.ValidBytes(body) {
+	if len(body) == 0 || !valid(body) {
 		body = []byte(`{}`)
 	}
 
 	if config.Mode == thinking.ModeLevel {
-		result, _ := sjson.SetBytes(body, "reasoning.effort", string(config.Level))
-		return result, nil
+		return setEffort(body, string(config.Level)), nil
 	}
 
 	// ModeNone: only wire "none" when the model actually accepts it.
@@ -84,8 +94,18 @@ func (a *Applier) Apply(body []byte, config thinking.ThinkingConfig, modelInfo *
 		}
 		return result, nil
 	}
+	return setEffort(body, effort), nil
+}
+
+// setEffort sets reasoning.effort. A body that already says so comes back as it
+// is: setting it would copy the whole conversation to write the same bytes.
+func setEffort(body []byte, effort string) []byte {
+	current := gjson.Get(jsonview.String(body), "reasoning.effort")
+	if current.Type == gjson.String && current.Str == effort && current.Raw == `"`+effort+`"` {
+		return body
+	}
 	result, _ := sjson.SetBytes(body, "reasoning.effort", effort)
-	return result, nil
+	return result
 }
 
 // supportsNoneEffort reports whether the model accepts reasoning.effort="none".
@@ -100,8 +120,8 @@ func supportsNoneEffort(support *registry.ThinkingSupport) bool {
 	return support.ZeroAllowed && len(support.Levels) == 0
 }
 
-func applyCompatibleCodex(body []byte, config thinking.ThinkingConfig) ([]byte, error) {
-	if len(body) == 0 || !gjson.ValidBytes(body) {
+func applyCompatibleCodex(body []byte, config thinking.ThinkingConfig, valid func([]byte) bool) ([]byte, error) {
+	if len(body) == 0 || !valid(body) {
 		body = []byte(`{}`)
 	}
 
@@ -131,8 +151,7 @@ func applyCompatibleCodex(body []byte, config thinking.ThinkingConfig) ([]byte, 
 		return body, nil
 	}
 
-	result, _ := sjson.SetBytes(body, "reasoning.effort", effort)
-	return result, nil
+	return setEffort(body, effort), nil
 }
 
 func hasLevel(levels []string, target string) bool {

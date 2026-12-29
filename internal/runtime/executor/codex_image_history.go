@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -51,15 +52,23 @@ func stripCodexHistoryDataURLImages(body []byte, edits ...*codexBodyEdits) []byt
 // kept as plain counters beside the loop below: the same body is not read again to
 // work them out.
 func stripCodexHistoryDataURLImagesForStore(body []byte, stripStoredItemIDs bool, edits ...*codexBodyEdits) []byte {
+	return stripCodexInputHistoryImages(body, gjson.Get(jsonview.String(body), "input"), stripStoredItemIDs, edits...)
+}
+
+// stripCodexInputHistoryImages is stripCodexHistoryDataURLImagesForStore for a caller
+// that already knows where the input is. input shares body's memory (see jsonview): it is
+// nearly all of the body, and copying it to look for something to strip costs as much as
+// stripping would.
+func stripCodexInputHistoryImages(body []byte, input gjson.Result, stripStoredItemIDs bool, edits ...*codexBodyEdits) []byte {
 	if len(body) == 0 {
 		return body
 	}
 	// Fast path: nothing to do when payload has neither markdown data URLs nor a large
 	// image_generation_call.result nor stored history item IDs.
 	hasDataURL := bytes.Contains(body, []byte("data:image/"))
-	hasIGResult := bytes.Contains(body, []byte(`"image_generation_call"`)) && bytes.Contains(body, []byte(`"result"`))
-	hasStoredItemID := stripStoredItemIDs && bytes.Contains(body, []byte(`"id"`))
-	if !hasDataURL && !hasIGResult && !hasStoredItemID {
+	if !hasDataURL &&
+		!(bytes.Contains(body, []byte(`"image_generation_call"`)) && bytes.Contains(body, []byte(`"result"`))) &&
+		!(stripStoredItemIDs && bytes.Contains(body, []byte(`"id"`))) {
 		return body
 	}
 	seq := 0
@@ -81,8 +90,6 @@ func stripCodexHistoryDataURLImagesForStore(body []byte, stripStoredItemIDs bool
 		return fmt.Sprintf("![%s](cliproxy-image:%d)", alt, seq)
 	}
 
-	// Single GetBytes("input") — gjson copies the matched raw, so never call it twice on multi-MB bodies.
-	input := gjson.GetBytes(body, "input")
 	if input.Type == gjson.String {
 		if next, ok := replaceCodexDataURLImagesInText(input.String(), nextPlaceholder, remember); ok {
 			firstCodexEdits(edits).noteHistory(0, 0, seq, 0, false)
@@ -105,24 +112,18 @@ func stripCodexHistoryDataURLImagesForStore(body []byte, stripStoredItemIDs bool
 	// last extracted image was put back on the latest user turn.
 	var idsStripped, shellsDropped, imageResultsDropped int
 	reattached := false
-	outLen := 2 // []
-	appendItem := func(raw string) {
-		if len(itemRaws) > 0 {
-			outLen++
-		}
-		itemRaws = append(itemRaws, raw)
-		outLen += len(raw)
-	}
 	for _, item := range items {
 		itemRaw := item.Raw
+		fields := readCodexHistoryItem(item)
+		itemType := strings.TrimSpace(fields.itemType.String())
 		// Drop base64 from any re-sent image_generation_call history items; remember last.
-		if strings.TrimSpace(item.Get("type").String()) == "image_generation_call" {
-			if result := item.Get("result"); result.Exists() {
+		if itemType == "image_generation_call" {
+			if result := fields.result; result.Exists() {
 				resultStr := strings.TrimSpace(result.String())
 				if len(resultStr) >= 256 {
 					// Only reattach if within soft cap; avoid building a huge data URL otherwise.
 					if len(resultStr) <= 8<<20 {
-						mime := codexImageMIMEFromFormat(item.Get("output_format").String())
+						mime := codexImageMIMEFromFormat(fields.outputFormat.String())
 						remember(fmt.Sprintf("data:%s;base64,%s", mime, resultStr))
 					}
 					if next, err := sjson.Delete(item.Raw, "result"); err == nil {
@@ -134,19 +135,20 @@ func stripCodexHistoryDataURLImagesForStore(body []byte, stripStoredItemIDs bool
 			}
 		} else if hasDataURL {
 			// message / content text fields
-			if rewritten, ok := stripCodexDataURLImagesInField(item, itemRaw, "content", nextPlaceholder, remember); ok {
+			if rewritten, ok := stripCodexDataURLImagesInField(fields.content, itemRaw, "content", nextPlaceholder, remember); ok {
 				itemRaw = rewritten
 				changed = true
 			}
 			// function_call_output / custom_tool_call_output may embed base64 images
 			// as plain text inside "output". Strip them without re-attaching as a
 			// generated assistant image.
-			if rewritten, ok := stripCodexDataURLImagesInField(item, itemRaw, "output", nextPlaceholder, nil); ok {
+			if rewritten, ok := stripCodexDataURLImagesInField(fields.output, itemRaw, "output", nextPlaceholder, nil); ok {
 				itemRaw = rewritten
 				changed = true
 			}
 		}
-		if stripStoredItemIDs {
+		// Without an id of its own only an image_generation_call has anything to lose here.
+		if stripStoredItemIDs && (itemType == "image_generation_call" || strings.TrimSpace(fields.id.String()) != "") {
 			var itemChanged, drop bool
 			itemRaw, itemChanged, drop = stripCodexStoredHistoryItemReference(itemRaw)
 			changed = changed || itemChanged
@@ -158,7 +160,7 @@ func stripCodexHistoryDataURLImagesForStore(body []byte, stripStoredItemIDs bool
 				idsStripped++
 			}
 		}
-		appendItem(itemRaw)
+		itemRaws = append(itemRaws, itemRaw)
 	}
 
 	// Re-identify / edit: move last history image into structured input_image (not text tokens).
@@ -167,13 +169,6 @@ func stripCodexHistoryDataURLImagesForStore(body []byte, stripStoredItemIDs bool
 			itemRaws = nextItems
 			changed = true
 			reattached = true
-			outLen = 2
-			for i, raw := range itemRaws {
-				if i > 0 {
-					outLen++
-				}
-				outLen += len(raw)
-			}
 		}
 	}
 	if !changed {
@@ -181,19 +176,49 @@ func stripCodexHistoryDataURLImagesForStore(body []byte, stripStoredItemIDs bool
 	}
 	firstCodexEdits(edits).noteHistory(idsStripped, shellsDropped, seq, imageResultsDropped, reattached)
 
-	var inputBuf bytes.Buffer
-	inputBuf.Grow(outLen)
-	inputBuf.WriteByte('[')
-	for i, raw := range itemRaws {
-		if i > 0 {
-			inputBuf.WriteByte(',')
-		}
-		inputBuf.WriteString(raw)
+	return util.SetTopLevelArray(body, "input", itemRaws)
+}
+
+// codexHistoryItemFields are the members of an input item or chat message that decide what
+// is stripped from it.
+type codexHistoryItemFields struct {
+	itemType, role, id, content, output, result, outputFormat gjson.Result
+}
+
+// readCodexHistoryItem finds them in one walk of the item. Items without one of these
+// members are the rule, and every lookup of a missing member walks all of the item, its
+// screenshots included. Of members that share a name the first counts, as in gjson.
+func readCodexHistoryItem(item gjson.Result) codexHistoryItemFields {
+	var fields codexHistoryItemFields
+	if !item.IsObject() {
+		return fields
 	}
-	inputBuf.WriteByte(']')
-	return util.MutateTopLevelObject(body, map[string][]byte{
-		"input": inputBuf.Bytes(),
-	}, nil)
+	item.ForEach(func(key, value gjson.Result) bool {
+		var field *gjson.Result
+		switch key.Str {
+		case "type":
+			field = &fields.itemType
+		case "role":
+			field = &fields.role
+		case "id":
+			field = &fields.id
+		case "content":
+			field = &fields.content
+		case "output":
+			field = &fields.output
+		case "result":
+			field = &fields.result
+		case "output_format":
+			field = &fields.outputFormat
+		default:
+			return true
+		}
+		if !field.Exists() {
+			*field = value
+		}
+		return true
+	})
+	return fields
 }
 
 func replaceCodexDataURLImagesInText(text string, nextPlaceholder func(alt string) string, remember func(dataURL string)) (string, bool) {
@@ -325,9 +350,9 @@ func attachCodexHistoryImageToItemRaws(items []string, img codexHistoryImage) ([
 
 // stripCodexDataURLImagesInField strips text-embedded data:image URLs inside a
 // single string or multimodal content/output array field while leaving
-// structured image parts (input_image / image_url) untouched.
-func stripCodexDataURLImagesInField(item gjson.Result, itemRaw, field string, nextPlaceholder func(alt string) string, remember func(dataURL string)) (string, bool) {
-	val := item.Get(field)
+// structured image parts (input_image / image_url) untouched. val is the value
+// of field in itemRaw.
+func stripCodexDataURLImagesInField(val gjson.Result, itemRaw, field string, nextPlaceholder func(alt string) string, remember func(dataURL string)) (string, bool) {
 	if val.Type == gjson.String {
 		if next, ok := replaceCodexDataURLImagesInText(val.String(), nextPlaceholder, remember); ok {
 			if rewritten, err := sjson.Set(itemRaw, field, next); err == nil {
@@ -390,7 +415,7 @@ func stripCodexChatHistoryDataURLImages(body []byte, edits ...*codexBodyEdits) [
 	if len(body) == 0 || !bytes.Contains(body, []byte("data:image/")) {
 		return body
 	}
-	messages := gjson.GetBytes(body, "messages")
+	messages := gjson.Get(jsonview.String(body), "messages")
 	if !messages.IsArray() {
 		return body
 	}
@@ -413,25 +438,21 @@ func stripCodexChatHistoryDataURLImages(body []byte, edits ...*codexBodyEdits) [
 		return fmt.Sprintf("![%s](cliproxy-image:%d)", alt, seq)
 	}
 	changed := false
-	outLen := 2
 	for i, item := range items {
 		itemRaw := item.Raw
 		// Only assistant/user message history can supply a prior generated image to
 		// reattach; tool outputs are stripped without reattaching.
-		role := strings.TrimSpace(item.Get("role").String())
+		fields := readCodexHistoryItem(item)
+		role := strings.TrimSpace(fields.role.String())
 		rem := remember
 		if role == "tool" {
 			rem = nil
 		}
-		if rewritten, ok := stripCodexDataURLImagesInField(item, itemRaw, "content", nextPlaceholder, rem); ok {
+		if rewritten, ok := stripCodexDataURLImagesInField(fields.content, itemRaw, "content", nextPlaceholder, rem); ok {
 			itemRaw = rewritten
 			changed = true
 		}
 		itemRaws[i] = itemRaw
-		if i > 0 {
-			outLen++
-		}
-		outLen += len(itemRaw)
 	}
 	reattached := false
 	if lastImage != nil {
@@ -439,13 +460,6 @@ func stripCodexChatHistoryDataURLImages(body []byte, edits ...*codexBodyEdits) [
 			itemRaws = nextItems
 			changed = true
 			reattached = true
-			outLen = 2
-			for i, raw := range itemRaws {
-				if i > 0 {
-					outLen++
-				}
-				outLen += len(raw)
-			}
 		}
 	}
 	if !changed {
@@ -453,19 +467,7 @@ func stripCodexChatHistoryDataURLImages(body []byte, edits ...*codexBodyEdits) [
 	}
 	firstCodexEdits(edits).noteHistory(0, 0, seq, 0, reattached)
 
-	var buf bytes.Buffer
-	buf.Grow(outLen)
-	buf.WriteByte('[')
-	for i, raw := range itemRaws {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		buf.WriteString(raw)
-	}
-	buf.WriteByte(']')
-	return util.MutateTopLevelObject(body, map[string][]byte{
-		"messages": buf.Bytes(),
-	}, nil)
+	return util.SetTopLevelArray(body, "messages", itemRaws)
 }
 
 func attachCodexChatHistoryImageToItemRaws(items []string, img codexHistoryImage) ([]string, bool) {

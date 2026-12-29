@@ -8,6 +8,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
@@ -60,11 +61,12 @@ func dropCodexReasoningItems(body []byte, drop func(ciphertext string) bool) ([]
 	if len(body) == 0 || !bytes.Contains(body, codexEncryptedContentKey) {
 		return body, 0
 	}
-	input := gjson.GetBytes(body, "input")
+	input := gjson.Get(jsonview.String(body), "input")
 	if !input.IsArray() {
 		return body, 0
 	}
-	kept := make([][]byte, 0, 16)
+	// The items stay where they are in body until it is known that one goes.
+	kept := make([]string, 0, 64)
 	dropped := 0
 	input.ForEach(func(_, item gjson.Result) bool {
 		if item.Get("type").String() == "reasoning" {
@@ -74,7 +76,7 @@ func dropCodexReasoningItems(body []byte, drop func(ciphertext string) bool) ([]
 				return true
 			}
 		}
-		kept = append(kept, []byte(item.Raw))
+		kept = append(kept, item.Raw)
 		return true
 	})
 	if dropped == 0 {
@@ -111,7 +113,7 @@ func mergeCodexClientInclude(body, clientPayload []byte, source sdktranslator.Fo
 	if source != sdktranslator.FormatOpenAIResponse {
 		return body
 	}
-	client := gjson.GetBytes(clientPayload, "include")
+	client := gjson.Get(jsonview.String(clientPayload), "include")
 	if !client.IsArray() {
 		return body
 	}
@@ -187,14 +189,20 @@ func prepareCodexResponsesForUpstream(body, clientPayload []byte, source sdktran
 // Rebuild input once so long sessions do not copy the whole body per item, and
 // preserve raw JSON numbers (opaque fields may exceed float64's integer range).
 func normalizeCodexReasoningContent(body []byte, edits ...*codexBodyEdits) []byte {
-	input := gjson.GetBytes(body, "input")
+	input := gjson.Get(jsonview.String(body), "input")
 	if !input.IsArray() {
 		return body
 	}
+	hasVisibleContent := func(item gjson.Result) bool {
+		if item.Get("type").String() != "reasoning" {
+			return false
+		}
+		content := item.Get("content")
+		return content.IsArray() && content.Get("#").Int() > 0
+	}
 	needsNormalization := false
 	input.ForEach(func(_, item gjson.Result) bool {
-		content := item.Get("content")
-		needsNormalization = item.Get("type").String() == "reasoning" && content.IsArray() && content.Get("#").Int() > 0
+		needsNormalization = hasVisibleContent(item)
 		return !needsNormalization
 	})
 	if !needsNormalization {
@@ -208,13 +216,12 @@ func normalizeCodexReasoningContent(body []byte, edits ...*codexBodyEdits) []byt
 		if index.Int() > 0 {
 			out.WriteByte(',')
 		}
-		raw := []byte(item.Raw)
-		content := item.Get("content")
-		if item.Get("type").String() == "reasoning" && content.IsArray() && content.Get("#").Int() > 0 {
-			raw = util.MutateTopLevelObject(raw, nil, []string{"content"})
+		if hasVisibleContent(item) {
+			out.Write(util.MutateTopLevelObject([]byte(item.Raw), nil, []string{"content"}))
 			removed++
+		} else {
+			out.WriteString(item.Raw)
 		}
-		out.Write(raw)
 		return true
 	})
 	out.WriteByte(']')

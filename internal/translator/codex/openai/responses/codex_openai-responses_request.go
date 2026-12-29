@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -13,8 +14,7 @@ import (
 const codexResponsesImageBridgeModel = "gpt-5.4-mini"
 
 func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte, _ bool) []byte {
-	rawJSON := inputRawJSON
-	rawJSON = normalizeOpenAIResponsesImageRequest(rawJSON)
+	rawJSON, request := normalizeOpenAIResponsesImageRequest(inputRawJSON)
 
 	// One-pass top-level mutate: avoid N full-document sjson copies on large bodies.
 	sets := map[string][]byte{
@@ -22,35 +22,9 @@ func ConvertOpenAIResponsesRequestToCodex(modelName string, inputRawJSON []byte,
 		"store":   util.JSONBool(false),
 		"include": []byte(`["reasoning.encrypted_content"]`),
 	}
-	var parallelResult, toolsResult, toolChoiceResult, inputResult gjson.Result
-	var seenParallel, seenTools, seenToolChoice, seenInput bool
-	gjson.ParseBytes(rawJSON).ForEach(func(key, val gjson.Result) bool {
-		switch key.String() {
-		case "parallel_tool_calls":
-			if !seenParallel {
-				parallelResult = val
-				seenParallel = true
-			}
-		case "tools":
-			if !seenTools {
-				toolsResult = val
-				seenTools = true
-			}
-		case "tool_choice":
-			if !seenToolChoice {
-				toolChoiceResult = val
-				seenToolChoice = true
-			}
-		case "input":
-			if !seenInput {
-				inputResult = val
-				seenInput = true
-			}
-		}
-		return !(seenParallel && seenTools && seenToolChoice && seenInput)
-	})
+	toolsResult, toolChoiceResult, inputResult := request.View("tools"), request.View("tool_choice"), request.View("input")
 
-	if parallelResult.Type != gjson.False {
+	if request.View("parallel_tool_calls").Type != gjson.False {
 		sets["parallel_tool_calls"] = util.JSONBool(true)
 	}
 	dels := []string{
@@ -107,17 +81,26 @@ func hasNonEmptyAdditionalTools(input gjson.Result) bool {
 	return found
 }
 
-func normalizeOpenAIResponsesImageRequest(rawJSON []byte) []byte {
-	rawJSON = normalizeOpenAIResponsesPromptInput(rawJSON)
-
-	requestModel := strings.TrimSpace(gjson.GetBytes(rawJSON, "model").String())
-	isImageOnlyModel := isOpenAIResponsesImageOnlyModel(requestModel)
-	toolIndex := firstImageGenerationToolIndex(rawJSON)
-	if toolIndex < 0 && !isImageOnlyModel {
-		return rawJSON
+// normalizeOpenAIResponsesImageRequest also returns the top level of the
+// request it made. The request may be a conversation of tens of megabytes, so
+// its members are found in one walk (see jsonview) that every step shares.
+func normalizeOpenAIResponsesImageRequest(rawJSON []byte) ([]byte, jsonview.Object) {
+	request := jsonview.ParseObject(rawJSON)
+	if normalized, changed := normalizeOpenAIResponsesPromptInput(rawJSON, request); changed {
+		rawJSON, request = normalized, jsonview.ParseObject(normalized)
 	}
 
-	// Image-tool path is rare and body is usually small; keep sjson here.
+	requestModel := strings.TrimSpace(request.Get("model").String())
+	isImageOnlyModel := isOpenAIResponsesImageOnlyModel(requestModel)
+	toolIndex := firstImageGenerationToolIndex(request)
+	if toolIndex < 0 && !isImageOnlyModel {
+		return rawJSON, request
+	}
+
+	// Codex Desktop offers the image tool with every turn of a conversation, so
+	// what is looked up for each of them comes out of request. Rewriting is rare
+	// and such a body usually small; keep sjson there.
+	changed := isImageOnlyModel
 	if toolIndex < 0 {
 		rawJSON, _ = sjson.SetRawBytes(rawJSON, "tools", []byte(`[]`))
 		rawJSON, _ = sjson.SetRawBytes(rawJSON, "tools.-1", []byte(`{"type":"image_generation"}`))
@@ -139,9 +122,10 @@ func normalizeOpenAIResponsesImageRequest(rawJSON []byte) []byte {
 		"style",
 		"partial_images",
 	} {
-		if !gjson.GetBytes(rawJSON, field).Exists() {
+		if !request.View(field).Exists() {
 			continue
 		}
+		changed = true
 		toolFieldPath := fmt.Sprintf("tools.%d.%s", toolIndex, field)
 		if gjson.GetBytes(rawJSON, toolFieldPath).Exists() {
 			rawJSON, _ = sjson.DeleteBytes(rawJSON, field)
@@ -158,24 +142,27 @@ func normalizeOpenAIResponsesImageRequest(rawJSON []byte) []byte {
 		rawJSON, _ = sjson.SetBytes(rawJSON, "model", codexResponsesImageBridgeModel)
 	}
 
-	return rawJSON
+	if changed {
+		request = jsonview.ParseObject(rawJSON)
+	}
+	return rawJSON, request
 }
 
-func normalizeOpenAIResponsesPromptInput(rawJSON []byte) []byte {
-	if gjson.GetBytes(rawJSON, "input").Exists() {
-		return rawJSON
+func normalizeOpenAIResponsesPromptInput(rawJSON []byte, request jsonview.Object) ([]byte, bool) {
+	if request.View("input").Exists() {
+		return rawJSON, false
 	}
-	prompt := strings.TrimSpace(gjson.GetBytes(rawJSON, "prompt").String())
+	prompt := strings.TrimSpace(request.View("prompt").String())
 	if prompt == "" {
-		return rawJSON
+		return rawJSON, false
 	}
 	return util.MutateTopLevelObject(rawJSON, map[string][]byte{
 		"input": util.JSONString(prompt),
-	}, []string{"prompt"})
+	}, []string{"prompt"}), true
 }
 
-func firstImageGenerationToolIndex(rawJSON []byte) int {
-	tools := gjson.GetBytes(rawJSON, "tools")
+func firstImageGenerationToolIndex(request jsonview.Object) int {
+	tools := request.View("tools")
 	if !tools.IsArray() {
 		return -1
 	}

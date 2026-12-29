@@ -5,6 +5,7 @@ import (
 
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	cliproxyexecutor "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/executor"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v6/sdk/translator"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -56,15 +57,26 @@ func applySessionPromptCacheKey(payload, source []byte, auth *cliproxyauth.Auth,
 }
 
 func sessionPromptCacheSeed(opts cliproxyexecutor.Options, payload []byte) string {
+	if seed := sessionPromptCacheMetadataSeed(opts); seed != "" {
+		return seed
+	}
+	if len(payload) == 0 || !gjson.ValidBytes(payload) {
+		return ""
+	}
+	return sessionPromptCacheBodySeed(jsonview.ParseObject(payload))
+}
+
+func sessionPromptCacheMetadataSeed(opts cliproxyexecutor.Options) string {
 	if key := metadataText(opts.Metadata, cliproxyexecutor.SessionStickyMetadataKey); key != "" {
 		return key
 	}
 	if key := metadataText(opts.Metadata, cliproxyexecutor.ExecutionSessionMetadataKey); key != "" {
 		return "execution:" + key
 	}
-	if len(payload) == 0 || !gjson.ValidBytes(payload) {
-		return ""
-	}
+	return ""
+}
+
+func sessionPromptCacheBodySeed(body jsonview.Object) string {
 	for _, path := range []string{
 		"session_id",
 		"sessionId",
@@ -75,7 +87,7 @@ func sessionPromptCacheSeed(opts cliproxyexecutor.Options, payload []byte) strin
 		"metadata.user_id.session_id",
 		"metadata.user_id",
 	} {
-		if key := strings.TrimSpace(gjson.GetBytes(payload, path).String()); key != "" {
+		if key := strings.TrimSpace(body.View(path).String()); key != "" {
 			return path + ":" + key
 		}
 	}
@@ -91,10 +103,18 @@ func sessionPromptCacheSeed(opts cliproxyexecutor.Options, payload []byte) strin
 // Codex has no such estimate — its key exists only to steer upstream cache
 // routing — so the looser identity is safe to use here and nowhere else.
 func codexSessionPromptCacheSeed(opts cliproxyexecutor.Options, payload []byte) string {
-	if seed := sessionPromptCacheSeed(opts, payload); seed != "" {
+	if seed := sessionPromptCacheMetadataSeed(opts); seed != "" {
 		return seed
 	}
-	return cliproxyauth.SessionKeyFromRequestBody(payload)
+	if len(payload) == 0 || !gjson.ValidBytes(payload) {
+		return ""
+	}
+	// Both lookups read the same body, so it is checked and walked once.
+	body := jsonview.ParseObject(payload)
+	if seed := sessionPromptCacheBodySeed(body); seed != "" {
+		return seed
+	}
+	return cliproxyauth.SessionKeyFromParsedBody(body)
 }
 
 func metadataText(metadata map[string]any, key string) string {

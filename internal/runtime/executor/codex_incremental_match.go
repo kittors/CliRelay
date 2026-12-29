@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"hash"
+	"hash/maphash"
 	"sort"
 	"strings"
 	"unsafe"
@@ -39,8 +40,9 @@ import (
 // tool calls are left out on both sides, which is also what makes the increment
 // keep the reasoning a Chat client could not send back.
 
-// codexIncrementalDigest identifies bytes the matcher compares. 128 bits of
-// SHA-256 are far beyond what adjacent turns of one conversation can collide on.
+// codexIncrementalDigest identifies bytes the matcher compares: 128 bits, far
+// beyond what adjacent turns of one conversation can collide on. Input items
+// have their own (codexIncrementalItemDigest); the rest are of SHA-256.
 type codexIncrementalDigest [16]byte
 
 func codexIncrementalDigestOf(raw string) codexIncrementalDigest {
@@ -51,6 +53,25 @@ func codexIncrementalDigestOfBytes(raw []byte) codexIncrementalDigest {
 	sum := sha256.Sum256(raw)
 	var digest codexIncrementalDigest
 	copy(digest[:], sum[:16])
+	return digest
+}
+
+// codexIncrementalItemSeeds are the seeds of the item digests, new in every
+// process: a digest is only ever compared with one made by the same process.
+var codexIncrementalItemSeeds = [2]maphash.Seed{maphash.MakeSeed(), maphash.MakeSeed()}
+
+// codexIncrementalItemDigest is the digest of an input item, which is compared
+// with the item at the same place in the turn before and with nothing else.
+//
+// Every turn hashes the whole history again, tens of megabytes of screenshots
+// in the largest conversations, and a server CPU without SHA instructions gets
+// through less than half a gigabyte of SHA-256 a second. Two seeded 64-bit
+// hashes make a digest of the same length many times faster; what they lack,
+// resistance to someone who knows the seeds, protects nothing here.
+func codexIncrementalItemDigest(raw []byte) codexIncrementalDigest {
+	var digest codexIncrementalDigest
+	binary.LittleEndian.PutUint64(digest[:8], maphash.Bytes(codexIncrementalItemSeeds[0], raw))
+	binary.LittleEndian.PutUint64(digest[8:], maphash.Bytes(codexIncrementalItemSeeds[1], raw))
 	return digest
 }
 
@@ -190,7 +211,7 @@ func parseCodexIncrementalRequest(body []byte) (*codexIncrementalRequest, string
 			offsetsKnown = false
 			return false
 		}
-		req.items = append(req.items, codexIncrementalInputItem{start: itemStart, end: itemEnd, digest: codexIncrementalDigestOfBytes(body[itemStart:itemEnd])})
+		req.items = append(req.items, codexIncrementalInputItem{start: itemStart, end: itemEnd, digest: codexIncrementalItemDigest(body[itemStart:itemEnd])})
 		return true
 	})
 	if !offsetsKnown {

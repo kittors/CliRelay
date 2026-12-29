@@ -173,7 +173,7 @@ const (
 
 // readRequestModel 读出请求的模型，取法与模型门控一致：Gemini 原生接口
 // （/v1beta/models/{model}:{method}）在路径里，其余在请求体的 model 字段。
-// 请求体按流解码，不把落盘的大请求体整个读进内存。
+// 请求体只取 model 一个字段，不把落盘的大请求体整个读进内存。
 func readRequestModel(c *gin.Context) (string, requestModelSource, error) {
 	if action := c.Param("action"); action != "" {
 		model, _, _ := strings.Cut(strings.TrimPrefix(action, "/"), ":")
@@ -184,7 +184,7 @@ func readRequestModel(c *gin.Context) (string, requestModelSource, error) {
 	var body struct {
 		Model string `json:"model"`
 	}
-	if err := bodyutil.DecodeJSONRequestBody(c, bodyutil.ModelRequestBodyLimit(), &body); err != nil {
+	if err := bodyutil.DecodeJSONRequestMembers(c, bodyutil.ModelRequestBodyLimit(), &body, "model"); err != nil {
 		return "", requestModelInBody, err
 	}
 	return strings.TrimSpace(body.Model), requestModelInBody, nil

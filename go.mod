@@ -144,3 +144,7 @@ require (
 )
 
 replace clirelay.local/updater => ./updater
+
+// gjson v1.18.0 with the string scans vectorized, nothing else changed. See
+// third_party/gjson/README.CliRelay.md.
+replace github.com/tidwall/gjson => ./third_party/gjson
