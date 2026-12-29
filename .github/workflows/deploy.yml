@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
+      # The documentation site: docs-site.yml publishes it from main.
+      - 'website/**'
       # Operator-installed cluster tooling (Patroni, etcd, backups). No
       # workflow ships it, so editing it must not cycle the app slots.
       - 'deploy/cluster/**'
