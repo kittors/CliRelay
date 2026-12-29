@@ -89,7 +89,7 @@ func queryStatsFromDetails(params LogQueryParams) (LogStats, error) {
 			COUNT(*),
 			COALESCE(SUM(CASE WHEN failed = 0 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(total_tokens), 0),
-			COALESCE(SUM(cost), 0),
+			COALESCE(SUM(` + params.costExpr() + `), 0),
 			COALESCE(SUM(cached_tokens), 0),` + requestLogCacheSumsSQL + `
 		FROM request_logs` + where
 	if err := db.QueryRow(query, args...).Scan(append([]any{

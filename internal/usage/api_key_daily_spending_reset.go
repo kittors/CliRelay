@@ -245,7 +245,7 @@ func QueryRawTodayCostsByKeysForTenant(tenantID string, keys []APIKeyRow) (map[s
 	dayKey := localDayKeyAt(time.Now())
 	var b strings.Builder
 	args := make([]interface{}, 0, 3+len(ids))
-	b.WriteString(`SELECT api_key_id, COALESCE(SUM(cost_total), 0)
+	b.WriteString(`SELECT api_key_id, COALESCE(SUM(` + rollupBilledCostSQL + `), 0)
 		FROM usage_rollup_buckets
 		WHERE tenant_id = ? AND bucket_kind = ? AND bucket_start = ? AND api_key_id IN (`)
 	args = append(args, tenantID, rollupBucketDay, dayKey)

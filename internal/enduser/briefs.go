@@ -35,6 +35,25 @@ func (s *Service) ListUserBriefs(ctx context.Context, tenantID string) ([]UserBr
 	return out, rows.Err()
 }
 
+// ListKeyIDs lists the ids of the keys an account has. Like ListUserBriefs it
+// checks no permission of its own.
+func (s *Service) ListKeyIDs(ctx context.Context, tenantID, endUserID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM api_keys WHERE tenant_id = ? AND end_user_id = ? AND key NOT LIKE 'sk-deleted-%'`, tenantID, endUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // CountUsersByProfile returns how many portal accounts of a tenant are bound to
 // each permission profile; "" counts the ones bound to none.
 func (s *Service) CountUsersByProfile(ctx context.Context, tenantID string) (map[string]int, error) {

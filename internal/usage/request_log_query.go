@@ -53,7 +53,7 @@ func QueryLogs(params LogQueryParams) (LogQueryResult, error) {
 	offset := (params.Page - 1) * params.Size
 	querySQL := "SELECT id, timestamp, api_key, api_key_id, api_key_name, model, thinking_level, upstream_model, upstream_response_model, vision_fallback_model, source, channel_name, auth_index, auth_subject_id, " +
 		"failed, streaming, latency_ms, first_token_ms, input_tokens, output_tokens, reasoning_tokens, cached_tokens, total_tokens, " +
-		"cost, cache_read_tokens, cache_write_tokens, prompt_tokens, session_id, guard_kind, client_name, client_version, user_agent, " +
+		params.costExpr() + ", billing_rate, cache_read_tokens, cache_write_tokens, prompt_tokens, session_id, guard_kind, client_name, client_version, user_agent, " +
 		"(CASE WHEN EXISTS (SELECT 1 FROM request_log_content content WHERE content.tenant_id = request_logs.tenant_id AND content.log_id = request_logs.id) " +
 		"OR length(input_content) > 0 OR length(output_content) > 0 THEN 1 ELSE 0 END) as has_content " +
 		"FROM request_logs" + where +
@@ -73,11 +73,12 @@ func QueryLogs(params LogQueryParams) (LogQueryResult, error) {
 		var ts storedTime
 		var failedInt, streamingInt, hasContentInt int
 		var cacheRead, cacheWrite, promptTokens sql.NullInt64
+		var rate float64
 		if err := rows.Scan(
 			&row.ID, &ts, &row.APIKey, &row.APIKeyID, &row.APIKeyName, &row.Model, &row.ThinkingLevel, &row.UpstreamModel, &row.UpstreamResponseModel, &row.VisionFallbackModel, &row.Source, &row.ChannelName,
 			&row.AuthIndex, &row.AuthSubjectID, &failedInt, &streamingInt, &row.LatencyMs, &row.FirstTokenMs,
 			&row.InputTokens, &row.OutputTokens, &row.ReasoningTokens,
-			&row.CachedTokens, &row.TotalTokens, &row.Cost,
+			&row.CachedTokens, &row.TotalTokens, &row.Cost, &rate,
 			&cacheRead, &cacheWrite, &promptTokens, &row.SessionID, &row.GuardKind,
 			&row.ClientName, &row.ClientVersion, &row.UserAgent, &hasContentInt,
 		); err != nil {
@@ -86,6 +87,9 @@ func QueryLogs(params LogQueryParams) (LogQueryResult, error) {
 		}
 		if ts.Valid {
 			row.Timestamp = ts.Time
+		}
+		if !params.Billed && rate != 1 {
+			row.BillingRate = &rate
 		}
 		row.Failed = failedInt != 0
 		row.Streaming = streamingInt != 0

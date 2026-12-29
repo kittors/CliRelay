@@ -28,6 +28,9 @@ var (
 	ErrVersionConflict    = errors.New("version conflict")
 	ErrProtectedResource  = errors.New("protected resource")
 	ErrValidation         = errors.New("validation failed")
+	// ErrUsernameTaken: usernames are unique across tenants, because the sign-in
+	// page asks for no tenant.
+	ErrUsernameTaken = errors.New("username is already taken")
 )
 
 const dummyPasswordHash = "$2a$10$7EqJtq98hPqEX7fNZaFWoO5fKvR2qv4V5BfQWqHkVq3VP7N5x5V7e"
@@ -191,7 +194,7 @@ func (s *Service) Bootstrap(ctx context.Context, initialPassword string) error {
 			return fmt.Errorf("identity: seed admin: %w", err)
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE users SET display_name = 'Super Administrator', updated_at = now() WHERE id = ?`, SystemUserID); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE users SET display_name = 'Super Administrator', updated_at = now() WHERE id = ? AND display_name = 'Administrator'`, SystemUserID); err != nil {
 		return fmt.Errorf("identity: update admin display name: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO user_roles (user_id, role_id) VALUES (?, ?) ON CONFLICT DO NOTHING`, SystemUserID, SystemRoleID); err != nil {
@@ -351,6 +354,7 @@ func (s *Service) loadPrincipal(ctx context.Context, userID, sessionID string, e
 		return Principal{}, err
 	}
 	principal.PermissionVersion = PermissionVersion
+	principal.AccountProfiles = true
 	return principal, nil
 }
 
@@ -454,7 +458,7 @@ func (s *Service) CreateTenant(ctx context.Context, actor Principal, input Creat
 		return tenant, admin, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO users (id, tenant_id, username, username_normalized, display_name, password_hash, must_change_password, created_by) VALUES (?, ?, ?, ?, ?, ?, true, ?)`, userID, tenantID, strings.TrimSpace(input.AdminUsername), adminUsername, adminDisplayName, passwordHash, actor.User.ID); err != nil {
-		return tenant, admin, err
+		return tenant, admin, usernameConflict(err)
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO user_roles (user_id, role_id, created_by) VALUES (?, ?, ?)`, userID, roleID, actor.User.ID); err != nil {
 		return tenant, admin, err
@@ -618,7 +622,7 @@ func (s *Service) CreateUser(ctx context.Context, actor Principal, tenantID, use
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err = tx.ExecContext(ctx, `INSERT INTO users (id, tenant_id, username, username_normalized, display_name, password_hash, must_change_password, created_by) VALUES (?, ?, ?, ?, ?, ?, true, ?)`, userID, tenantID, strings.TrimSpace(username), normalizedUsername, displayName, hash, actor.User.ID); err != nil {
-		return User{}, "", err
+		return User{}, "", usernameConflict(err)
 	}
 	if err = ensureRolesDelegable(ctx, tx, actor, tenantID, roleIDs); err != nil {
 		return User{}, "", err

@@ -38,9 +38,11 @@ const zhSidebar = sidebar("/", [
       ["admin/portal-users", "建门户用户并发给对方"],
       ["admin/quota-templates", "额度模板"],
       ["admin/portal-settings", "门户设置"],
+      ["admin/announcements", "公告"],
       ["admin/upstreams", "接入上游"],
       ["admin/routing", "渠道分组与调度"],
       ["admin/observe", "监控、日志与告警"],
+      ["admin/tenants", "租户：建好并交给对方"],
     ],
   ],
   [
@@ -97,9 +99,11 @@ const enSidebar = sidebar("/en/", [
       ["admin/portal-users", "Add a portal user"],
       ["admin/quota-templates", "Quota templates"],
       ["admin/portal-settings", "Portal settings"],
+      ["admin/announcements", "Announcements"],
       ["admin/upstreams", "Connect upstreams"],
       ["admin/routing", "Channel groups and scheduling"],
       ["admin/observe", "Monitoring, logs and alerts"],
+      ["admin/tenants", "Tenants: create and hand over"],
     ],
   ],
   [

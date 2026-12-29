@@ -3,7 +3,12 @@
 // A tenant sets one switch per feature for everyone. Where the users of a
 // permission profile should differ, the profile makes an exception: it already
 // carries what they may call and how much, and it is where the panel edits the
-// exceptions.
+// exceptions. A single portal account can differ from its profile, and a single
+// API key from the account it belongs to. The closest one that says anything
+// about a feature decides: the key, the account, the profile, the tenant.
+//
+// A key's own switches apply to whoever looks the key itself up. Its owner's
+// portal follows the owner.
 //
 // A user's own sensitive words are not listed here: they have a permission of
 // their own, per account, that the gateway checks on every request (package
@@ -12,6 +17,7 @@ package portalaccess
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -22,6 +28,15 @@ const SettingKey = "portal-access"
 type Feature string
 
 const (
+	// TodayUsage is what was used today: requests, tokens and money.
+	TodayUsage Feature = "today-usage"
+	// RequestsLeft is how many requests and tokens are left of the limits on them.
+	RequestsLeft Feature = "requests-left"
+	// Balance is how much money is left of the budgets.
+	Balance Feature = "balance"
+	// RequestCosts is what requests cost: in the charts, by model, and in the
+	// request log.
+	RequestCosts Feature = "request-costs"
 	// QuotaResets is the news of Codex quota handed out ahead of schedule
 	// (package quotareset).
 	QuotaResets Feature = "quota-resets"
@@ -36,6 +51,13 @@ const (
 	// ManageKeys is creating, changing, rotating and deleting one's own API keys.
 	// Without it a user still sees and copies them.
 	ManageKeys Feature = "manage-keys"
+	// KeyLimits is deciding what one's own keys may use of the account: their
+	// limits and their rules per model. Without it only the administrator sets
+	// them; the keys are still the user's to create, rename and delete.
+	KeyLimits Feature = "key-limits"
+	// KeyTemplates is keeping such limits as templates that several of one's own
+	// keys follow (enduser.KeyTemplate).
+	KeyTemplates Feature = "key-templates"
 	// PrivacyMasking is the records of what was masked in one's own requests.
 	PrivacyMasking Feature = "privacy-masking"
 	// Billing is buying a plan. The tenant also has to offer one.
@@ -43,15 +65,23 @@ const (
 )
 
 // builtin is what applies until a tenant decides. What a user does with their
-// own keys, requests and orders starts on. What tells them about the tenant's
-// upstreams and accounts starts off, and so does the news from outside, because
-// it makes the server read somebody else's page.
+// own keys, requests and orders starts on, and so do their own figures. What
+// tells them about the tenant's upstreams and accounts starts off, and so does
+// the news from outside, because it makes the server read somebody else's page.
+// Templates start off as well: they are for users with many keys, and one page
+// more for everybody else.
 var builtin = map[Feature]bool{
+	TodayUsage:     true,
+	RequestsLeft:   true,
+	Balance:        true,
+	RequestCosts:   true,
 	ServiceStatus:  false,
 	AccountPools:   false,
 	ResetPeriods:   false,
 	QuotaResets:    false,
 	ManageKeys:     true,
+	KeyLimits:      true,
+	KeyTemplates:   false,
 	PrivacyMasking: true,
 	Billing:        true,
 }
@@ -63,12 +93,41 @@ var builtin = map[Feature]bool{
 var requires = map[Feature]Feature{
 	AccountPools: ServiceStatus,
 	ResetPeriods: AccountPools,
+	KeyLimits:    ManageKeys,
+	KeyTemplates: KeyLimits,
 }
 
 // Features lists every feature in the order the panel shows them.
 func Features() []Feature {
-	return []Feature{ServiceStatus, AccountPools, ResetPeriods, QuotaResets, ManageKeys, PrivacyMasking, Billing}
+	return append(KeyFeatures(), ManageKeys, KeyLimits, KeyTemplates, PrivacyMasking, Billing)
 }
+
+// KeyFeatures lists the ones the lookup of a single API key shows; the others
+// need the account's own session.
+func KeyFeatures() []Feature {
+	return []Feature{TodayUsage, RequestsLeft, Balance, RequestCosts, ServiceStatus, AccountPools, ResetPeriods, QuotaResets}
+}
+
+// Scope is who is asking. The empty scope is everyone the tenant has made no
+// exception for.
+type Scope struct {
+	// KeyID is the API key somebody looks up, empty in the portal.
+	KeyID string
+	// AccountID is the portal account, or the one that owns the key.
+	AccountID string
+	// ProfileID is the permission profile of that account, or of a key without one.
+	ProfileID string
+}
+
+// Source says which setting decides.
+type Source string
+
+const (
+	FromTenant  Source = "tenant"
+	FromProfile Source = "profile"
+	FromAccount Source = "account"
+	FromKey     Source = "key"
+)
 
 // Requires returns the feature that has to be on for this one, or "".
 func Requires(feature Feature) Feature { return requires[feature] }
@@ -79,6 +138,10 @@ type Settings struct {
 	// Profiles holds the exceptions by permission profile id. A feature a profile
 	// does not mention follows the default.
 	Profiles map[string]map[Feature]bool `json:"profiles,omitempty"`
+	// Accounts and Keys hold the ones made for a single portal account, by its id,
+	// and for a single API key, by its id.
+	Accounts map[string]map[Feature]bool `json:"accounts,omitempty"`
+	Keys     map[string]map[Feature]bool `json:"keys,omitempty"`
 }
 
 // Merged takes over the two switches that used to publish the service status,
@@ -104,45 +167,60 @@ func (s Settings) Merged(published, pools bool) Settings {
 }
 
 func (s Settings) clone() Settings {
-	next := Settings{Default: map[Feature]bool{}, Profiles: map[string]map[Feature]bool{}}
-	for feature, on := range s.Default {
-		next.Default[feature] = on
+	next := Settings{
+		Default:  map[Feature]bool{},
+		Profiles: cloneExceptions(s.Profiles),
+		Accounts: cloneExceptions(s.Accounts),
+		Keys:     cloneExceptions(s.Keys),
 	}
-	for profileID, features := range s.Profiles {
-		own := map[Feature]bool{}
-		for feature, on := range features {
-			own[feature] = on
-		}
-		next.Profiles[profileID] = own
-	}
+	maps.Copy(next.Default, s.Default)
 	return next
 }
 
-// On is the feature's own switch for a user bound to profileID ("" for none),
-// and whether the profile makes an exception of it.
-func (s Settings) On(profileID string, feature Feature) (on, exception bool) {
-	if profileID != "" {
-		if on, ok := s.Profiles[profileID][feature]; ok {
-			return on, true
+func cloneExceptions(from map[string]map[Feature]bool) map[string]map[Feature]bool {
+	out := make(map[string]map[Feature]bool, len(from))
+	for id, features := range from {
+		own := make(map[Feature]bool, len(features))
+		maps.Copy(own, features)
+		out[id] = own
+	}
+	return out
+}
+
+// On is the feature's own switch for scope, and which setting it comes from.
+func (s Settings) On(scope Scope, feature Feature) (bool, Source) {
+	for _, level := range []struct {
+		id     string
+		by     map[string]map[Feature]bool
+		source Source
+	}{
+		{scope.KeyID, s.Keys, FromKey},
+		{scope.AccountID, s.Accounts, FromAccount},
+		{scope.ProfileID, s.Profiles, FromProfile},
+	} {
+		if level.id == "" {
+			continue
+		}
+		if on, ok := level.by[level.id][feature]; ok {
+			return on, level.source
 		}
 	}
 	if on, ok := s.Default[feature]; ok {
-		return on, false
+		return on, FromTenant
 	}
-	return builtin[feature], false
+	return builtin[feature], FromTenant
 }
 
-// Allowed reports whether a user bound to profileID ("" for none) gets feature.
-func (s Settings) Allowed(profileID string, feature Feature) bool {
-	on, _ := s.On(profileID, feature)
-	return on && s.BlockedBy(profileID, feature) == ""
+// Allowed reports whether scope gets feature.
+func (s Settings) Allowed(scope Scope, feature Feature) bool {
+	on, _ := s.On(scope, feature)
+	return on && s.BlockedBy(scope, feature) == ""
 }
 
-// BlockedBy names the feature that keeps this one from the user by being off
-// itself, or "" while nothing does.
-func (s Settings) BlockedBy(profileID string, feature Feature) Feature {
+// BlockedBy is the feature this one is a part of, when that one is off, or "".
+func (s Settings) BlockedBy(scope Scope, feature Feature) Feature {
 	for required := requires[feature]; required != ""; required = requires[required] {
-		if on, _ := s.On(profileID, required); !on {
+		if on, _ := s.On(scope, required); !on {
 			return required
 		}
 	}
@@ -150,22 +228,33 @@ func (s Settings) BlockedBy(profileID string, feature Feature) Feature {
 }
 
 // For is every feature's answer for one user.
-func (s Settings) For(profileID string) map[Feature]bool {
+func (s Settings) For(scope Scope) map[Feature]bool {
 	out := make(map[Feature]bool, len(builtin))
 	for _, feature := range Features() {
-		out[feature] = s.Allowed(profileID, feature)
+		out[feature] = s.Allowed(scope, feature)
 	}
 	return out
 }
 
 // AllowsAnyone reports whether at least one user could get feature. It does not
-// know which profiles are in use, so it can say yes for an unused one.
+// know which profiles, accounts and keys are in use, or who belongs to whom, so
+// it can say yes for an unused one.
 func (s Settings) AllowsAnyone(feature Feature) bool {
-	if s.Allowed("", feature) {
+	if s.Allowed(Scope{}, feature) {
 		return true
 	}
-	for profileID := range s.Profiles {
-		if s.Allowed(profileID, feature) {
+	for id := range s.Profiles {
+		if s.Allowed(Scope{ProfileID: id}, feature) {
+			return true
+		}
+	}
+	for id := range s.Accounts {
+		if s.Allowed(Scope{AccountID: id}, feature) {
+			return true
+		}
+	}
+	for id := range s.Keys {
+		if s.Allowed(Scope{KeyID: id}, feature) {
 			return true
 		}
 	}
@@ -182,10 +271,20 @@ func (s Settings) Exceptions(profileID string) map[Feature]bool {
 }
 
 // Change is a partial update: what it does not mention stays as it is. A null
-// for a profile's feature removes the exception, so the default applies again.
+// for a feature of a profile, an account or a key removes the exception, so what
+// is above it applies again.
 type Change struct {
 	Default  map[Feature]bool             `json:"default"`
 	Profiles map[string]map[Feature]*bool `json:"profiles"`
+	// Accounts and Keys are saved through the account and the key they are about,
+	// by whoever may edit those.
+	Accounts map[string]map[Feature]*bool `json:"-"`
+	Keys     map[string]map[Feature]*bool `json:"-"`
+}
+
+// Keep tells which ids still exist. A nil one keeps everything.
+type Keep struct {
+	Profile, Account, Key func(id string) bool
 }
 
 // SetExceptions makes the profile's exceptions exactly these.
@@ -210,9 +309,9 @@ func (e UnknownFeatureError) Error() string {
 	return fmt.Sprintf("unknown portal feature %q", string(e.Feature))
 }
 
-// Apply returns s with the change made. Exceptions of profiles that keep does
-// not know are dropped: a deleted profile's id could be used again.
-func (s Settings) Apply(change Change, keep func(profileID string) bool) (Settings, error) {
+// Apply returns s with the change made. Exceptions of what keep does not know are
+// dropped: a deleted profile's id could be used again.
+func (s Settings) Apply(change Change, keep Keep) (Settings, error) {
 	next := s.clone()
 	for feature, allowed := range change.Default {
 		if !slices.Contains(Features(), feature) {
@@ -220,28 +319,43 @@ func (s Settings) Apply(change Change, keep func(profileID string) bool) (Settin
 		}
 		next.Default[feature] = allowed
 	}
-	exceptions := func(profileID string) map[Feature]bool {
-		if next.Profiles[profileID] == nil {
-			next.Profiles[profileID] = map[Feature]bool{}
+	for _, level := range []struct {
+		stored  map[string]map[Feature]bool
+		change  map[string]map[Feature]*bool
+		offered []Feature
+		keep    func(string) bool
+	}{
+		{next.Profiles, change.Profiles, Features(), keep.Profile},
+		{next.Accounts, change.Accounts, Features(), keep.Account},
+		{next.Keys, change.Keys, KeyFeatures(), keep.Key},
+	} {
+		if err := applyExceptions(level.stored, level.change, level.offered); err != nil {
+			return Settings{}, err
 		}
-		return next.Profiles[profileID]
-	}
-	for profileID, features := range change.Profiles {
-		for feature, allowed := range features {
-			if !slices.Contains(Features(), feature) {
-				return Settings{}, UnknownFeatureError{feature}
+		for id, features := range level.stored {
+			if len(features) == 0 || id == "" || (level.keep != nil && !level.keep(id)) {
+				delete(level.stored, id)
 			}
-			if allowed == nil {
-				delete(exceptions(profileID), feature)
-			} else {
-				exceptions(profileID)[feature] = *allowed
-			}
-		}
-	}
-	for profileID, features := range next.Profiles {
-		if len(features) == 0 || profileID == "" || (keep != nil && !keep(profileID)) {
-			delete(next.Profiles, profileID)
 		}
 	}
 	return next, nil
+}
+
+func applyExceptions(stored map[string]map[Feature]bool, change map[string]map[Feature]*bool, offered []Feature) error {
+	for id, features := range change {
+		if stored[id] == nil {
+			stored[id] = map[Feature]bool{}
+		}
+		for feature, allowed := range features {
+			switch {
+			case !slices.Contains(offered, feature):
+				return UnknownFeatureError{feature}
+			case allowed == nil:
+				delete(stored[id], feature)
+			default:
+				stored[id][feature] = *allowed
+			}
+		}
+	}
+	return nil
 }

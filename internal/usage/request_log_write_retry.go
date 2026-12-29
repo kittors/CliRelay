@@ -182,10 +182,12 @@ func writeRequestLogWithRetryLeased(entry RequestLogEntry, budget time.Duration)
 
 // requestLogWritePlan is an entry with everything the write needs resolved.
 type requestLogWritePlan struct {
-	entry        RequestLogEntry
-	tenantID     string
-	endUserID    string
-	cost         float64
+	entry     RequestLogEntry
+	tenantID  string
+	endUserID string
+	cost      float64
+	// rate is what the request is billed at; budgets are charged cost*rate.
+	rate         float64
 	storeContent bool
 	// sessionID is the client session the request belongs to, read from its
 	// detail. It is stored on request_logs, whether or not the content row is
@@ -250,7 +252,7 @@ func planRequestLogWrite(db *sql.DB, entry RequestLogEntry, timeout time.Duratio
 	if tenantID == "" {
 		tenantID = identity.tenantID
 	}
-	plan := requestLogWritePlan{entry: entry, tenantID: normalizeTenantID(tenantID)}
+	plan := requestLogWritePlan{entry: entry, tenantID: normalizeTenantID(tenantID), rate: 1}
 	maskSharedAccountRow(&plan.entry, plan.tenantID)
 	if identity.found {
 		if plan.entry.APIKeyID == "" {
@@ -262,6 +264,9 @@ func planRequestLogWrite(db *sql.DB, entry RequestLogEntry, timeout time.Duratio
 			plan.entry.APIKeyName = identity.name
 		}
 		plan.endUserID = identity.endUserID
+		if plan.rate, err = lookupBillingRate(db, entry.APIKey, plan.entry.Model, timeout); err != nil {
+			return requestLogWritePlan{}, fmt.Errorf("resolve billing rate: %w", err)
+		}
 	}
 	// request_logs.api_key never holds a client secret: the row is tied to its
 	// key by api_key_id and keeps only a mask for display. Routes and internal
@@ -297,7 +302,7 @@ func writeRequestLogAttempt(entry RequestLogEntry, timeout time.Duration) (reque
 	if err != nil {
 		return requestLogWriteResult{}, err
 	}
-	result := requestLogWriteResult{endUserID: plan.endUserID, cost: plan.cost}
+	result := requestLogWriteResult{endUserID: plan.endUserID, cost: plan.cost * plan.rate}
 
 	// Shared projection lock before opening a DB tx so exclusive rebuilds never
 	// leave writers holding connections while waiting on the mutex (pool deadlock).
@@ -359,6 +364,7 @@ func (p requestLogWritePlan) rollupEvent() rollupEvent {
 		Tokens:        p.entry.Tokens,
 		Cache:         requestCacheTotals(p.entry.Tokens),
 		Cost:          p.cost,
+		Rate:          &p.rate,
 		At:            p.entry.Timestamp,
 	}
 }

@@ -1,13 +1,12 @@
 # Portal settings
 
-Portal & Users → Portal Settings decides what **every user** gets to see in the portal. Where some people should differ, change it in their [quota template](/en/admin/quota-templates#portal-features).
+Portal & Users → Portal Settings decides what **every user** gets to see in the portal. To treat a group, one person or one key differently, see [below](#only-for-some-people).
 
-<Shot name="portal-settings" alt="The Portal Settings page: notice and switches on the left, the portal as people see it on the right">
+<Shot name="portal-settings" alt="The Portal Settings page: switches on the left, the portal as people see it on the right">
 
-1. **Notice**: one sentence that appears at the top of everybody's portal.
-2. **Switches**: one per feature. They take effect as soon as you flip them; there is nothing to save.
-3. **What people see**: the picture changes with the switches. Dashed boxes are what they do not see now.
-4. **Addresses to share**: the icon copies them.
+1. **Switches**: one per feature. They take effect as soon as you flip them; there is nothing to save.
+2. **What people see**: the picture changes with the switches. Dashed boxes are what they do not see now.
+3. **Addresses to share**: the icon copies them.
 
 </Shot>
 
@@ -20,15 +19,20 @@ Portal & Users → Portal Settings decides what **every user** gets to see in th
 
 The older `/manage/apikey-lookup` and `/manage/apikey-usage` redirect here, so links you already sent keep working.
 
-## Notice
-
-Write a sentence and press Publish. It appears at the top of the portal and the key lookup page, folds to one line once somebody presses Got it, and opens again only when you change it. Take down removes it.
-
-For a typo, tick Small correction, and people who pressed Got it are not shown it again.
-
 ## What the portal has
 
 The switches are grouped by where people see them. A switch that needs another one stays folded away until you turn that one on.
+
+**Their own use and balance**
+
+| Feature | What people see | At first |
+| --- | --- | --- |
+| What they used today | Requests, tokens and money used today | on |
+| How many requests are left | What is left of the limits on requests and tokens, and when they refill | on |
+| How much money is left | What is left of the total budget and of the daily and monthly ones. When off, the tank shows no balance either | on |
+| What each request cost | Amounts in the charts, by model and in the request log. Prices on the models page stay visible | on |
+
+When one of these is off, the numbers never reach the person's browser; they are not merely hidden. All amounts people see are [after the billing rate](/en/admin/quota-templates#billing-rate). They never see the original price.
 
 **Usage page**
 
@@ -44,6 +48,8 @@ The switches are grouped by where people see them. A switch that needs another o
 | Feature | What people see | At first |
 | --- | --- | --- |
 | Manage their own keys | They create, change, rotate and delete their keys. When off, they can only look | on |
+| Set limits on their keys | They give each key limits and per-model rules, within the account's own. When off, they can only rename a key and the limits are yours to set. Needs Manage their own keys | on |
+| Key templates | They save a set of limits as a template that several keys share. Needs Set limits on their keys | off |
 
 **Pages of their own**
 
@@ -53,19 +59,31 @@ The switches are grouped by where people see them. A switch that needs another o
 | Privacy masking | What was masked in their own requests. Off only hides the record; masking goes on | on |
 | Top up and renew | They buy a plan themselves. While something is still missing, the row says what | on |
 
-## Why somebody does not see a feature
+## Only for some people
 
-Portal & Users → Portal Users, then <Icon name="more" /> → Portal features in that person's row. It says line by line what they get:
+| For | Go to |
+| --- | --- |
+| everybody on one template | Portal features in the [quota template](/en/admin/quota-templates#portal-features) |
+| one portal user | their row under Portal Users, <Icon name="more" /> → Portal settings |
+| one key | Portal Users → Manage API Keys, Portal settings of that key |
 
-<Shot name="portal-user-features" alt="The portal features of one user">
+When several are set, the narrowest one counts: **the key → the user → the quota template → this page**. Whatever is not set follows the level above, and keeps following it.
 
-1. **Which template they are on**: a template may have turned something off.
-2. **Why it is not shown**: anything that differs has its reason. Without a reason it follows this page.
-3. **The portal as they see it**: dashed boxes are not shown to them.
-4. **Where to change it**: the link takes you there.
+What you set for a key is for people who open `/manage/key` with it. People signed in to the portal see the settings of the user.
+
+<Shot name="portal-user-features" alt="The portal settings of one user: switches on the left, the portal as they see it on the right">
+
+1. **What the rest follows**: here, the quota template they are on.
+2. **Set here**: changed for this person only. Press the tag to follow along again.
+3. **Why it is like this**: where you did not set it here, it says what did.
+4. **The portal as they see it**: dashed boxes are not shown to them.
 
 </Shot>
 
+When somebody says a part of the portal is missing, look here as well: it shows what is off and what turned it off.
+
+To tell everybody something, write an [announcement](/en/admin/announcements).
+
 ## Who can change this page
 
-Whoever holds the tenant settings permissions. Among the ready-made roles that is the tenant administrator only. The exceptions in a quota template belong to whoever may edit templates, so the user operator can change those.
+Whoever holds the tenant settings permissions. Among the ready-made roles that is the tenant administrator only. What is set in a quota template belongs to whoever may edit templates, and what is set for one user or key to whoever may edit portal users. The user operator can do both.

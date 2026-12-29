@@ -57,12 +57,14 @@ Press <Icon name="more" /> at the end of the person's row. The usual things are 
 1. **Disable user**: they cannot sign in, and all their keys stop at once. You can enable them again at any time.
 2. **Reset account quota**: they used up this period and need it now. This clears what was used, and they can go on. Request logs do not change, and every reset is recorded with who did it.
 3. **Upstream freezes**: an upstream refused a request of theirs. Read the reason and release it here.
-4. **Portal features**: what they can and cannot see in the portal.
+4. **Portal settings**: what they see and can do in the portal. You can change it for this person only.
 5. **Reset password**: they forgot it. A new one is generated; the old one and every signed-in device stop working.
 
 </Shot>
 
 - **To give them more for good**, do not keep resetting. Give them another [quota template](/en/admin/quota-templates), or set a quota on the account.
+- **To add an amount once**, fill in Total in the Spending row of their account. It is added to what the template gives.
+- **To give a discount or charge more**, set a [billing rate](/en/admin/quota-templates#billing-rate) on their account, or on one of their keys if it is only for that key.
 - **Delete** cannot be undone, and their keys are disabled too. If you are not sure, disable them first.
 
 ## A key leaked
@@ -71,16 +73,18 @@ Press the key icon in their row, Manage API Keys, find the key and press Rotate 
 
 ## They say something is missing in the portal
 
-Portal features says, line by line, whether they get it and what decided it:
+Portal settings says, line by line, whether they get it and what decided it. You can change it right there, for this person only:
 
-<Shot name="portal-user-features" alt="The portal features of one user, with the portal as they see it">
+<Shot name="portal-user-features" alt="The portal settings of one user: switches on the left, the portal as they see it on the right">
 
-1. **Which template they are on**: look here first; a template may have turned something off.
-2. **Why it is not shown**: anything that differs from everybody else has its reason.
-3. **The portal as they see it**: dashed boxes are what they do not see now.
-4. **Where to change it**: for everybody in the [portal settings](/en/admin/portal-settings), for people on the same template in the [quota template](/en/admin/quota-templates).
+1. **What the rest follows**: here, the quota template they are on.
+2. **Set here**: changed for this person only. Press the tag to follow along again.
+3. **Why it is like this**: a template may have turned something off, and it says so.
+4. **The portal as they see it**: dashed boxes are what they do not see now.
 
 </Shot>
+
+For everybody, use the [portal settings](/en/admin/portal-settings); for people on the same template, the [quota template](/en/admin/quota-templates).
 
 ## What an upstream freeze is
 

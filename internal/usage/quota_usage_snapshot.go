@@ -148,9 +148,9 @@ func queryRawQuotaUsage(tenantID string, subject periodSubject, ids []string, wi
 		from = windows.keys.WeekFrom
 	}
 	dayQuery := `SELECT ` + column + `, model,
-		COALESCE(SUM(CASE WHEN bucket_start >= ? THEN cost_total ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN bucket_start >= ? THEN cost_total ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN bucket_start >= ? THEN cost_total ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN bucket_start >= ? THEN ` + rollupBilledCostSQL + ` ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN bucket_start >= ? THEN ` + rollupBilledCostSQL + ` ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN bucket_start >= ? THEN ` + rollupBilledCostSQL + ` ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN bucket_start >= ? THEN request_count ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN bucket_start >= ? THEN request_count ELSE 0 END), 0),
 		COALESCE(SUM(CASE WHEN bucket_start >= ? THEN request_count ELSE 0 END), 0),
@@ -190,7 +190,7 @@ func queryRawQuotaUsage(tenantID string, subject periodSubject, ids []string, wi
 		return nil, fmt.Errorf("%w: rows %s day usage: %v", ErrQuotaUsageUnavailable, subject, err)
 	}
 
-	lifetimeQuery := `SELECT ` + column + `, model, COALESCE(SUM(cost_total), 0), COALESCE(SUM(request_count), 0), COALESCE(SUM(total_tokens), 0)
+	lifetimeQuery := `SELECT ` + column + `, model, COALESCE(SUM(` + rollupBilledCostSQL + `), 0), COALESCE(SUM(request_count), 0), COALESCE(SUM(total_tokens), 0)
 		FROM usage_rollup_buckets
 		WHERE tenant_id = ? AND bucket_kind = ? AND ` + column + ` IN (` + placeholders(len(ids)) + `)
 		GROUP BY ` + column + `, model`
@@ -217,7 +217,7 @@ func queryRawQuotaUsage(tenantID string, subject periodSubject, ids []string, wi
 	}
 	if len(pairs) > 0 {
 		var b strings.Builder
-		b.WriteString(`SELECT ` + column + `, model, COALESCE(SUM(cost_total), 0), COALESCE(SUM(request_count), 0), COALESCE(SUM(total_tokens), 0)
+		b.WriteString(`SELECT ` + column + `, model, COALESCE(SUM(` + rollupBilledCostSQL + `), 0), COALESCE(SUM(request_count), 0), COALESCE(SUM(total_tokens), 0)
 			FROM usage_rollup_buckets WHERE tenant_id = ? AND bucket_kind = ? AND bucket_start < ? AND (`)
 		args := make([]any, 0, len(pairs)*2+3)
 		args = append(args, normalizeTenantID(tenantID), rollupBucketQuotaMinuteUTC, windows.keys.FiveHourTo)

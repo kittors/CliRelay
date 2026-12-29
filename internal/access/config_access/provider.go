@@ -162,7 +162,7 @@ func accessPolicyFor(row usage.APIKeyRow, account *usage.EndUserQuota) *accesspo
 	}
 	policy.Routes = row.AccessPolicy.ModelRoutes
 	policy.KeyLimits = quota.StandaloneKeyColumnLayout.MatrixFromColumns(quota.ColumnValues{
-		Period: period, LifetimeCost: row.SpendingLimit, DailyRequests: row.DailyLimit, TotalRequests: row.TotalQuota,
+		Period: period, LifetimeCost: row.TotalSpendingLimit(), DailyRequests: row.DailyLimit, TotalRequests: row.TotalQuota,
 	}, row.AccessPolicy.Limits)
 	return policy
 }
@@ -211,7 +211,7 @@ func keyConfigFromRowWithAccount(row usage.APIKeyRow, account *usage.EndUserQuot
 		tenantID: tenantID, apiKeyID: strings.TrimSpace(row.ID), apiKeyName: strings.TrimSpace(row.Name),
 		endUserID: strings.TrimSpace(row.EndUserID), allowedModels: row.AllowedModels,
 		allowedChannels: row.AllowedChannels, allowedChannelGroups: row.AllowedChannelGroups,
-		dailyLimit: row.DailyLimit, totalQuota: row.TotalQuota, spendingLimit: row.SpendingLimit,
+		dailyLimit: row.DailyLimit, totalQuota: row.TotalQuota, spendingLimit: row.TotalSpendingLimit(),
 		dailySpendingLimit: row.DailySpendingLimit, keyPeriodSpendingLimits: row.PeriodSpendingLimits,
 		concurrencyLimit: row.ConcurrencyLimit, rpmLimit: row.RPMLimit, tpmLimit: row.TPMLimit, systemPrompt: row.SystemPrompt,
 	}
@@ -224,7 +224,7 @@ func keyConfigFromRowWithAccount(row usage.APIKeyRow, account *usage.EndUserQuot
 		kc.allowedChannelGroups = account.AllowedChannelGroups
 		kc.dailyLimit = account.DailyLimit
 		kc.totalQuota = account.TotalQuota
-		kc.spendingLimit = account.SpendingLimit
+		kc.spendingLimit = account.TotalSpendingLimit()
 		kc.dailySpendingLimit = account.DailySpendingLimit
 		kc.accountPeriodSpendingLimits = account.PeriodSpendingLimits
 		kc.concurrencyLimit = account.ConcurrencyLimit

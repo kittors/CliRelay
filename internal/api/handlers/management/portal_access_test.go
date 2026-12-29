@@ -76,7 +76,7 @@ func TestPortalFeaturesFollowThePermissionProfile(t *testing.T) {
 	admin.GET("/portal-access", h.GetPortalAccess)
 	admin.PUT("/portal-access", h.PutPortalAccess)
 	admin.GET("/quota-resets", h.GetQuotaResets)
-	admin.PUT("/service-status", h.PutServiceStatusSettings)
+	admin.POST("/announcements", h.PostAnnouncement)
 	call := func(method, path, token, body string) (int, string) {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
@@ -156,9 +156,9 @@ func TestPortalFeaturesFollowThePermissionProfile(t *testing.T) {
 		want("periods for "+key, code, body, http.StatusOK, `"enabled":`+allowed)
 	}
 
-	// The status is Alice's, the notice is everybody's.
-	code, body = call(http.MethodPut, "/service-status", "", `{"notice":"tonight 23:00"}`)
-	want("post a notice", code, body, http.StatusOK)
+	// The status is Alice's, what the tenant announces is everybody's.
+	code, body = call(http.MethodPost, "/announcements", "", `{"body":"tonight 23:00","audience":"everyone"}`)
+	want("announce something", code, body, http.StatusCreated)
 	code, body = call(http.MethodPost, "/public/service-status", "cpt_alice-access", `{}`)
 	want("alice reads the status", code, body, http.StatusOK, `"enabled":true`, "tonight 23:00")
 	code, body = call(http.MethodPost, "/public/service-status", "cpt_bob-access", `{}`)

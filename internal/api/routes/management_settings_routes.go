@@ -55,6 +55,13 @@ func registerManagementSettingsRoutes(group *gin.RouterGroup, h *managementhandl
 	// What the tenant's portal users are shown, and which of them get what.
 	group.GET("/service-status", h.GetServiceStatusSettings)
 	group.PUT("/service-status", h.PutServiceStatusSettings)
+	// Announcements to the people who use the gateway.
+	group.GET("/announcements", h.GetAnnouncements)
+	group.GET("/announcements/audience", h.GetAnnouncementAudience)
+	group.POST("/announcements", h.PostAnnouncement)
+	group.PUT("/announcements/:id", h.PutAnnouncement)
+	group.POST("/announcements/:id/withdraw", h.PostAnnouncementWithdraw)
+	group.DELETE("/announcements/:id", h.DeleteAnnouncement)
 	group.GET("/quota-resets", h.GetQuotaResets)
 	group.GET("/portal-access", h.GetPortalAccess)
 	group.PUT("/portal-access", h.PutPortalAccess)

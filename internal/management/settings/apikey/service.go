@@ -75,6 +75,8 @@ type EntryPatch struct {
 	AllowedChannelGroups *[]string                        `json:"allowed-channel-groups"`
 	SystemPrompt         *string                          `json:"system-prompt"`
 	CreatedAt            *string                          `json:"created-at"`
+	// Pricing replaces the key's own billing rate, on owned keys too.
+	Pricing *quota.Pricing `json:"pricing"`
 	// end_user_id / is_default are intentionally not patchable here; ownership
 	// changes go through end-user owner-scoped APIs only.
 }
@@ -425,38 +427,6 @@ func (s *Service) ListEntriesWithDailySpending() ([]config.APIKeyEntry, error) {
 	return entries, nil
 }
 
-// attachDailySpendingRuntime fills daily-spending-used / daily-spending-remaining via batch queries.
-func (s *Service) attachDailySpendingRuntime(entries []config.APIKeyEntry, rows []usage.APIKeyRow) error {
-	if len(entries) == 0 || len(rows) == 0 {
-		return nil
-	}
-	ids := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if id := strings.TrimSpace(row.ID); id != "" {
-			ids = append(ids, id)
-		}
-	}
-	usedByID, err := usage.QueryPeriodSpendingByAPIKeyIDsForTenant(s.tenantID, ids)
-	if err != nil {
-		return err
-	}
-	counts, err := usage.ListDailySpendingResetEventCounts(s.tenantID, ids)
-	if err != nil {
-		return err
-	}
-	for i := range entries {
-		id := strings.TrimSpace(rows[i].ID)
-		used := usedByID[id]
-		entries[i].PeriodSpendingLimits.Day = entries[i].DailySpendingLimit
-		entries[i].DailySpendingUsed = used.Day
-		entries[i].LifetimeSpendingUsed = used.Lifetime
-		entries[i].PeriodSpending = quota.BuildPeriodSpending(entries[i].PeriodSpendingLimits, used)
-		entries[i].DailySpendingRemaining = usage.DailySpendingRemaining(entries[i].DailySpendingLimit, used.Day)
-		entries[i].DailySpendingResetCount = counts[id]
-	}
-	return nil
-}
-
 func (s *Service) ReplaceEntries(entries []config.APIKeyEntry) error {
 	rows := make([]usage.APIKeyRow, 0, len(entries))
 	for _, entry := range entries {
@@ -492,11 +462,34 @@ func (s *Service) ReplaceEntries(entries []config.APIKeyEntry) error {
 	return err
 }
 
+// PatchEntry updates one key. The billing rate lives in its own column and is
+// written after the other fields, so a rejected change leaves it alone.
 func (s *Service) PatchEntry(id *string, index *int, match *string, patch EntryPatch) error {
 	existing := s.resolvePatchTargetRow(id, index, match)
 	if existing == nil {
 		return ErrItemNotFound
 	}
+	if patch.Pricing == nil {
+		return s.patchEntryFields(existing, patch)
+	}
+	pricing, err := quota.NormalizePricing(*patch.Pricing)
+	if err != nil {
+		return err
+	}
+	patch.Pricing = nil
+	if patch != (EntryPatch{}) {
+		if err := s.patchEntryFields(existing, patch); err != nil {
+			return err
+		}
+	}
+	found, err := usage.SetAPIKeyPricingForTenant(context.Background(), s.tenantID, existing.ID, pricing)
+	if err == nil && !found {
+		return ErrItemNotFound
+	}
+	return err
+}
+
+func (s *Service) patchEntryFields(existing *usage.APIKeyRow, patch EntryPatch) error {
 	entry := *existing
 	owned := strings.TrimSpace(existing.EndUserID) != ""
 	if owned && (patch.PermissionProfileID != nil || patch.DailyLimit != nil || patch.TotalQuota != nil ||

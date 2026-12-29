@@ -62,9 +62,19 @@ type Due struct {
 
 // Mine is what the caller sent through the pool per day.
 type Mine struct {
-	Requests []int64   `json:"requests"`
-	Tokens   []int64   `json:"tokens"`
-	Cost     []float64 `json:"cost"`
+	Requests []int64 `json:"requests"`
+	Tokens   []int64 `json:"tokens"`
+	// Cost has a day per entry as well, or none at all when it is withheld.
+	Cost []float64 `json:"cost"`
+}
+
+// WithholdCosts leaves out what the caller's requests cost.
+func (a *Answer) WithholdCosts() {
+	for i := range a.Vendors {
+		if mine := a.Vendors[i].Mine; mine != nil {
+			mine.Cost = []float64{}
+		}
+	}
 }
 
 // Build sums the tenant's board up per family. now decides, in its own zone,

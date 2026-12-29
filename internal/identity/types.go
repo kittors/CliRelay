@@ -68,6 +68,9 @@ type Principal struct {
 	// runs against older backends, which do not send this field; there it falls
 	// back to the permissions that covered the same routes. See PermissionVersion.
 	PermissionVersion int `json:"permission_version"`
+	// AccountProfiles tells the panel, for the same reason, that accounts can be
+	// renamed: PATCH /v0/auth/profile, and names in PATCH /users/:id.
+	AccountProfiles bool `json:"account_profiles"`
 }
 
 // PermissionVersion is raised when routes move to a permission that did not

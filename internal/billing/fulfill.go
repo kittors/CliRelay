@@ -264,7 +264,12 @@ func addAPIKeyQuotaTx(ctx context.Context, tx *sql.Tx, tenantID, keyID string, d
 		nextAcctSpend := acctSpend
 		nextAcctTotal := acctTotal
 		acctPolicy, _ := quota.DecodeAccessPolicy(acctPolicyJSON)
-		if deltaUSD > 0 && acctSpend > 0 {
+		// The ceiling is the account's own total plus its profile's; either makes it finite.
+		profileTotal, err := profileSpendingLimitTx(ctx, tx, tenantID, ownerID)
+		if err != nil {
+			return err
+		}
+		if deltaUSD > 0 && acctSpend+profileTotal > 0 {
 			nextAcctSpend = math.Round((acctSpend+deltaUSD)*100) / 100
 			needUpdate = true
 		}
@@ -288,6 +293,32 @@ func addAPIKeyQuotaTx(ctx context.Context, tx *sql.Tx, tenantID, keyID string, d
 		}
 	}
 	return nil
+}
+
+const accountProfilePolicySQL = `
+	SELECT COALESCE(p.access_policy, '{}')
+	  FROM end_users u
+	  JOIN api_key_permission_profiles p ON p.tenant_id = u.tenant_id AND p.id = u.permission_profile_id
+	 WHERE u.tenant_id = ? AND u.id = ?`
+
+// profileSpendingLimitTx is the total spending limit the account's permission
+// profile gives it, on top of the account's own; 0 without a profile.
+func profileSpendingLimitTx(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, tenantID, userID string) (float64, error) {
+	var raw string
+	err := q.QueryRowContext(ctx, accountProfilePolicySQL, tenantID, userID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) || isMissingTableErr(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	policy, err := quota.DecodeAccessPolicy(raw)
+	if err != nil {
+		return 0, nil
+	}
+	return policy.Limits.Cost.Lifetime, nil
 }
 
 func applyProfileToEndUserTx(ctx context.Context, tx *sql.Tx, tenantID, userID, profileID string) error {

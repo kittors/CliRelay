@@ -562,7 +562,7 @@ func costForResolvedPricing(row ModelConfigRow, ok bool, tokens TokenStats) floa
 	)
 }
 
-// QueryTotalCostByKey returns the total accumulated cost for a given API key.
+// QueryTotalCostByKey returns the total billed amount for a given API key.
 // Reads lifetime usage rollup so detail retention cleanup cannot shrink lifetime limits.
 func QueryTotalCostByKey(apiKey string) (float64, error) {
 	apiKey = strings.TrimSpace(apiKey)
@@ -589,6 +589,7 @@ func QueryTotalCostByKey(apiKey string) (float64, error) {
 		TenantID:   tenantID,
 		BucketKind: rollupBucketLifetime,
 		APIKeyIDs:  []string{apiKeyID},
+		Billed:     true,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("usage: query total cost: %w", err)

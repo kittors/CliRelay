@@ -25,7 +25,7 @@ func (s publicUsageSubject) known() bool {
 }
 
 func (s publicUsageSubject) logQueryParams(days int) usage.LogQueryParams {
-	params := usage.LogQueryParams{TenantID: s.TenantID, Days: days}
+	params := usage.LogQueryParams{TenantID: s.TenantID, Days: days, Billed: true}
 	if strings.TrimSpace(s.EndUserID) != "" {
 		params.EndUserID = s.EndUserID
 	} else if strings.TrimSpace(s.APIKey) != "" {

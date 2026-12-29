@@ -61,6 +61,7 @@ func QueryPublicChartData(apiKey string, days int) (PublicChartData, error) {
 	return queryPublicChartData(LogQueryParams{
 		TenantID: ResolveAPIKeyTenant(apiKey),
 		APIKeys:  ExpandPublicLookupAPIKeys(apiKey),
+		Billed:   true,
 	}, days)
 }
 
@@ -68,6 +69,7 @@ func QueryPublicChartDataForEndUser(tenantID, endUserID string, days int) (Publi
 	return queryPublicChartData(LogQueryParams{
 		TenantID:  tenantID,
 		EndUserID: endUserID,
+		Billed:    true,
 	}, days)
 }
 
@@ -145,6 +147,7 @@ func queryPublicChartData(params LogQueryParams, days int) (PublicChartData, err
 		BucketFrom: statsStartDay,
 		APIKeyIDs:  filter.APIKeyIDs,
 		EndUserID:  filter.EndUserID,
+		Billed:     filter.Billed,
 	})
 	if err != nil {
 		return PublicChartData{}, err

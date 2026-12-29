@@ -136,6 +136,6 @@ func keyQuotaMatrix(row usage.APIKeyRow) quota.Matrix {
 		return quota.OwnedKeyColumnLayout.MatrixFromColumns(quota.ColumnValues{Period: period}, row.AccessPolicy.Limits)
 	}
 	return quota.StandaloneKeyColumnLayout.MatrixFromColumns(quota.ColumnValues{
-		Period: period, LifetimeCost: row.SpendingLimit, DailyRequests: row.DailyLimit, TotalRequests: row.TotalQuota,
+		Period: period, LifetimeCost: row.TotalSpendingLimit(), DailyRequests: row.DailyLimit, TotalRequests: row.TotalQuota,
 	}, row.AccessPolicy.Limits)
 }

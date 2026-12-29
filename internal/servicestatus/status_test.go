@@ -1,8 +1,6 @@
 package servicestatus
 
 import (
-	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -174,65 +172,5 @@ func TestBuildAddsPoolsAcrossProvidersOfOneFamily(t *testing.T) {
 	}
 	if len(v.Pools) != 1 || v.Pools[0].RemainingPercent != 40 || v.Pools[0].WindowSeconds != 18000 {
 		t.Fatalf("pools = %+v, want one five-hour pool at the mean of 80, 40 and 0", v.Pools)
-	}
-}
-
-func TestSettingsApply(t *testing.T) {
-	// What the row said about publishing the status is still read from it, so a
-	// save has to keep it (portalaccess.Settings.Merged).
-	text := "  tonight 23:00  "
-	s, err := Settings{Enabled: true, ShowPools: true}.Apply(Change{Notice: &text}, testNow)
-	if err != nil || !s.Enabled || !s.ShowPools || s.Notice != "tonight 23:00" || s.NoticeAt == nil {
-		t.Fatalf("%+v %v", s, err)
-	}
-	// Saving the same words again keeps the notice's own time.
-	at := *s.NoticeAt
-	s, _ = s.Apply(Change{Notice: &text}, testNow.Add(time.Hour))
-	if !s.NoticeAt.Equal(at) {
-		t.Fatalf("%+v, want the notice left alone", s)
-	}
-	none := " "
-	if s, _ = s.Apply(Change{Notice: &none}, testNow); s.Notice != "" || s.NoticeAt != nil {
-		t.Fatalf("%+v, want the notice gone", s)
-	}
-	long := strings.Repeat("长", MaxNoticeRunes+1)
-	if _, err = s.Apply(Change{Notice: &long}, testNow); !errors.Is(err, ErrNoticeTooLong) {
-		t.Fatalf("err = %v, want ErrNoticeTooLong", err)
-	}
-}
-
-func TestNoticeEditsNeitherOverwriteNorRepeat(t *testing.T) {
-	first, second, typo, none := "maintenance tonite", "new model tomorrow", "maintenance tonight", ""
-	later := testNow.Add(time.Hour)
-	s, err := Settings{}.Apply(Change{Notice: &first, NoticeBase: &none}, testNow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	at := *s.NoticeAt
-
-	// Somebody who still sees an empty field does not replace what is up now.
-	if _, err = s.Apply(Change{Notice: &second, NoticeBase: &none}, later); !errors.Is(err, ErrNoticeChanged) {
-		t.Fatalf("err = %v, want ErrNoticeChanged", err)
-	}
-	// Two people writing the same is no conflict, and neither is an older panel
-	// that does not say what it started from.
-	if same, err := s.Apply(Change{Notice: &first, NoticeBase: &none}, later); err != nil || !same.NoticeAt.Equal(at) {
-		t.Fatalf("%+v %v, want the notice left alone", same, err)
-	}
-	if other, err := s.Apply(Change{Notice: &second}, later); err != nil || other.Notice != second || !other.NoticeAt.Equal(later.UTC().Truncate(time.Second)) {
-		t.Fatalf("%+v %v, want a new notice", other, err)
-	}
-
-	quiet, err := s.Apply(Change{Notice: &typo, NoticeBase: &first, NoticeQuiet: true}, later)
-	if err != nil || quiet.Notice != typo || !quiet.NoticeAt.Equal(at) {
-		t.Fatalf("%+v %v, want the correction under the old time", quiet, err)
-	}
-	// Nothing was up, so there is nobody to spare: it is a new notice.
-	gone, _ := quiet.Apply(Change{Notice: &none, NoticeQuiet: true}, later)
-	if gone.Notice != "" || gone.NoticeAt != nil {
-		t.Fatalf("%+v, want the notice gone", gone)
-	}
-	if again, err := gone.Apply(Change{Notice: &typo, NoticeQuiet: true}, later); err != nil || !again.NoticeAt.After(at) {
-		t.Fatalf("%+v %v, want a new time", again, err)
 	}
 }

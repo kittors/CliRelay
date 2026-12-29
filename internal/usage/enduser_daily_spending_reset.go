@@ -112,7 +112,7 @@ func QueryTodayEffectiveCostsByEndUsersForTenant(tenantID string, endUserIDs []s
 		queryArgs = append(queryArgs, id)
 	}
 	rows, err := db.Query(`
-		SELECT end_user_id, COALESCE(SUM(cost_total), 0)
+		SELECT end_user_id, COALESCE(SUM(`+rollupBilledCostSQL+`), 0)
 		FROM usage_rollup_buckets
 		WHERE tenant_id = ? AND bucket_kind = ? AND bucket_start = ?
 		  AND end_user_id IN (`+strings.Join(ph, ",")+`)

@@ -19,6 +19,7 @@ func registerIdentityAuthRoutes(engine *gin.Engine, h *managementhandlers.Handle
 	auth.POST("/logout", h.PostLogout)
 	auth.GET("/me", h.GetMe)
 	auth.PUT("/password", h.PutPassword)
+	auth.PATCH("/profile", h.PatchOwnProfile)
 
 	portal := engine.Group("/v0/portal")
 	portal.Use(middlewares...)
@@ -40,6 +41,10 @@ func registerIdentityAuthRoutes(engine *gin.Engine, h *managementhandlers.Handle
 	portal.POST("/api-keys/:id/rotate", h.PostPortalAPIKeyRotate)
 	portal.POST("/api-keys/:id/period-spending/reset", h.PostPortalAPIKeyPeriodSpendingReset)
 	portal.DELETE("/api-keys/:id", h.DeletePortalAPIKey)
+	portal.GET("/key-templates", h.GetPortalKeyTemplates)
+	portal.POST("/key-templates", h.PostPortalKeyTemplate)
+	portal.PUT("/key-templates/:id", h.PutPortalKeyTemplate)
+	portal.DELETE("/key-templates/:id", h.DeletePortalKeyTemplate)
 	// The signed-in user's own sensitive words, while the tenant allows them.
 	portal.GET("/word-policy", h.GetPortalWordPolicy)
 	portal.PUT("/word-policy", h.PutPortalWordPolicy)
@@ -64,6 +69,10 @@ func registerManagementIdentityRoutes(group *gin.RouterGroup, h *managementhandl
 	group.POST("/tenants", h.PostTenant)
 	group.PATCH("/tenants/:id", h.PatchTenant)
 	group.DELETE("/tenants/:id", h.DeleteTenant)
+	// The administrators of a tenant, from the platform's tenant list: who they
+	// are signed in as and with what, without switching into the tenant.
+	group.PATCH("/tenants/:id/admins/:user_id", h.PatchTenantAdmin)
+	group.POST("/tenants/:id/admins/:user_id/password", h.PostTenantAdminPassword)
 
 	group.GET("/users", h.GetUsers)
 	group.POST("/users", h.PostUser)
@@ -84,6 +93,7 @@ func registerManagementIdentityRoutes(group *gin.RouterGroup, h *managementhandl
 	group.PATCH("/end-users/:id", h.PatchEndUser)
 	group.DELETE("/end-users/:id", h.DeleteEndUser)
 	group.GET("/end-users/:id/portal-access", h.GetEndUserPortalAccess)
+	group.PUT("/end-users/:id/portal-access", h.PutEndUserPortalAccess)
 	group.POST("/end-users/:id/reset-password", h.PostEndUserResetPassword)
 	group.POST("/end-users/:id/daily-spending/reset", h.PostEndUserDailySpendingReset)
 	group.POST("/end-users/:id/period-spending/reset", h.PostEndUserPeriodSpendingReset)

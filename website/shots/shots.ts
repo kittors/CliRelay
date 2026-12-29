@@ -113,12 +113,13 @@ export const SHOTS: Record<string, Shot> = {
   "portal-home": {
     path: "/portal",
     mode: "portal",
-    size: [1080, 640],
+    size: [1080, 760],
     marks: (page, say) => [
       [page.getByRole("region", { name: say("剩余额度", "Remaining quota") }).getByText("$13.80").first().locator("xpath=.."), "r"],
       [page.getByRole("group", { name: say("切换额度周期", "Switch quota period") }), "bl"],
       [page.getByRole("region", { name: say("服务一切正常", "Everything is running normally") }), "tr"],
       [page.locator("[role=tab][data-id=keys]"), "b"],
+      [page.getByTestId("portal-figures"), "tr"],
     ],
   },
   "portal-keys": {
@@ -176,6 +177,26 @@ export const SHOTS: Record<string, Shot> = {
       [page.getByText("gpt-5.6-sol").first(), "tl"],
     ],
   },
+  "portal-key-templates": {
+    path: "/portal",
+    mode: "portal",
+    size: [1080, 1100],
+    prepare: async (page, say) => {
+      await portalTab(page, "keys");
+      await page.getByRole("heading", { name: say("Key 模板", "Key templates") }).scrollIntoViewIfNeeded();
+    },
+    crop: (page, say) => [
+      page.getByRole("listitem").filter({ hasText: say("给同事试用", "Teammate trial") }).first(),
+      button(page, say("新建模板", "New template")),
+      page.locator("[data-testid=portal-key-templates] li").last(),
+    ],
+    pad: 24,
+    marks: (page, say) => [
+      [button(page, say("新建模板", "New template")), "bl"],
+      [page.locator("[data-testid=portal-key-templates] li").first(), "tl"],
+      [page.getByText(say("跟随模板「实习生」", "On template Interns")).first(), "r"],
+    ],
+  },
   // 装进 components/Phone.vue 的 iPhone 里：屏幕 402×874，减去 62 高的状态栏。
   "portal-phone": { path: "/portal", mode: "portal", size: [402, 812] },
 
@@ -229,7 +250,7 @@ export const SHOTS: Record<string, Shot> = {
       [page.getByRole("menuitem", { name: say("停用这个用户", "Disable user") }), "l"],
       [page.getByRole("menuitem", { name: say("重置账号配额", "Reset account quota") }), "l"],
       [page.getByRole("menuitem", { name: say("上游冻结记录", "Upstream freezes") }), "l"],
-      [page.getByRole("menuitem", { name: say("门户功能", "Portal features") }), "l"],
+      [page.getByRole("menuitem", { name: say("门户设置", "Portal settings") }), "l"],
       [page.getByRole("menuitem", { name: say("重置密码", "Reset password") }), "l"],
     ],
   },
@@ -238,15 +259,15 @@ export const SHOTS: Record<string, Shot> = {
     size: TALL,
     prepare: async (page, say) => {
       await userMenu(page, 4);
-      await page.getByRole("menuitem", { name: say("门户功能", "Portal features") }).click();
+      await page.getByRole("menuitem", { name: say("门户设置", "Portal settings") }).click();
       await pause(page, 1500);
     },
     crop: (page) => [dialog(page)],
     marks: (page, say) => [
-      [dialog(page).getByText(say(/^用的是额度模板/, /^Uses the quota template/)).first(), "l"],
-      [dialog(page).getByRole("region", { name: say("我的 Key", "My keys") }), "tr"],
+      [dialog(page).getByText(say(/^没单独设置的/, /^What is not set here/)).first(), "tr"],
+      [dialog(page).getByRole("button", { name: say(/单独设置|恢复跟随/, /Set here|Follow again/) }).first(), "r"],
+      [dialog(page).getByText(say(/^由额度模板/, /^Set in the quota template/)).first(), "r"],
       [dialog(page).getByRole("img").last(), "tr"],
-      [dialog(page).getByRole("link", { name: say(/^改所有人的/, /^Change it for everybody/) }), "b"],
     ],
   },
 
@@ -279,17 +300,113 @@ export const SHOTS: Record<string, Shot> = {
     crop: (page) => [dialog(page)],
     marks: (page, say) => [
       [dialog(page).getByRole("radio").nth(1).locator("xpath=ancestor-or-self::*[self::label or @role='radio'][1]"), "tr"],
-      [dialog(page).getByRole("switch", { name: say("服务状态", "Service status") }), "l"],
+      [dialog(page).getByRole("switch", { name: say("今天用了多少", "What they used today") }), "l"],
       [dialog(page).getByRole("img", { name: say(/^用户看到的门户/, /portal/i) }).last(), "tr"],
+    ],
+  },
+
+  "template-rate": {
+    path: "/access/api-key-permissions",
+    size: [1100, 640],
+    prepare: editTemplate(0, /^计费倍率/, /^Billing rate/),
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("textbox", { name: say("所有模型的倍率", "Rate for all models") }), "b"],
+      [dialog(page).getByText(say(/^真实花费/, /^Real cost/)).first().locator("xpath=.."), "b"],
+      [dialog(page).getByRole("textbox", { name: say("第 1 条的倍率", "Value of rate 1") }), "b"],
+    ],
+  },
+
+  // ── 公告 ──
+  announcements: {
+    path: "/access/announcements",
+    size: [1320, 520],
+    marks: (page, say) => [
+      [button(page, say("写公告", "Write announcement")), "bl"],
+      [cell(rows(page).nth(1), 1), "bl"],
+      [cell(rows(page).nth(2), 2), "bl"],
+      [cell(rows(page).nth(2), 3), "bl"],
+      [rows(page).nth(0).getByRole("button").first().locator("xpath=.."), "tr"],
+    ],
+  },
+  "announcement-new": {
+    path: "/access/announcements",
+    size: TALL,
+    prepare: async (page, say) => {
+      await button(page, say("写公告", "Write announcement")).click();
+      await pause(page);
+      await dialog(page).getByRole("textbox").nth(0).fill(say("今晚维护", "Maintenance tonight"));
+      await dialog(page).getByRole("textbox").nth(1).fill(say("23:00 起维护 10 分钟，期间请求会失败。", "10 minutes from 23:00. Requests will fail meanwhile."));
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("textbox").nth(1), "tr"],
+      [dialog(page).getByText(say("重要公告", "Important"), { exact: true }).locator("xpath=ancestor-or-self::label[1]"), "tr"],
+      [dialog(page).getByTestId("announcement-preview"), "tr"],
+      [dialog(page).getByRole("radio", { name: say(/^所有人/, /^Everyone/) }).locator("xpath=ancestor-or-self::*[self::label or @role='radio'][1]"), "tr"],
+      [dialog(page).getByText(say("定时发布", "At a set time")).first(), "tr"],
+      [dialog(page).getByText(say("到时自动撤下", "At a set time")).last(), "tr"],
+    ],
+  },
+
+  // ── 租户 ──
+  tenants: {
+    path: "/governance/tenants",
+    size: [1140, 480],
+    marks: (page, say) => [
+      [button(page, say("新建租户", "New tenant")), "bl"],
+      [cell(rows(page).nth(0), 1), "bl"],
+      [cell(rows(page).nth(0), 4), "bl"],
+    ],
+  },
+  "tenant-created": {
+    path: "/governance/tenants",
+    size: TALL,
+    prepare: async (page, say) => {
+      await button(page, say("新建租户", "New tenant")).click();
+      await pause(page);
+      const box = (name: RegExp) => dialog(page).getByRole("textbox", { name });
+      await box(say(/^名称/, /^Name/)).fill(say("蓝鲸贸易", "Globex"));
+      await box(say(/^管理员用户名/, /^Admin(istrator)? username/)).fill("yusuf");
+      await box(say(/^管理员显示名称/, /^Admin(istrator)? display name/)).fill(say("余声", "Yusuf Demir"));
+      await dialog(page).locator("input[type=password], input[autocomplete=new-password]").first().fill("Sample-Password-1");
+      // 到期时间必填：直接提交，它会自己打开日历，挑 31 日，再提交一次。
+      await inDialog(page, say("新建租户", "New tenant")).click();
+      await pause(page, 600);
+      await dialog(page).getByText("31", { exact: true }).last().click();
+      await page.keyboard.press("Escape");
+      await pause(page, 600);
+      await page.getByRole("dialog").first().getByRole("button", { name: say("新建租户", "New tenant"), exact: true }).click();
+      await pause(page, 1500);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).locator("code").nth(0), "tr"],
+      [dialog(page).locator("code").nth(1), "tr"],
+      [dialog(page).locator("code").nth(2), "tr"],
+      [inDialog(page, say(/^复制全部$/, /^Copy all$/)), "tl"],
+    ],
+  },
+  "tenant-admins": {
+    path: "/governance/tenants",
+    size: TALL,
+    prepare: async (page, say) => {
+      await rows(page).nth(1).getByRole("button", { name: say("管理员账号", "Administrators") }).click();
+      await pause(page);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByText("https://relay.example.com/manage/login").first(), "r"],
+      [inDialog(page, say(/改名/, /Rename/)), "bl"],
+      [inDialog(page, say(/设置密码/, /Set password/)), "br"],
     ],
   },
 
   // ── 门户设置 ──
   "portal-settings": {
     path: "/access/portal-settings",
-    size: [1100, 860],
+    size: [1100, 1090],
     marks: (page, say) => [
-      [page.getByRole("textbox", { name: say("公告", "Notice") }), "tr"],
       [page.getByRole("switch", { name: say("服务状态", "Service status") }), "bl"],
       [page.getByRole("complementary").getByRole("img").first(), "tr"],
       [page.getByRole("complementary").getByRole("list").last(), "tl"],

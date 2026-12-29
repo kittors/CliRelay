@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import * as X from "./panel.ts";
 
-export const VERSION = "v0.7.11";
+export const VERSION = "v0.7.13";
 const iso = (offset: number) => new Date(X.NOW + offset).toISOString();
 const H = 3600e3;
 const DAY = 24 * H;
@@ -11,13 +11,21 @@ const DAY = 24 * H;
 const REQUIRES: Record<string, string> = {
   "account-pools": "service-status",
   "reset-periods": "account-pools",
+  "key-limits": "manage-keys",
+  "key-templates": "key-limits",
 };
 const DEFAULTS: Record<string, boolean> = {
+  "today-usage": true,
+  "requests-left": true,
+  balance: true,
+  "request-costs": true,
   "service-status": true,
   "account-pools": true,
   "reset-periods": false,
   "quota-resets": true,
   "manage-keys": true,
+  "key-limits": true,
+  "key-templates": true,
   "privacy-masking": true,
   billing: true,
 };
@@ -42,20 +50,103 @@ const portalAccess = () => ({
   unbound_accounts: 0,
 });
 
+/** 「客服」模板的一个人：Key 由模板管着，余额只对他藏起来。 */
+const OWN: Record<string, boolean> = { balance: false };
 const userAccess = () => ({
   profile_id: "p3",
   profile_name: "Support desk",
   features: [
-    ...switches().map((item) => ({
-      id: item.id,
-      allowed: item.id !== "manage-keys" && item.id !== "billing" && item.default,
-      source: item.id === "manage-keys" ? "profile" : "tenant",
-      ready: item.id !== "billing",
-      missing: item.id === "billing" ? "switch" : undefined,
-    })),
+    ...switches().map((item) => {
+      const inherited = EXCEPTIONS.p3?.[item.id] ?? item.default;
+      const layer = item.id in EXCEPTIONS.p3! ? "profile" : "tenant";
+      const keysOff = item.id === "key-limits" || item.id === "key-templates";
+      return {
+        id: item.id,
+        requires: item.requires,
+        allowed: (OWN[item.id] ?? inherited) && !keysOff && item.id !== "billing",
+        source: keysOff ? "profile" : item.id in OWN ? "account" : layer,
+        blocked_by: keysOff ? "manage-keys" : undefined,
+        missing: item.id === "billing" ? "switch" : undefined,
+        own: OWN[item.id],
+        inherited,
+        inherited_from: layer,
+      };
+    }),
     { id: "sensitive-words", allowed: true, source: "tenant" },
   ],
 });
+
+// ── 公告 ──
+const words = (
+  id: string,
+  status: string,
+  title: string,
+  body: string,
+  starts: number,
+  ends: number | undefined,
+  extra: Record<string, unknown> = {},
+) => ({
+  id,
+  status,
+  title,
+  body,
+  level: "normal",
+  audience: "everyone",
+  account_ids: [],
+  key_ids: [],
+  starts_at: iso(starts),
+  ends_at: ends === undefined ? undefined : iso(ends),
+  revised_at: iso(starts),
+  created_by: "Maya Patel",
+  created_at: iso(starts - H),
+  updated_by: "Maya Patel",
+  updated_at: iso(starts - H),
+  version: 1,
+  ...extra,
+});
+const announcements = () => ({
+  items: [
+    words("n1", "live", "Maintenance tonight", "10 minutes from 23:00. Requests will fail meanwhile.", -2 * H, 12.7 * H, {
+      level: "important",
+    }),
+    words("n2", "live", "", "Your trial was extended to the end of January.", -20 * H, undefined, {
+      audience: "selected",
+      account_ids: ["eu1", "eu3"],
+    }),
+    words("n3", "scheduled", "Holiday hours", "Support answers more slowly from January 1 to 3.", 3.2 * DAY, 6.5 * DAY, {
+      audience: "accounts",
+      created_by: "Priya Nair",
+    }),
+    words("n4", "over", "New models", "gpt-6-astra is open to everybody.", -6 * DAY, -3 * DAY),
+  ],
+  title_max: 60,
+  body_max: 2000,
+  selected_max: 500,
+});
+const recipients = () => ({
+  accounts: X.endUsers.map((user) => ({ id: user.id, username: user.username, display_name: user.display_name })),
+  keys: X.endUsers.slice(0, 6).map((user, i) => ({ id: `k${i}`, name: `${user.display_name} · Laptop`, account_id: user.id })),
+});
+
+// ── 租户的管理员账号 ──
+const ADMINS: [string, string, number | null][] = [
+  ["maya", "Maya Patel", -0.4 * H],
+  ["yusuf", "Yusuf Demir", -26 * H],
+  ["tomas", "Tomas Vega", -5 * H],
+  ["nora", "Nora Lind", null],
+  ["wendy", "Wendy Zhou", -6 * DAY],
+  ["admin", "Super Administrator", -0.1 * H],
+];
+const tenants = () =>
+  X.tenants.map((tenant, i) => {
+    const [username, display_name, last] = ADMINS[i % ADMINS.length]!;
+    return {
+      ...tenant,
+      admins: [
+        { id: `ta${i}`, username, display_name, status: "active", version: 1, last_login_at: last === null ? null : iso(last) },
+      ],
+    };
+  });
 
 // ── 后台成员与角色：五个现成的角色和它们的权限，直接读文档站用的那份对照表 ──
 const table = readFileSync(new URL("../../reference/permissions.md", import.meta.url), "utf8")
@@ -230,24 +321,37 @@ const created = (lang: string) => ({
   },
 });
 
-const features = { "portal-features": true, "access-policy": true };
+const features = {
+  "portal-features": true,
+  "access-policy": true,
+  "billing-rates": true,
+  "portal-subjects": true,
+};
+/** 按倍率收费的那几处：客服模板打六折，贵的模型单独定。 */
+const PRICING: Record<string, unknown> = {
+  p1: { rate: 0.6, "model-rates": [{ id: "m1", models: ["claude-opus-*"], rate: 0.8 }] },
+};
 
 /** 认得的接口给出答案，其余返回 undefined 交给通用那份。 */
 export function answer(path: string, write: boolean, body: string | null, lang: string): unknown {
   if (path === "/config") {
     return {
       ...X.config,
-      capabilities: { ...X.config.capabilities, "portal-features": true, "portal-access": true },
+      capabilities: {
+        ...X.config.capabilities,
+        "portal-features": true,
+        "portal-access": true,
+        "portal-subjects": true,
+        announcements: true,
+      },
     };
   }
   if (path === "/portal-access") return portalAccess();
-  if (path === "/service-status") {
-    return {
-      notice: "Maintenance tonight at 23:00, about 10 minutes",
-      notice_at: iso(-20 * 60e3),
-      notice_max_length: 500,
-      notice_edits: true,
-    };
+  if (path === "/announcements") return announcements();
+  if (path === "/announcements/audience") return recipients();
+  if (path === "/tenants") {
+    if (!write) return { items: tenants() };
+    return { ...X.tenants[1]!, id: "t-new", initial_password: "Sample-Password-1" };
   }
   if (path === "/content-moderation/word-policies/portal") {
     return { default_allowed: true, users: [] };
@@ -265,6 +369,7 @@ export function answer(path: string, write: boolean, body: string | null, lang: 
     const items = X.profiles.map((profile) => ({
       ...profile,
       "portal-features": EXCEPTIONS[profile.id] ?? {},
+      pricing: PRICING[profile.id] ?? {},
     }));
     return {
       items,

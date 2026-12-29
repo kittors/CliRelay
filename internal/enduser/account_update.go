@@ -202,6 +202,32 @@ func planAccountQuotaUpdate(ctx context.Context, tx *sql.Tx, tenantID string, cu
 	if err != nil {
 		return plan, err
 	}
+	nextPricing := patch.Pricing
+	if unbinding {
+		// 模板给的总额度与倍率没有快照，解绑时并进账号自己的那份；否则一解绑，总额度
+		// 从「有上限」变成「不限」，折扣也悄悄没了。
+		profile, err := sqlapikey.LoadPermissionProfileTx(ctx, tx, tenantID, current.ProfileID)
+		if err != nil {
+			return plan, err
+		}
+		if profile != nil {
+			if total := profile.AccessPolicy.Limits.Cost.Lifetime; total > 0 && matrixPatch.Get(quota.MetricCost, quota.PeriodLifetime) == nil {
+				matrixPatch.Set(quota.MetricCost, quota.PeriodLifetime, current.Columns.LifetimeCost+total)
+			}
+			if nextPricing == nil && !profile.Pricing.IsZero() {
+				merged := current.Pricing.Over(profile.Pricing)
+				nextPricing = &merged
+			}
+		}
+	}
+	if nextPricing != nil {
+		pricing, err := quota.NormalizePricing(*nextPricing)
+		if err != nil {
+			return plan, err
+		}
+		plan.sets = append(plan.sets, "pricing = ?")
+		plan.args = append(plan.args, quota.EncodePricing(pricing))
+	}
 	nextMatrix, err := quota.ApplyMatrixPatch(current.matrix(), matrixPatch)
 	if err != nil {
 		return plan, fmt.Errorf("%w: quota-limits.%v", ErrValidation, err)

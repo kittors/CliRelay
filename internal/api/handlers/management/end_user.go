@@ -172,6 +172,7 @@ func (h *Handler) PatchEndUser(c *gin.Context) {
 		QuotaLimits          *quota.MatrixPatch               `json:"quota-limits"`
 		ModelRules           *[]quota.ModelRule               `json:"model-rules"`
 		ModelRoutes          *[]quota.ModelRoute              `json:"model-routes"`
+		Pricing              *quota.Pricing                   `json:"pricing"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		writeInvalidBodyError(c, err)
@@ -203,13 +204,14 @@ func (h *Handler) PatchEndUser(c *gin.Context) {
 		QuotaLimits:          body.QuotaLimits,
 		ModelRules:           body.ModelRules,
 		ModelRoutes:          body.ModelRoutes,
+		Pricing:              body.Pricing,
 	}
 	// Only pass quota when at least one field is set (avoid no-op patch noise).
 	hasQuota := body.PermissionProfileID != nil || body.DailyLimit != nil || body.TotalQuota != nil ||
 		body.SpendingLimit != nil || periodPatch != nil || body.ConcurrencyLimit != nil ||
 		body.RPMLimit != nil || body.TPMLimit != nil || body.AllowedModels != nil ||
 		body.AllowedChannels != nil || body.AllowedChannelGroups != nil || body.SystemPrompt != nil ||
-		body.QuotaLimits != nil || body.ModelRules != nil || body.ModelRoutes != nil
+		body.QuotaLimits != nil || body.ModelRules != nil || body.ModelRoutes != nil || body.Pricing != nil
 	if !hasQuota {
 		quotaPatch = nil
 	}
@@ -565,17 +567,22 @@ func (h *Handler) GetPortalAPIKeys(c *gin.Context) {
 		endUserError(c, err)
 		return
 	}
-	active := activePortalKeys(items)
+	display, err := accountPortalDisplay(c.Request.Context(), user)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
+		return
+	}
+	active := activePortalKeys(items, display)
 	decorateEndUserKeyExpiries(user.TenantID, active)
 	c.JSON(http.StatusOK, gin.H{"items": active, "capabilities": accessPolicyCapabilities()})
 }
 
 // activePortalKeys 只把启用的 Key 交给门户：暂停由管理员决定，也只能由管理员恢复。
-func activePortalKeys(items []enduser.APIKey) []enduser.APIKey {
+func activePortalKeys(items []enduser.APIKey, display portalDisplay) []enduser.APIKey {
 	out := make([]enduser.APIKey, 0, len(items))
 	for _, item := range items {
 		if !item.Disabled {
-			out = append(out, item)
+			out = append(out, portalKeyView(item, display))
 		}
 	}
 	return out
@@ -602,7 +609,7 @@ func (h *Handler) PostPortalAPIKey(c *gin.Context) {
 	if !ok {
 		return
 	}
-	_, patch, ok := bindKeyMutation(c)
+	_, patch, ok := h.bindPortalKeyMutation(c, user)
 	if !ok {
 		return
 	}
@@ -627,13 +634,18 @@ func (h *Handler) PatchPortalAPIKey(c *gin.Context) {
 	if !ok {
 		return
 	}
-	body, patch, ok := bindKeyMutation(c)
+	body, patch, ok := h.bindPortalKeyMutation(c, user)
 	if !ok {
 		return
 	}
 	// 暂停与恢复是管理员的操作；门户用户只能删除自己的 Key。
 	if patch.Disabled != nil {
 		endUserError(c, enduser.ErrPermissionDenied)
+		return
+	}
+	display, err := accountPortalDisplay(c.Request.Context(), user)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
 		return
 	}
 	keyID := c.Param("id")
@@ -655,7 +667,7 @@ func (h *Handler) PatchPortalAPIKey(c *gin.Context) {
 	}
 	for _, item := range items {
 		if item.ID == keyID {
-			c.JSON(http.StatusOK, item)
+			c.JSON(http.StatusOK, portalKeyView(item, display))
 			return
 		}
 	}
@@ -676,6 +688,7 @@ func (h *Handler) PostPortalAPIKeyRotate(c *gin.Context) {
 		writeAPIKeyCacheRefreshError(c, err)
 		return
 	}
+	result.APIKey = portalKeyView(result.APIKey, portalDisplay{})
 	c.JSON(http.StatusOK, result)
 }
 
