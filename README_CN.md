@@ -451,7 +451,7 @@ CliRelay/
 | 查配置项和错误码 | [配置项](https://kittors.github.io/CliRelay/reference/config) · [错误码](https://kittors.github.io/CliRelay/help/errors) · [常见问题](https://kittors.github.io/CliRelay/help/faq) |
 | 嵌进 Go 程序 | [SDK](https://kittors.github.io/CliRelay/reference/sdk-usage) |
 
-文档的源文件在 [`website/`](website/)，发现写错了欢迎直接改。CLIProxyAPI 的[指南](https://help.router-for.me/)和[管理 API](https://help.router-for.me/management/api) 只覆盖 CliRelay 沿用的部分。
+文档的源文件在 [`website/`](website/)，发现写错了欢迎直接改。站里的界面图用正式面板配上编的示例数据拍成，重拍方法写在 [`website/shots/shoot.ts`](website/shots/shoot.ts)。CLIProxyAPI 的[指南](https://help.router-for.me/)和[管理 API](https://help.router-for.me/management/api) 只覆盖 CliRelay 沿用的部分。
 
 ## 参与贡献
 

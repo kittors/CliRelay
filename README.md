@@ -451,7 +451,7 @@ The full documentation is at **[kittors.github.io/CliRelay](https://kittors.gith
 | Look up a setting or an error | [Configuration](https://kittors.github.io/CliRelay/en/reference/config) · [Error codes](https://kittors.github.io/CliRelay/en/help/errors) · [Common questions](https://kittors.github.io/CliRelay/en/help/faq) |
 | Embed the proxy in a Go program | [SDK](https://kittors.github.io/CliRelay/en/reference/sdk-usage) |
 
-The sources live in [`website/`](website/); corrections are welcome. The CLIProxyAPI [guides](https://help.router-for.me/) and [management API](https://help.router-for.me/management/api) cover only what CliRelay inherited.
+The sources live in [`website/`](website/); corrections are welcome. Its screenshots come from the released panel with made-up sample data; [`website/shots/shoot.ts`](website/shots/shoot.ts) retakes them. The CLIProxyAPI [guides](https://help.router-for.me/) and [management API](https://help.router-for.me/management/api) cover only what CliRelay inherited.
 
 ## Contributing
 

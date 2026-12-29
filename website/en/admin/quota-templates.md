@@ -1,35 +1,55 @@
 # Quota templates
 
-A quota template says how much somebody may use and what they may use it for. Pick one when you create a user and you are done; change it later and everybody on it follows.
+A quota template is a plan you write down once: how much somebody may use, which models, and what the portal shows them. Pick one when you create a user and you are done. Change it later and **everybody on it changes**.
+
+<Flow name="quota" />
 
 > It has nothing to do with [admin roles](/en/admin/roles). A role is about the panel, a template about the gateway.
 
 ## Create one
 
-Portal & Users → Quota Templates → New template. Only the name is required. Anything left empty is unlimited.
+<Shot name="templates" alt="The Quota Templates page, one card per template">
 
-### How much
+1. **New template**: only the name is required. Anything left empty is unlimited.
+2. **How many accounts are on it**: look here before you change something.
+3. **Edit it**: the pencil. Next to it are copy and delete.
 
-| Setting | Meaning |
+</Shot>
+
+## How much
+
+Open a template and choose Quota on the left:
+
+<Shot name="template-quota" alt="The quota of a template: one row per way of counting, one column per period">
+
+1. **Every 5 hours**: 20 here means at most $20 every five hours.
+2. **Every week**: you can set several periods. The first one reached stops the request.
+3. **Empty means no limit.**
+4. **How many people it reaches**: once you save, these accounts follow the new numbers.
+
+</Shot>
+
+The three rows count money, requests and tokens. Usually the first row is all you need.
+
+The other entries on the left are there when you need them:
+
+| Open | To set |
 | --- | --- |
-| Period quotas | Limits per 5 hours, day, week, month and in total, by cost, requests or tokens |
-| Rules per model | A separate limit for one model or a group of them, such as $5 a day for the expensive ones |
-| Concurrency | How many requests may run at once |
-| RPM, TPM | Requests and tokens per minute |
-
-With several limits, the first one reached stops the request.
-
-### What for
-
-The channel groups, channels and models that may be used. Nothing selected means no restriction.
-
-### System prompt
-
-Added to every request of everybody on the template.
+| Model rules | A separate limit for one expensive model, such as $5 a day |
+| Access scope | Which channel groups, channels and models may be used. Nothing selected means no restriction |
+| Rate limits & prompt | How many requests at once and per minute, and a text added to every request |
 
 ### Portal features
 
-Follow the portal settings is the default: the same as everybody. When people on this template should differ, choose Set for this template and decide what they get and what they do not; whatever you leave alone keeps following the [portal settings](/en/admin/portal-settings).
+What people on this template see in the portal. By default the same as everybody. To make it differ, choose Set for this template:
+
+<Shot name="template-features" alt="The portal features of a template, with the portal as people see it">
+
+1. **Set for this template**: now the switches below belong to this template.
+2. **One switch per feature**: whatever you leave alone keeps following the [portal settings](/en/admin/portal-settings).
+3. **What they see**: the picture changes as you flip a switch. Dashed boxes are not shown.
+
+</Shot>
 
 A copy of the template has them too, and deleting the template removes them.
 
@@ -45,17 +65,11 @@ A copy of the template has them too, and deleting the template removes them.
 
 Midnight follows `timezone` in `config.yaml`. Empty uses the server's time zone, which is UTC on many servers and in many containers.
 
-## Template, account and key
-
-```text
-quota of the portal user (from the template, or set by hand)
-   └─ shared by all their keys
-        └─ a single key can have a smaller limit of its own
-```
+## Template, account, key: which one counts
 
 - With a template, the quota comes from it and is read-only on the user.
 - The one exception is the lifetime spending limit, which is always set on the user.
-- A key's limit cannot exceed the account's. When you lower a template, key limits above it are lowered too, and you are told how many.
+- A key can only have less than its account. When you lower a template, key limits above it are lowered too, and you are told how many.
 
 ## Deleting a template
 
@@ -63,4 +77,4 @@ People on it keep their current limits and access as settings of their own. Nobo
 
 ## What people see at the limit
 
-HTTP 429 with a message that names the limit, what was used and how much is allowed, plus a `Retry-After` header. See [Error codes](/en/help/errors).
+Their tool reports HTTP 429 with a message that names the limit, what was used and how much is allowed, plus a `Retry-After` header with the seconds until it comes back. See [Error codes](/en/help/errors).

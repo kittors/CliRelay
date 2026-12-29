@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "dev": "vitepress dev",
-    "build": "vitepress build",
-    "preview": "vitepress preview"
+    "build": "node shots/check.ts && vitepress build",
+    "preview": "vitepress preview",
+    "shots": "node shots/shoot.ts"
   },
   "devDependencies": {
+    "playwright-core": "^1.66.1",
     "vitepress": "^1.6.4"
   }
 }

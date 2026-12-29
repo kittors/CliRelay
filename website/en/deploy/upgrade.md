@@ -1,6 +1,8 @@
 # Upgrades and panel versions
 
-CliRelay has two parts, each with its own version:
+CliRelay has two parts, each with its own version. The **service** is the only one you look after; the panel updates itself.
+
+<Flow name="versions" />
 
 | Part | Repository | How it updates |
 | --- | --- | --- |
@@ -9,7 +11,15 @@ CliRelay has two parts, each with its own version:
 
 The panel knows how to talk to an older service: what the service cannot do yet is not shown. A panel that is newer than the service is normal, but new features need the service upgraded too.
 
-System Info shows both versions.
+System Info tells you what you are running:
+
+<Shot name="system" alt="The System Info page">
+
+1. **Version** of the service.
+2. **UI version** of the panel. It is normal for the two to differ.
+3. **Check Docker Update**: see whether there is something new.
+
+</Shot>
 
 ## Before you upgrade
 
@@ -18,9 +28,18 @@ System Info shows both versions.
 
 ## Upgrade
 
-**From the panel**: System Info → check for updates → Update now. It shows each step and reconnects after the restart.
+### From the panel
 
-**Or on the server**:
+System Info → Check Docker Update. If there is something new, this appears:
+
+<Shot name="update" alt="The New Version Found dialog">
+
+1. **From which version to which.** What changed is listed below.
+2. **Update now**: it shows each step. The service restarts and the page reconnects by itself.
+
+</Shot>
+
+### Or on the server
 
 ```bash
 cd CliRelay

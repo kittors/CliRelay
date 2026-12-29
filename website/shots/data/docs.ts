@@ -1,0 +1,310 @@
+/** 文档图里要用到、又和当前版本接口对应的几块数据：门户功能、角色、建用户、模拟请求、请求详情。 */
+import { readFileSync } from "node:fs";
+import * as X from "./panel.ts";
+
+export const VERSION = "v0.7.11";
+const iso = (offset: number) => new Date(X.NOW + offset).toISOString();
+const H = 3600e3;
+const DAY = 24 * H;
+
+// ── 门户功能 ──
+const REQUIRES: Record<string, string> = {
+  "account-pools": "service-status",
+  "reset-periods": "account-pools",
+};
+const DEFAULTS: Record<string, boolean> = {
+  "service-status": true,
+  "account-pools": true,
+  "reset-periods": false,
+  "quota-resets": true,
+  "manage-keys": true,
+  "privacy-masking": true,
+  billing: true,
+};
+const switches = () =>
+  Object.entries(DEFAULTS).map(([id, on]) => ({ id, default: on, requires: REQUIRES[id] }));
+
+/** 「客服」模板不给自己管理 Key，其余都跟着门户设置。 */
+const EXCEPTIONS: Record<string, Record<string, boolean>> = { p3: { "manage-keys": false } };
+
+const portalAccess = () => ({
+  features: switches().map((item) => ({
+    ...item,
+    ready: item.id !== "billing",
+    missing: item.id === "billing" ? "switch" : undefined,
+    exceptions: Object.fromEntries(
+      Object.entries(EXCEPTIONS).flatMap(([profile, own]) =>
+        item.id in own ? [[profile, own[item.id]]] : [],
+      ),
+    ),
+  })),
+  profiles: X.profiles.map((profile) => ({ id: profile.id, name: profile.name, accounts: 3 })),
+  unbound_accounts: 0,
+});
+
+const userAccess = () => ({
+  profile_id: "p3",
+  profile_name: "Support desk",
+  features: [
+    ...switches().map((item) => ({
+      id: item.id,
+      allowed: item.id !== "manage-keys" && item.id !== "billing" && item.default,
+      source: item.id === "manage-keys" ? "profile" : "tenant",
+      ready: item.id !== "billing",
+      missing: item.id === "billing" ? "switch" : undefined,
+    })),
+    { id: "sensitive-words", allowed: true, source: "tenant" },
+  ],
+});
+
+// ── 后台成员与角色：五个现成的角色和它们的权限，直接读文档站用的那份对照表 ──
+const table = readFileSync(new URL("../../reference/permissions.md", import.meta.url), "utf8")
+  .split("## 平台级")[0]!
+  .split("\n")
+  .filter((line) => line.startsWith("| `"))
+  .map((line) => line.split("|").map((cell) => cell.trim()));
+/** 表头：权限码、能做什么、用户运营、渠道维护、财务、只读观察。 */
+const granted = (column?: number) =>
+  table
+    .filter((cells) => column === undefined || cells[column] !== "")
+    .map((cells) => cells[1]!.replaceAll("`", ""));
+const ROLE_PERMISSIONS = {
+  tenant_admin: granted(),
+  tenant_operator: granted(3),
+  tenant_channels: granted(4),
+  tenant_finance: granted(5),
+  tenant_viewer: granted(6),
+};
+
+const role = (id: string, code: string, permissions: string[]) => ({
+  id,
+  tenant_id: X.tenants[0]!.id,
+  code,
+  name: code,
+  description: "",
+  scope: "tenant",
+  system_protected: true,
+  permissions,
+  version: 1,
+});
+export const roles = Object.entries(ROLE_PERMISSIONS).map(([code, list], i) =>
+  role(`r${i + 1}`, code, list),
+);
+export const users = X.users.map((user) => {
+  const index = Math.min(4, Math.max(0, Number(user.role_ids[0]!.slice(1)) - 1));
+  return { ...user, role_ids: [roles[index]!.id], role_codes: [roles[index]!.code] };
+});
+
+// ── 检查更新 ──
+const NOTES = {
+  zh: "## 这一版有什么\n\n- 门户设置重新设计，左边开关、右边就是用户看到的画面\n- 额度模板可以决定门户里给哪些功能\n- 五个现成的后台角色，不用自己勾权限",
+  en: "## What is new\n\n- Portal settings redesigned: switches on the left, what users see on the right\n- Quota templates can decide which portal features people get\n- Five ready-made admin roles, no ticking of permissions",
+};
+export const update = (available: boolean, lang: string) => ({
+  enabled: true,
+  current_version: available ? "v0.7.10" : VERSION,
+  latest_version: VERSION,
+  current_ui_version: "v0.8.17",
+  latest_ui_version: "v0.8.17",
+  target_channel: "main",
+  docker_image: "ghcr.io/kittors/clirelay",
+  docker_tag: "latest",
+  release_tag: VERSION,
+  release_name: VERSION,
+  release_notes: lang === "zh" ? NOTES.zh : NOTES.en,
+  release_url: "https://github.com/kittors/CliRelay/releases",
+  release_published_at: iso(-3 * H),
+  update_available: available,
+  updater_available: true,
+  updater_health_status: "healthy",
+});
+
+// ── 请求日志的筛选条件：每个值后面带请求数和费用 ──
+const share = (total: number, count: number) => {
+  const weights = Array.from({ length: count }, (_, i) => 1 / (i + 1.4));
+  const sum = weights.reduce((a, b) => a + b, 0);
+  return weights.map((weight) => (total * weight) / sum);
+};
+const facet = (names: string[]) => {
+  const requests = share(X.logs.total, names.length);
+  const cost = share(X.logs.stats.total_cost, names.length);
+  return Object.fromEntries(
+    names.map((name, i) => [name, { requests: Math.round(requests[i]!), cost: cost[i]! }]),
+  );
+};
+export const logs = () => {
+  const keys = X.people.slice(0, 9).map(([, name], i) => ({ id: `k${i}`, name: `${name} · Laptop` }));
+  return {
+    ...X.logs,
+    capabilities: { ...X.logs.capabilities, "request-log-facet-totals": true },
+    filters: {
+      ...X.logs.filters,
+      api_key_ids: keys.map((key) => key.id),
+      api_key_id_names: Object.fromEntries(keys.map((key) => [key.id, key.name])),
+      totals: {
+        api_key_ids: facet(keys.map((key) => key.id)),
+        models: facet(X.logs.filters.models),
+        channels: facet(X.logs.filters.channels),
+        client_names: facet(X.logs.filters.client_names),
+      },
+    },
+  };
+};
+
+// ── 模拟请求 ──
+const credential = (id: string, label: string, extra = {}) => ({
+  "auth-id": id,
+  label,
+  provider: "codex",
+  weight: 1,
+  "in-flight": 0,
+  "load-ratio": 0,
+  ...extra,
+});
+const simulation = () => ({
+  "api-key": { id: "k0", name: "Alice Chen · Laptop" },
+  endpoint: "chat-completions",
+  "requested-model": "gpt-5.6-sol",
+  "route-path": "/coding",
+  stages: [
+    "auth",
+    "route",
+    "channel-group",
+    "quota",
+    "model-policy",
+    "model-gate",
+    "system-prompt",
+    "handler",
+  ].map((name) => ({ name, outcome: "passed" })),
+  route: { "route-path": "/coding", group: "coding", fallback: "none" },
+  model: "gpt-5.6-sol",
+  selection: {
+    model: "gpt-5.6-sol",
+    "model-key": "gpt-5.6-sol",
+    providers: ["codex"],
+    groups: [
+      {
+        name: "coding",
+        distribution: "least-load",
+        sticky: true,
+        credentials: [
+          credential("a1", "team-a@example.com", { attempt: 1, "in-flight": 1, "load-ratio": 0.18, score: 0.21 }),
+          credential("a2", "team-b@example.com", { attempt: 2, "in-flight": 2, "load-ratio": 0.46, score: 0.6 }),
+          credential("a7", "ci@example.com", {
+            blocked: "cooldown",
+            "blocked-until": iso(0.6 * H),
+            "block-cause": "rate_limited",
+            "block-http-status": 429,
+          }),
+          credential("a3", "research@example.com", {
+            provider: "claude",
+            excluded: "model",
+            "model-excluded-by": ["coding"],
+          }),
+        ],
+      },
+    ],
+    attempts: [
+      { "auth-id": "a1", group: "coding", "upstream-model": "gpt-5.6-sol" },
+      { "auth-id": "a2", group: "coding", "upstream-model": "gpt-5.6-sol" },
+    ],
+  },
+});
+
+// ── 建用户后弹出的账号信息：密码和 Key 是一眼能看出来的假值 ──
+const created = (lang: string) => ({
+  user: {
+    ...X.endUsers[0]!,
+    id: "eu-new",
+    username: "alice",
+    display_name: lang === "zh" ? "林一" : "Alice Chen",
+    must_change_password: true,
+    last_login_at: null,
+  },
+  generated_password: "Sample-Password-1",
+  default_api_key: {
+    id: "k-new",
+    name: "default",
+    key: "sk-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    key_masked: "sk-sam••••••0000",
+  },
+});
+
+const features = { "portal-features": true, "access-policy": true };
+
+/** 认得的接口给出答案，其余返回 undefined 交给通用那份。 */
+export function answer(path: string, write: boolean, body: string | null, lang: string): unknown {
+  if (path === "/config") {
+    return {
+      ...X.config,
+      capabilities: { ...X.config.capabilities, "portal-features": true, "portal-access": true },
+    };
+  }
+  if (path === "/portal-access") return portalAccess();
+  if (path === "/service-status") {
+    return {
+      notice: "Maintenance tonight at 23:00, about 10 minutes",
+      notice_at: iso(-20 * 60e3),
+      notice_max_length: 500,
+      notice_edits: true,
+    };
+  }
+  if (path === "/content-moderation/word-policies/portal") {
+    return { default_allowed: true, users: [] };
+  }
+  if (path === "/quota-resets") {
+    return {
+      provider: "codex",
+      accounts: 3,
+      reading: true,
+      waves: [{ started_at: iso(-1.1 * DAY), accounts: 3, total: 3 }],
+      news: { checked_at: iso(-10 * 60e3) },
+    };
+  }
+  if (path === "/api-key-permission-profiles") {
+    const items = X.profiles.map((profile) => ({
+      ...profile,
+      "portal-features": EXCEPTIONS[profile.id] ?? {},
+    }));
+    return {
+      items,
+      "api-key-permission-profiles": items,
+      "portal-features": switches(),
+      capabilities: { ...X.accessCaps, ...features },
+    };
+  }
+  if (path === "/end-users") {
+    if (write) return created(lang);
+    return { items: X.endUsers, capabilities: { ...X.accessCaps, ...features } };
+  }
+  if (/^\/end-users\/[^/]+\/portal-access$/.test(path)) return userAccess();
+  if (path === "/api-key-entries") {
+    return {
+      "api-key-entries": X.endUsers.slice(0, 6).map((user, i) => ({
+        id: `k${i}`,
+        key: `sk-sample-${i}`,
+        name: `${user.display_name} · Laptop`,
+        end_user_id: user.id,
+      })),
+    };
+  }
+  if (path === "/roles" && write) {
+    const { name = "", description = "" } = JSON.parse(body ?? "{}");
+    const copy = role("r9", "custom", granted(3));
+    return { ...copy, name, description, system_protected: false };
+  }
+  if (path === "/routing-simulation") return simulation();
+  if (path === "/model-openrouter-sync") {
+    return {
+      enabled: true,
+      interval_minutes: 1440,
+      last_sync_at: iso(-5 * H),
+      last_seen: 814,
+      last_added: 3,
+      last_updated: 41,
+      last_skipped: 0,
+      price_refresh: { enabled: true, interval_minutes: 30, checked_at: iso(-12 * 60e3), error: "", changes: [] },
+    };
+  }
+  return undefined;
+}

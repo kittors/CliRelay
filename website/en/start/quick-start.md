@@ -1,6 +1,8 @@
 # Quick start
 
-Install it, connect one upstream, create one user and send a first request. It takes about ten minutes on a machine with Docker and Docker Compose.
+Four steps, about ten minutes: install it, connect an AI account, create a user, send a first request. You need a machine with Docker and Docker Compose.
+
+<Flow name="how" />
 
 ## 1. Install
 
@@ -26,28 +28,46 @@ Read the administrator password:
 grep CLIRELAY_ADMIN_PASSWORD .env
 ```
 
-Open `http://your-host:8317/manage` and sign in as `admin` with that password.
+Open `http://your-host:8317/manage` in a browser and sign in.
 
-## 2. Connect an upstream
+<Shot name="login" alt="The sign-in box of the admin panel">
 
-An upstream is whoever serves the models. Pick one way:
+1. **Username**: `admin`.
+2. **Password**: the one you just read.
 
-- **Sign in with a subscription** (Claude, Codex, Gemini and others): AI Accounts → Add AI account, then follow the steps on the page.
-- **Use an API key**: choose a type under AI Providers and enter the key and address.
+</Shot>
 
-The Model Plaza then lists the models you can use. More in [Connect upstreams](/en/admin/upstreams).
+## 2. Connect an AI account
+
+CliRelay has no models of its own. It needs your Claude, ChatGPT or similar account behind it. In the menu on the left, open Upstream Access → AI Accounts and press Add AI account at the top right.
+
+<Shot name="account-add" alt="The Add AI account dialog">
+
+1. **Choose a vendor** you have a subscription with.
+2. **Sign in**: their page opens. Sign in and allow access.
+3. **A page that does not open is expected**: copy the whole address from the address bar.
+4. **Paste it here.** That finishes it, and the account appears in the list.
+
+</Shot>
+
+If you have an API key and no subscription, enter it under AI Providers instead. More in [Connect upstreams](/en/admin/upstreams).
 
 ## 3. Create a user
 
-Portal Users → New portal user. A display name is enough; an empty username and password are generated.
+A new installation has no keys, so nobody can use it yet. Create a user for yourself or somebody else: Portal & Users → Portal Users → New portal user. A display name is enough.
 
-After saving, a dialog shows the portal address, the username, the password and one API key. **The password and the key are shown only once.** Press Copy invitation and send the whole text to the person, or keep the key if it is for you.
+<Shot name="portal-user-created" alt="The details shown after a user is created">
 
-A new installation has no keys, so every request is refused until you create one. That is expected.
+1. **Portal address**: open it in a browser to see how much is left.
+2. **Password**: shown only once, and changed on the first sign-in.
+3. **Initial API key**: you need it in the next step, so copy it now.
+4. **Copy invitation**: if it is for somebody else, press it and send them the whole text.
+
+</Shot>
 
 ## 4. Send a request
 
-Use your own key, and a model name from the Model Plaza:
+Put in the key you just copied, and a model name from the Model Plaza:
 
 ```bash
 curl http://localhost:8317/v1/chat/completions \
@@ -56,7 +76,16 @@ curl http://localhost:8317/v1/chat/completions \
   -d '{"model": "gpt-5.6-sol", "messages": [{"role": "user", "content": "Hello"}]}'
 ```
 
-If you get a reply, it works. Request Logs shows which channel served it, how many tokens it used and what it cost.
+If you get a reply, it works. Open Observability → Request Logs; the first row is yours.
+
+<Shot name="logs" alt="The Request Logs page">
+
+1. **Which days** to show. What you just sent is under Today.
+2. **Failed ones only**: press this when something went wrong.
+3. **Filters**: find a person, a model or an account.
+4. **Open a row** to see which account served it, how much it used and what it cost.
+
+</Shot>
 
 ## Next
 

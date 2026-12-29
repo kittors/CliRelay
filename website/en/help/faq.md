@@ -6,12 +6,12 @@ Find your symptom. Each entry says **where to look** and **what to do**.
 
 ### "Incorrect username or password"
 
-The most common reason is **the wrong door**. The panel and the portal have separate accounts:
+The most common reason is **the wrong door**. The panel and the portal have separate accounts and look different:
 
-- People who run the gateway sign in at `/manage`.
-- People who use the gateway sign in at `/manage/portal`.
+- A plain page with only a sign-in box is the **admin panel** at `/manage`, for people who run the gateway.
+- The blue one with the little robot is the **portal** at `/manage/portal`, for people who use it.
 
-The sign-in page links to the other side. If it was the right door, have an administrator reset the password.
+The sign-in page links to the other side, and [these pictures](/en/start/people#what-the-three-doors-look-like) show both. If it was the right door, have an administrator reset the password.
 
 ### "Too many failed attempts"
 
@@ -37,6 +37,10 @@ Your administrator has not turned them on, or has turned them off for your quota
 
 ## Requests fail
 
+The words in the error message tell you whom to ask:
+
+<Flow name="blame" />
+
 ### 401 `Invalid API key`
 
 The key is wrong or disabled. Check in this order:
@@ -51,7 +55,7 @@ The plan has ended. Renew it in the portal.
 
 ### 403 `model_not_allowed`
 
-This key may not use the model. Administrators check Access in the quota template.
+This key may not use the model. Administrators check "Access scope" in the quota template.
 
 ### 403 `model_not_allowed_by_channel_group`
 
@@ -79,7 +83,17 @@ No account can take the request. Administrators check in this order:
 
 1. Is there an account for this vendor under AI Accounts, and is it enabled and valid?
 2. Is that account in the channel group the user may use?
-3. Channel Groups → Simulate a request says outright why nothing could be chosen.
+3. Channel Groups → Simulate a request says outright why nothing could be chosen:
+
+<Shot name="simulation" alt="The result of a simulated request">
+
+1. **Whose key**: the person who got the error.
+2. **Which model** they asked for.
+3. **The result**: green when it works; otherwise it says where it stopped.
+4. **Every check on the way**: fix the one that did not pass.
+5. **An account that was not chosen**, with the reason, such as how long it still rests.
+
+</Shot>
 
 ### The tool cannot connect at all
 
