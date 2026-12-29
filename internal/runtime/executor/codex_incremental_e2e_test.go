@@ -51,6 +51,10 @@ type incUpstream struct {
 	readErrors atomic.Int64
 	handshake  int
 	pingEvery  time.Duration
+	// announce is the message limit the handshake carries, "" for none, and
+	// readLimit the one the server enforces, closing with 1009 as the backend does.
+	announce  string
+	readLimit int64
 }
 
 type incWSMessage struct {
@@ -85,11 +89,16 @@ func (u *incUpstream) serveWebsocket(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"no"}}`, u.handshake)
 		return
 	}
-	conn, err := (&websocket.Upgrader{}).Upgrade(w, r, nil)
+	var answer http.Header
+	if u.announce != "" {
+		answer = http.Header{codexWebsocketMaxMessageHeader: []string{u.announce}}
+	}
+	conn, err := (&websocket.Upgrader{}).Upgrade(w, r, answer)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
+	conn.SetReadLimit(u.readLimit)
 	u.mu.Lock()
 	u.conns++
 	index := u.conns

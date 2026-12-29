@@ -448,7 +448,9 @@ streaming:
 #   mode: shadow              # off (default) | shadow: compare and log, send as before | on: send increments
 #   allow-keys:               # "on" only for these downstream keys (others are compared as in shadow); empty = all
 #     - "sha256:<hex sha256 of the key>"
-#   max-first-request-mb: 15  # larger full requests keep going over HTTP
+#   max-first-request-mb: 0   # larger full requests go over HTTP; 0 (default) = the limit the upstream announces (128 MB in Dec 2026), 15 while it announces none
+#   max-first-request-exempt-keys: # keys the line above does not apply to, written as in allow-keys
+#     - "sha256:<hex sha256 of the key>"
 #   max-chains: 256           # upstream websockets kept open between turns
 #   max-chains-per-auth: 16
 #   idle-timeout-seconds: 300

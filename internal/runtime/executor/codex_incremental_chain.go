@@ -81,6 +81,8 @@ type codexIncrementalPool struct {
 	limits codexIncrementalLimits
 	now    func() time.Time
 	stats  *codexIncrementalStats
+	// messageLimit is how large a message the backend takes.
+	messageLimit codexUpstreamMessageLimit
 }
 
 func (p *codexIncrementalPool) lastLimits() codexIncrementalLimits {

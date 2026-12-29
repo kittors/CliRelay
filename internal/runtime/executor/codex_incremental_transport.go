@@ -139,7 +139,7 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 		if full && imgTurn != nil {
 			effectiveBody, attemptRefs = imgTurn.prepareFull()
 		}
-		if full && len(effectiveBody) > t.maxFirst {
+		if full && len(effectiveBody) > t.firstRequestLimit() {
 			// Checked before dialling: a socket opened for a request that will
 			// not use it is a connection the account carries for nothing.
 			return t.fallback("first_request_too_large")
@@ -157,7 +157,7 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 		}
 		var msg []byte
 		if full {
-			if len(effectiveBody) > t.maxFirst {
+			if len(effectiveBody) > t.firstRequestLimit() {
 				return t.fallback("first_request_too_large")
 			}
 			msg = buildCodexFullCreateBody(effectiveBody, t.cur.hasType)
@@ -184,6 +184,7 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 				forceNew, full = true, true
 				continue
 			}
+			t.lostLargeMessage(len(msg), reused)
 			return t.fallback("send_failed")
 		}
 		preamble, first, errRead := readCodexIncrementalFirstEvent(ctx, sink, conn)
@@ -194,7 +195,7 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 				t.pool.dropConn(t.chain)
 				return nil, true, ctx.Err()
 			}
-			if attempt == 0 {
+			if lostLarge := t.lostLargeMessage(len(msg), reused); attempt == 0 && !lostLarge {
 				t.retried("connection_lost")
 				forceNew, full = true, true
 				continue
@@ -227,7 +228,7 @@ func (e *CodexExecutor) sendCodexIncremental(execCtx *ExecutionContext, recorder
 					imgTurn.forceInline = true
 					imgTurn.wsRejected = true
 					imgTurn.wsUsedRefs = attemptRefs
-					if attempt == 0 && len(t.cur.body) <= t.maxFirst {
+					if attempt == 0 && len(t.cur.body) <= t.firstRequestLimit() {
 						t.retried("image_file_rejected")
 						// Reuse the socket opened for attempt 0 instead of dialing again.
 						forceNew = false
@@ -317,6 +318,7 @@ func (e *CodexExecutor) codexIncrementalConnection(execCtx *ExecutionContext, ht
 	}
 	closeHTTPResponseBody(handshake, "codex incremental: close handshake response body error")
 	conn.handshake = headers
+	t.pool.messageLimit.announce(conn.maxMessage)
 	t.pool.attachConn(t.chain, conn)
 	return conn, false, ""
 }

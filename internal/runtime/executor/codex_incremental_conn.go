@@ -32,11 +32,13 @@ const (
 	// go out between frames, so a frame must stay small enough on a slow egress
 	// that a multi-megabyte upload does not starve the keepalive.
 	codexIncrementalWriteBuffer = 64 << 10
-	// codexIncrementalWriteFloor and codexIncrementalWriteRate bound how long one
-	// message may take to send: a minute plus the time at 128 KiB/s, well under
-	// the 15 Mbit/s the egress has when it is shared.
-	codexIncrementalWriteFloor = time.Minute
-	codexIncrementalWriteRate  = 128 << 10
+	// codexIncrementalWriteStall is how long one frame may wait for the network
+	// to take it. A message as a whole has no bound: HTTP would have to send the
+	// same bytes over the same path, so giving up on a slow upload only makes the
+	// user wait for it twice. One account's proxy takes 55 KB/s, and a bound on
+	// the whole message (a minute plus the time at 128 KiB/s) cut 35 of its uploads
+	// off on 2026-12-29, each of which then started over on HTTP.
+	codexIncrementalWriteStall = 30 * time.Second
 )
 
 var (
@@ -58,13 +60,17 @@ type codexIncrementalConn struct {
 	wsURL     string
 	proxyURL  string
 	createdAt time.Time
+	// maxMessage is the message limit the handshake announced, 0 for none.
+	maxMessage int
 	// handshake are the headers the connection was opened with; the request
 	// log shows them for every turn it carries.
 	handshake http.Header
 
 	writeMu sync.Mutex
-	mu      sync.Mutex
-	sink    *codexIncrementalTurnSink
+	// writeStall replaces codexIncrementalWriteStall in tests.
+	writeStall time.Duration
+	mu         sync.Mutex
+	sink       *codexIncrementalTurnSink
 	// lastSeen is when the backend last sent anything, a ping included, in
 	// Unix nanoseconds.
 	lastSeen  atomic.Int64
@@ -162,13 +168,14 @@ func dialCodexIncrementalConn(ctx context.Context, cfg *config.Config, auth *cli
 	ws.EnableWriteCompression(false)
 	ws.SetReadLimit(maxCodexSSELineBytes)
 	conn := &codexIncrementalConn{
-		serial:    codexIncrementalConnSerial.Add(1),
-		ws:        ws,
-		identity:  identity,
-		wsURL:     wsURL,
-		proxyURL:  proxyURL,
-		createdAt: time.Now(),
-		done:      make(chan struct{}),
+		serial:     codexIncrementalConnSerial.Add(1),
+		ws:         ws,
+		identity:   identity,
+		wsURL:      wsURL,
+		proxyURL:   proxyURL,
+		createdAt:  time.Now(),
+		maxMessage: parseCodexWebsocketMaxMessage(resp.Header),
+		done:       make(chan struct{}),
 	}
 	conn.lastSeen.Store(conn.createdAt.UnixNano())
 	ws.SetPingHandler(func(appData string) error {
@@ -177,8 +184,10 @@ func dialCodexIncrementalConn(ctx context.Context, cfg *config.Config, auth *cli
 		_ = ws.SetReadDeadline(now.Add(codexIncrementalReadIdle))
 		// WriteControl may run beside a WriteMessage in progress (gorilla
 		// interleaves control frames between data frames), so no write lock:
-		// taking one would hold the pong back for a whole upload.
-		errPong := ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(10*time.Second))
+		// taking one would hold the pong back for a whole upload. A pong that
+		// times out while it is being written fails the message around it, so
+		// it gets as long as a frame does.
+		errPong := ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(codexIncrementalWriteStall))
 		var netErr net.Error
 		if errPong == nil || errors.Is(errPong, websocket.ErrCloseSent) || (errors.As(errPong, &netErr) && netErr.Timeout()) {
 			return nil
@@ -186,7 +195,7 @@ func dialCodexIncrementalConn(ctx context.Context, cfg *config.Config, auth *cli
 		return errPong
 	})
 	go conn.readLoop()
-	log.Infof("codex incremental: upstream connected conn=%d auth=%s url=%s", conn.serial, identity.authID, wsURL)
+	log.Infof("codex incremental: upstream connected conn=%d auth=%s url=%s max_message=%d", conn.serial, identity.authID, wsURL, conn.maxMessage)
 	return conn, resp, nil
 }
 
@@ -293,15 +302,36 @@ func (c *codexIncrementalConn) send(ctx context.Context, payload []byte) error {
 	if c.isClosed() {
 		return errCodexIncrementalConnClosed
 	}
-	timeout := codexIncrementalWriteFloor + time.Duration(len(payload)/codexIncrementalWriteRate)*time.Second
-	_ = c.ws.SetWriteDeadline(time.Now().Add(timeout))
 	stop := context.AfterFunc(ctx, func() { c.close("context_done") })
 	defer stop()
-	if err := c.ws.WriteMessage(websocket.TextMessage, payload); err != nil {
+	if err := c.writeText(payload); err != nil {
 		c.close("write_error: " + err.Error())
 		return err
 	}
 	return nil
+}
+
+// writeText writes one message frame by frame, giving each its own deadline.
+func (c *codexIncrementalConn) writeText(payload []byte) error {
+	stall := c.writeStall
+	if stall <= 0 {
+		stall = codexIncrementalWriteStall
+	}
+	writer, err := c.ws.NextWriter(websocket.TextMessage)
+	if err != nil {
+		return err
+	}
+	for len(payload) > 0 {
+		chunk := payload[:min(len(payload), codexIncrementalWriteBuffer)]
+		payload = payload[len(chunk):]
+		// The deadline applies to the frame this chunk fills up.
+		_ = c.ws.SetWriteDeadline(time.Now().Add(stall))
+		if _, err = writer.Write(chunk); err != nil {
+			return err
+		}
+	}
+	_ = c.ws.SetWriteDeadline(time.Now().Add(stall))
+	return writer.Close()
 }
 
 // effectiveMaxAge applies a deterministic 0–10% downward jitter per connection
