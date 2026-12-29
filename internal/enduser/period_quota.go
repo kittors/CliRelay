@@ -49,7 +49,11 @@ func (s *Service) CreateKeyWithPatch(ctx context.Context, tenantID, endUserID st
 	if account.Status != "active" {
 		return result, fmt.Errorf("%w: cannot create api key for non-active end user", ErrValidation)
 	}
-	matrix, policy, err := planKeyQuota(quota.Matrix{}, quota.AccessPolicy{}, patch, account)
+	template, err := templateOfPatchTx(ctx, tx, tenantID, endUserID, patch)
+	if err != nil {
+		return result, err
+	}
+	matrix, policy, err := planKeyQuota(template.QuotaLimits, quota.AccessPolicy{ModelRules: template.ModelRules}, patch, account)
 	if err != nil {
 		return result, err
 	}
@@ -80,6 +84,11 @@ func (s *Service) CreateKeyWithPatch(ctx context.Context, tenantID, endUserID st
 		cols.Period.Day, cols.Period.FiveHour, cols.Period.Week, cols.Period.Month, quota.EncodeAccessPolicy(policy), quota.EncodePricing(pricing)); err != nil {
 		return result, err
 	}
+	if template.ID != "" {
+		if err = followTemplateTx(ctx, tx, id, template.ID); err != nil {
+			return result, err
+		}
+	}
 	if err = commitKeyChange(ctx, tx, tenantID); err != nil {
 		return result, err
 	}
@@ -88,6 +97,7 @@ func (s *Service) CreateKeyWithPatch(ctx context.Context, tenantID, endUserID st
 		KeyMasked: MaskAPIKey(plain), CreatedAt: now, UpdatedAt: now,
 		DailySpendingLimit: cols.Period.Day, PeriodSpendingLimits: cols.Period,
 		QuotaLimits: matrix, ModelRules: nonNilRules(policy.ModelRules), Pricing: pricing,
+		TemplateID: template.ID, TemplateName: template.Name,
 	}
 	result.PlaintextKey = plain
 	return result, nil
@@ -132,9 +142,24 @@ func (s *Service) UpdateKeyWithPatch(ctx context.Context, tenantID, endUserID, k
 		return err
 	}
 	currentPolicy := decodeAccountPolicy(keyID, policyJSON)
-	matrix, policy, err := planKeyQuota(sqlapikey.OwnedKeyQuotaMatrix(period, currentPolicy), currentPolicy, patch, account)
+	currentMatrix := sqlapikey.OwnedKeyQuotaMatrix(period, currentPolicy)
+	template, err := templateOfPatchTx(ctx, tx, tenantID, endUserID, patch)
 	if err != nil {
 		return err
+	}
+	matrix, policy := currentMatrix, currentPolicy
+	if template.ID != "" {
+		matrix, policy = template.QuotaLimits, quota.AccessPolicy{ModelRules: template.ModelRules}
+	}
+	matrix, policy, err = planKeyQuota(matrix, policy, patch, account)
+	if err != nil {
+		return err
+	}
+	// 改了模板管的值却没说跟哪个模板，就不再跟随，否则下次改模板会把这次的改动盖掉。
+	if patch.TemplateID != nil || matrix != currentMatrix || quota.EncodeAccessPolicy(policy) != quota.EncodeAccessPolicy(currentPolicy) {
+		if err := followTemplateTx(ctx, tx, keyID, template.ID); err != nil {
+			return err
+		}
 	}
 	pricing, err := planKeyPricing(decodePricing("api key", keyID, pricingJSON), patch)
 	if err != nil {

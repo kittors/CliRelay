@@ -31,6 +31,9 @@ var (
 	ErrValidation              = errors.New("validation failed")
 	ErrDuplicateKeyName        = errors.New("duplicate key name")
 	ErrLastKey                 = errors.New("cannot delete last api key")
+	ErrDuplicateTemplateName   = errors.New("duplicate key template name")
+	ErrTooManyTemplates        = errors.New("too many key templates")
+	ErrTemplateChanged         = errors.New("key template was changed by somebody else")
 	ErrNotFound                = errors.New("not found")
 	ErrPeriodDayLegacyConflict = errors.New("period day legacy conflict")
 	// ErrQuotaLegacyConflict：同一个额度格子在旧字段（daily-limit 等）与 quota-limits

@@ -51,6 +51,13 @@ const (
 	// ManageKeys is creating, changing, rotating and deleting one's own API keys.
 	// Without it a user still sees and copies them.
 	ManageKeys Feature = "manage-keys"
+	// KeyLimits is deciding what one's own keys may use of the account: their
+	// limits and their rules per model. Without it only the administrator sets
+	// them; the keys are still the user's to create, rename and delete.
+	KeyLimits Feature = "key-limits"
+	// KeyTemplates is keeping such limits as templates that several of one's own
+	// keys follow (enduser.KeyTemplate).
+	KeyTemplates Feature = "key-templates"
 	// PrivacyMasking is the records of what was masked in one's own requests.
 	PrivacyMasking Feature = "privacy-masking"
 	// Billing is buying a plan. The tenant also has to offer one.
@@ -58,9 +65,11 @@ const (
 )
 
 // builtin is what applies until a tenant decides. What a user does with their
-// own keys, requests and orders starts on, and so do their own figures. What tells them about the tenant's
-// upstreams and accounts starts off, and so does the news from outside, because
-// it makes the server read somebody else's page.
+// own keys, requests and orders starts on, and so do their own figures. What
+// tells them about the tenant's upstreams and accounts starts off, and so does
+// the news from outside, because it makes the server read somebody else's page.
+// Templates start off as well: they are for users with many keys, and one page
+// more for everybody else.
 var builtin = map[Feature]bool{
 	TodayUsage:     true,
 	RequestsLeft:   true,
@@ -71,6 +80,8 @@ var builtin = map[Feature]bool{
 	ResetPeriods:   false,
 	QuotaResets:    false,
 	ManageKeys:     true,
+	KeyLimits:      true,
+	KeyTemplates:   false,
 	PrivacyMasking: true,
 	Billing:        true,
 }
@@ -82,11 +93,13 @@ var builtin = map[Feature]bool{
 var requires = map[Feature]Feature{
 	AccountPools: ServiceStatus,
 	ResetPeriods: AccountPools,
+	KeyLimits:    ManageKeys,
+	KeyTemplates: KeyLimits,
 }
 
 // Features lists every feature in the order the panel shows them.
 func Features() []Feature {
-	return append(KeyFeatures(), ManageKeys, PrivacyMasking, Billing)
+	return append(KeyFeatures(), ManageKeys, KeyLimits, KeyTemplates, PrivacyMasking, Billing)
 }
 
 // KeyFeatures lists the ones the lookup of a single API key shows; the others

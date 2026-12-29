@@ -41,6 +41,10 @@ func registerIdentityAuthRoutes(engine *gin.Engine, h *managementhandlers.Handle
 	portal.POST("/api-keys/:id/rotate", h.PostPortalAPIKeyRotate)
 	portal.POST("/api-keys/:id/period-spending/reset", h.PostPortalAPIKeyPeriodSpendingReset)
 	portal.DELETE("/api-keys/:id", h.DeletePortalAPIKey)
+	portal.GET("/key-templates", h.GetPortalKeyTemplates)
+	portal.POST("/key-templates", h.PostPortalKeyTemplate)
+	portal.PUT("/key-templates/:id", h.PutPortalKeyTemplate)
+	portal.DELETE("/key-templates/:id", h.DeletePortalKeyTemplate)
 	// The signed-in user's own sensitive words, while the tenant allows them.
 	portal.GET("/word-policy", h.GetPortalWordPolicy)
 	portal.PUT("/word-policy", h.PutPortalWordPolicy)

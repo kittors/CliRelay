@@ -111,6 +111,10 @@ type KeyPatch struct {
 	// Pricing 非 nil 时整体替换这把 Key 的计费倍率，它优先于账号与模板的倍率。
 	// 只有管理员能改，门户接口不接受它。
 	Pricing *quota.Pricing
+	// TemplateID 让 Key 跟着账号自己的一个 Key 权限模板（KeyTemplate）：子额度与按模型规则
+	// 换成模板的，以后随模板变；不能与子额度、规则一起提交。空串表示不再跟随，保留现在
+	// 的值。没带它却改了子额度或规则的，也不再跟随。
+	TemplateID *string
 }
 
 type APIKey struct {
@@ -135,6 +139,9 @@ type APIKey struct {
 	QuotaLimits quota.Matrix      `json:"quota-limits"`
 	ModelRules  []quota.ModelRule `json:"model-rules"`
 	QuotaUsage  *quota.UsageView  `json:"quota-usage,omitempty"`
+	// TemplateID 与 TemplateName 是它跟着的 Key 权限模板，没有跟随时为空。
+	TemplateID   string `json:"template_id,omitempty"`
+	TemplateName string `json:"template_name,omitempty"`
 	// Pricing 是这把 Key 自己的计费倍率，没设时跟随账号；只给管理端。
 	Pricing quota.Pricing `json:"pricing,omitzero"`
 	// RealSpending 是倍率之前的真实花费，全按原价计费时没有；只给管理端。

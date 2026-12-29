@@ -509,7 +509,11 @@ func capProfileOwnedKeysTx(tx *sql.Tx, tenantID string, profiles []PermissionPro
 		}
 		out = append(out, cells...)
 	}
-	return out, nil
+	return out, CapKeyTemplatesTx(tx, tenantID, "", func(profileID string, ownTotal float64) (quota.Matrix, bool) {
+		ceiling, ok := ceilings[profileID]
+		ceiling.Cost.Lifetime += ownTotal
+		return ceiling, ok
+	}, now)
 }
 
 // OwnedKeyQuotaMatrix 是账号下 Key 的完整子额度矩阵。

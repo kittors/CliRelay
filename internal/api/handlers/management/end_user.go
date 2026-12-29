@@ -609,7 +609,7 @@ func (h *Handler) PostPortalAPIKey(c *gin.Context) {
 	if !ok {
 		return
 	}
-	_, patch, ok := bindPortalKeyMutation(c)
+	_, patch, ok := h.bindPortalKeyMutation(c, user)
 	if !ok {
 		return
 	}
@@ -634,7 +634,7 @@ func (h *Handler) PatchPortalAPIKey(c *gin.Context) {
 	if !ok {
 		return
 	}
-	body, patch, ok := bindPortalKeyMutation(c)
+	body, patch, ok := h.bindPortalKeyMutation(c, user)
 	if !ok {
 		return
 	}

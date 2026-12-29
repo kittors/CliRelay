@@ -3,6 +3,7 @@ package management
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 )
 
@@ -26,12 +27,21 @@ func portalKeyView(key enduser.APIKey, display portalDisplay) enduser.APIKey {
 }
 
 // bindPortalKeyMutation 是门户用户改自己的 Key。倍率由管理员定，用户带上它就拒绝，
-// 不静默忽略。
-func bindPortalKeyMutation(c *gin.Context) (keyMutationBody, enduser.KeyPatch, bool) {
+// 不静默忽略；子额度、按模型规则和模板各要管理员开放了才能改。
+func (h *Handler) bindPortalKeyMutation(c *gin.Context, user enduser.User) (keyMutationBody, enduser.KeyPatch, bool) {
 	body, patch, ok := bindKeyMutation(c)
-	if ok && patch.Pricing != nil {
+	if !ok {
+		return body, patch, false
+	}
+	if patch.Pricing != nil {
 		endUserError(c, enduser.ErrPermissionDenied)
 		return body, enduser.KeyPatch{}, false
 	}
-	return body, patch, ok
+	if patch.ChangesLimits() && !h.portalFeatureGiven(c, user, portalaccess.KeyLimits) {
+		return body, enduser.KeyPatch{}, false
+	}
+	if patch.TemplateID != nil && !h.portalFeatureGiven(c, user, portalaccess.KeyTemplates) {
+		return body, enduser.KeyPatch{}, false
+	}
+	return body, patch, true
 }

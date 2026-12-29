@@ -263,19 +263,25 @@ func (h *Handler) answerPortalAccess(c *gin.Context, tenantID string, settings p
 // tenant must also give that feature to the user.
 func (h *Handler) portalFeatureAccess(c *gin.Context, feature portalaccess.Feature) (enduser.User, bool) {
 	user, ok := h.portalKeyAccess(c)
-	if !ok {
-		return enduser.User{}, false
-	}
-	settings, _, err := store.PortalAccessSettings{}.Load(c.Request.Context(), user.TenantID)
-	if err != nil {
-		writeInternalError(c, "读取门户功能权限", err)
-		return enduser.User{}, false
-	}
-	if !settings.Allowed(accountPortalScope(user), feature) {
-		writeError(c, http.StatusForbidden, "portal_feature_off", "管理员没有为你的账号开放这项功能")
+	if !ok || !h.portalFeatureGiven(c, user, feature) {
 		return enduser.User{}, false
 	}
 	return user, true
+}
+
+// portalFeatureGiven reports whether the tenant gives the user that feature, and
+// answers the request if it does not.
+func (h *Handler) portalFeatureGiven(c *gin.Context, user enduser.User, feature portalaccess.Feature) bool {
+	settings, _, err := store.PortalAccessSettings{}.Load(c.Request.Context(), user.TenantID)
+	if err != nil {
+		writeInternalError(c, "读取门户功能权限", err)
+		return false
+	}
+	if !settings.Allowed(accountPortalScope(user), feature) {
+		writeError(c, http.StatusForbidden, "portal_feature_off", "管理员没有为你的账号开放这项功能")
+		return false
+	}
+	return true
 }
 
 func accountPortalScope(user enduser.User) portalaccess.Scope {

@@ -10,7 +10,7 @@ import (
 func TestSettingsStartWithTheUsersOwnThings(t *testing.T) {
 	var none Settings
 	for _, feature := range Features() {
-		want := !slices.Contains([]Feature{ServiceStatus, AccountPools, ResetPeriods, QuotaResets}, feature)
+		want := !slices.Contains([]Feature{ServiceStatus, AccountPools, ResetPeriods, QuotaResets, KeyTemplates}, feature)
 		if none.Allowed(Scope{}, feature) != want || none.Allowed(Scope{ProfileID: "any"}, feature) != want {
 			t.Errorf("%s: %v before the tenant decides, want %v", feature, !want, want)
 		}
@@ -44,6 +44,20 @@ func TestAFeatureNeedsTheOneItIsAPartOf(t *testing.T) {
 	}
 	if got := s.For(Scope{ProfileID: "vip"}); !got[ServiceStatus] || !got[AccountPools] || !got[ResetPeriods] || got[QuotaResets] {
 		t.Fatalf("vip gets %+v", got)
+	}
+
+	// Templates hold limits, and limits are a part of managing the keys.
+	keys := Settings{
+		Default:  map[Feature]bool{KeyTemplates: true},
+		Accounts: map[string]map[Feature]bool{"ann": {KeyLimits: false}, "bo": {ManageKeys: false}},
+	}
+	for account, by := range map[string]Feature{"ann": KeyLimits, "bo": ManageKeys, "cy": ""} {
+		if got := keys.BlockedBy(Scope{AccountID: account}, KeyTemplates); got != by {
+			t.Fatalf("%s: templates blocked by %q, want %q", account, got, by)
+		}
+	}
+	if keys.Allowed(Scope{AccountID: "bo"}, KeyLimits) || !keys.Allowed(Scope{AccountID: "ann"}, ManageKeys) {
+		t.Fatal("limits need the keys, and the keys do not need the limits")
 	}
 }
 

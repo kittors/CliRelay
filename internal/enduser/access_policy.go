@@ -366,7 +366,9 @@ func capOwnedKeysToAccountTx(ctx context.Context, tx *sql.Tx, tenantID, endUserI
 		}
 		capped = append(capped, cells...)
 	}
-	return capped, nil
+	return capped, sqlapikey.CapKeyTemplatesTx(tx, tenantID, endUserID, func(string, float64) (quota.Matrix, bool) {
+		return account.Matrix, true
+	}, now)
 }
 
 // AccountQuota 把账号行转换成网关使用的额度结构。列表批量计算生效值时用它，

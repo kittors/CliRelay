@@ -109,6 +109,9 @@ func laterRuntimeMigrations() []Migration {
 		// Announcements to portal users and key holders. See
 		// announcement_migrations.go.
 		{Version: "202612300003_announcements", SQL: announcementsSQL},
+		// The templates portal users keep for their own API keys. See
+		// key_template_migrations.go.
+		{Version: "202612300004_portal_key_templates", SQL: portalKeyTemplatesSQL},
 	}
 }
 

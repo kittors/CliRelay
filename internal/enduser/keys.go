@@ -148,6 +148,16 @@ func (s *Service) ListKeys(ctx context.Context, tenantID, endUserID string) ([]A
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	followed, err := s.followedTemplates(ctx, tenantID, endUserID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].TemplateID, out[i].TemplateName = followed[out[i].ID].ID, followed[out[i].ID].Name
+	}
 	if usage.RuntimeDB() == nil {
 		return out, nil
 	}

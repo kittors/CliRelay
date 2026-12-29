@@ -200,11 +200,12 @@ type keyMutationBody struct {
 	QuotaLimits          *quota.MatrixPatch               `json:"quota-limits"`
 	ModelRules           *[]quota.ModelRule               `json:"model-rules"`
 	Pricing              *quota.Pricing                   `json:"pricing"`
+	TemplateID           *string                          `json:"template_id"`
 }
 
 func (b keyMutationBody) isEmpty() bool {
 	return b.Name == nil && b.Disabled == nil && b.DailySpendingLimit == nil && b.PeriodSpendingLimits == nil &&
-		b.QuotaLimits == nil && b.ModelRules == nil && b.Pricing == nil
+		b.QuotaLimits == nil && b.ModelRules == nil && b.Pricing == nil && b.TemplateID == nil
 }
 
 // bindKeyMutation 解析请求体并把旧的日额度字段并入周期补丁；失败时已写好响应。
@@ -225,7 +226,7 @@ func bindKeyMutation(c *gin.Context) (keyMutationBody, enduser.KeyPatch, bool) {
 	}
 	return body, enduser.KeyPatch{
 		Name: body.Name, Disabled: body.Disabled, Period: periodPatch,
-		QuotaLimits: body.QuotaLimits, ModelRules: body.ModelRules, Pricing: body.Pricing,
+		QuotaLimits: body.QuotaLimits, ModelRules: body.ModelRules, Pricing: body.Pricing, TemplateID: body.TemplateID,
 	}, true
 }
 

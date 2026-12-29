@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 64 {
-		t.Fatalf("RuntimeMigrations len = %d, want 64", len(migrations))
+	if len(migrations) != 65 {
+		t.Fatalf("RuntimeMigrations len = %d, want 65", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -271,6 +271,14 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS announcements") ||
 		strings.Contains(got.SQL, "UPDATE runtime_settings") || strings.Contains(got.SQL, "DELETE FROM") {
 		t.Fatalf("announcements migration = %q: %q", got.Version, got.SQL)
+	}
+	// Key templates of portal users: two new tables, and nothing a node of the
+	// previous build reads or writes.
+	if got := migrations[64]; got.Version != "202612300004_portal_key_templates" ||
+		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS portal_key_templates") ||
+		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS portal_key_template_keys") ||
+		strings.Contains(got.SQL, "ALTER TABLE") {
+		t.Fatalf("key templates migration = %q: %q", got.Version, got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.
