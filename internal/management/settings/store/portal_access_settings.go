@@ -18,10 +18,28 @@ var ErrPortalAccessNotPersistent = errors.New("the portal access settings cannot
 // a runtime_settings row of that tenant.
 type PortalAccessSettings struct{}
 
-// Load returns the tenant's settings. Unlike what a tenant publishes, a row
-// nobody can read is an error: the settings may be withholding something, and
-// falling back to the defaults would hand it out.
-func (PortalAccessSettings) Load(ctx context.Context, tenantID string) (portalaccess.Settings, int64, error) {
+// Load returns the tenant's settings. A row nobody can read is an error: the
+// settings may be withholding something, and falling back to the defaults would
+// hand it out. Only such a row comes with a version, so that Update can replace
+// it.
+func (s PortalAccessSettings) Load(ctx context.Context, tenantID string) (portalaccess.Settings, int64, error) {
+	settings, version, err := s.loadRow(ctx, tenantID)
+	if err != nil {
+		return portalaccess.Settings{}, version, err
+	}
+	// Whether the service status is published used to be part of the notice's
+	// row. It is read there until the tenant's own row says it.
+	if _, merged := settings.Default[portalaccess.AccountPools]; merged {
+		return settings, version, nil
+	}
+	published, _, err := ServiceStatusSettings{}.Load(ctx, tenantID)
+	if err != nil {
+		return portalaccess.Settings{}, 0, err
+	}
+	return settings.Merged(published.Enabled, published.ShowPools), version, nil
+}
+
+func (PortalAccessSettings) loadRow(ctx context.Context, tenantID string) (portalaccess.Settings, int64, error) {
 	if !usage.ConfigStoreAvailable() {
 		return portalaccess.Settings{}, 0, nil
 	}
@@ -48,6 +66,11 @@ func (s PortalAccessSettings) Update(ctx context.Context, tenantID string, chang
 		if err != nil && version == 0 {
 			return portalaccess.Settings{}, err
 		}
+		if err != nil {
+			// Nobody can read the row, so this save replaces it. Naming both keeps
+			// the next Load from taking them over from the old place.
+			current = portalaccess.Settings{}.Merged(false, false)
+		}
 		next, err := change(current)
 		if err != nil {
 			return portalaccess.Settings{}, err
@@ -63,7 +86,8 @@ func (s PortalAccessSettings) Update(ctx context.Context, tenantID string, chang
 }
 
 // AnyTenantAllows reports whether some tenant gives feature to at least one of
-// its users.
+// its users. It reads the rows as they are, so it is only for a feature that is
+// no part of another one.
 func (PortalAccessSettings) AnyTenantAllows(ctx context.Context, feature portalaccess.Feature) (bool, error) {
 	payloads, err := usage.RuntimeSettingPayloadsByKeyContext(ctx, portalaccess.SettingKey)
 	if err != nil {

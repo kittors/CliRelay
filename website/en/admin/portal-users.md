@@ -21,6 +21,10 @@ Create a portal user all the same and send only the key. They can open `/manage/
 
 With one account per person, a lost key is simply replaced, and usage and quota stay with the person.
 
+## What they get in the portal
+
+Portal features in the person's menu lists every feature, whether they get it, and what decides it. Change it in the [portal settings](/en/admin/portal-settings) for everybody, or in their [quota template](/en/admin/quota-templates).
+
 ## Disable, release, delete
 
 | Action | Effect |

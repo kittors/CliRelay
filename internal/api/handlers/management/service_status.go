@@ -17,20 +17,20 @@ import (
 
 // The service status has two sides:
 //
-//	GET/PUT /service-status                    what the tenant publishes
+//	GET/PUT /service-status                    the tenant's notice to its users
 //	POST    /v0/management/public/service-status   what its users read
 //
 // The public side answers whoever proves to be one of the tenant's users the way
 // the other public lookups do (a portal session, or the key itself), and says
-// {"enabled": false} until the tenant turns it on. See package servicestatus for
-// what it does and does not reveal.
+// {"enabled": false} to a user who does not get portalaccess.ServiceStatus. See
+// package servicestatus for what it does and does not reveal.
 
-// serviceStatusResponse is the body of the public route. Status is absent while
-// the tenant publishes nothing.
+// serviceStatusResponse is the body of the public route. Status is absent for a
+// user who does not get it.
 type serviceStatusResponse struct {
 	Enabled bool `json:"enabled"`
-	// Pools says whether the tenant publishes its account pools, so the panel can
-	// tell "not published" from "nothing to add up".
+	// Pools says whether the user is shown the account pools, so the panel can
+	// tell "not shown" from "nothing to add up".
 	Pools    bool       `json:"pools"`
 	Notice   string     `json:"notice,omitempty"`
 	NoticeAt *time.Time `json:"notice_at,omitempty"`
@@ -53,72 +53,76 @@ func (h *Handler) PostPublicServiceStatus(c *gin.Context) {
 		writeError(c, http.StatusUnauthorized, "invalid_api_key", "Invalid API key：该密钥不存在或已停用")
 		return
 	}
-	allowed, err := h.publicSubjectAllowed(c, subject, portalaccess.ServiceStatus)
+	access, profileID, err := h.publicSubjectAccess(c, subject)
 	if err != nil {
 		writeInternalError(c, "读取门户功能权限", err)
 		return
 	}
-	response, err := h.serviceStatus(c.Request.Context(), subject.TenantID)
+	// The notice is addressed to everyone, whatever else they may see.
+	settings, _, err := store.ServiceStatusSettings{}.Load(c.Request.Context(), subject.TenantID)
 	if err != nil {
-		log.WithError(err).Warn("service status: could not be computed")
-		// The notice needs none of the figures, and this is when it matters most.
-		if settings, _, loadErr := (store.ServiceStatusSettings{}).Load(c.Request.Context(), subject.TenantID); loadErr == nil && settings.Notice != "" {
-			c.JSON(http.StatusOK, serviceStatusResponse{Notice: settings.Notice, NoticeAt: settings.NoticeAt})
-			return
-		}
-		writeError(c, http.StatusInternalServerError, "service_status_failed", "服务状态暂时无法计算，请稍后重试")
+		writeInternalError(c, "读取公告", err)
 		return
 	}
-	if !allowed {
-		// The notice is addressed to everyone, whatever else they may see.
-		response = serviceStatusResponse{Notice: response.Notice, NoticeAt: response.NoticeAt}
+	response := serviceStatusResponse{Notice: settings.Notice, NoticeAt: settings.NoticeAt}
+	if access.Allowed(profileID, portalaccess.ServiceStatus) {
+		pools := access.Allowed(profileID, portalaccess.AccountPools)
+		status, err := h.serviceStatus(c.Request.Context(), subject.TenantID, pools)
+		switch {
+		case err == nil:
+			response.Enabled, response.Pools, response.Status = true, pools, &status
+		case settings.Notice != "":
+			// The notice needs none of the figures, and this is when it matters most.
+			log.WithError(err).Warn("service status: could not be computed")
+		default:
+			log.WithError(err).Warn("service status: could not be computed")
+			writeError(c, http.StatusInternalServerError, "service_status_failed", "服务状态暂时无法计算，请稍后重试")
+			return
+		}
 	}
 	c.JSON(http.StatusOK, response)
 }
 
-func (h *Handler) serviceStatus(ctx context.Context, tenantID string) (serviceStatusResponse, error) {
-	return h.statusCache.get(ctx, tenantID, usage.NowInUsageZone(), func(ctx context.Context, now time.Time) (serviceStatusResponse, error) {
-		return h.computeServiceStatus(ctx, tenantID, now)
+// serviceStatus is the tenant's status, with or without its account pools: a
+// profile may withhold them from its users, so the two are kept apart.
+func (h *Handler) serviceStatus(ctx context.Context, tenantID string, pools bool) (servicestatus.Status, error) {
+	key := tenantID
+	if pools {
+		key += "/pools"
+	}
+	return h.statusCache.get(ctx, key, usage.NowInUsageZone(), func(ctx context.Context, now time.Time) (servicestatus.Status, error) {
+		return h.computeServiceStatus(ctx, tenantID, pools, now)
 	})
 }
 
-func (h *Handler) computeServiceStatus(ctx context.Context, tenantID string, now time.Time) (serviceStatusResponse, error) {
-	settings, _, err := store.ServiceStatusSettings{}.Load(ctx, tenantID)
-	if err != nil {
-		return serviceStatusResponse{}, err
-	}
-	// The notice stands on its own: "we are migrating tonight" is worth saying
-	// even by a tenant that does not publish its health.
-	response := serviceStatusResponse{Enabled: settings.Enabled, Notice: settings.Notice, NoticeAt: settings.NoticeAt}
-	if !settings.Enabled {
-		return response, nil
-	}
+func (h *Handler) computeServiceStatus(ctx context.Context, tenantID string, pools bool, now time.Time) (servicestatus.Status, error) {
 	in := servicestatus.Input{Now: now}
 	end := now.Add(time.Minute)
+	var err error
 	if in.Minutes, err = usage.ServiceHealthByMinute(tenantID, now.Add(-servicestatus.RecentWindow), end); err != nil {
-		return serviceStatusResponse{}, err
+		return servicestatus.Status{}, err
 	}
 	if in.ByHour, err = usage.ServiceHealthByHour(tenantID, servicestatus.FirstHour(now), now.Add(time.Hour)); err != nil {
-		return serviceStatusResponse{}, err
+		return servicestatus.Status{}, err
 	}
 	if in.PerMinute, err = usage.RequestsPerMinute(tenantID, now.Add(-24*time.Hour), end); err != nil {
-		return serviceStatusResponse{}, err
+		return servicestatus.Status{}, err
 	}
-	if settings.ShowPools {
-		response.Pools = true
+	if pools {
 		if in.Accounts, err = (alertSources{authManager: h.currentAuthManager}).Accounts(ctx, tenantID, now); err != nil {
-			return serviceStatusResponse{}, err
+			return servicestatus.Status{}, err
 		}
 		if in.History, err = loadPoolHistory(in.Accounts, readPoolReadings, now); err != nil {
-			return serviceStatusResponse{}, err
+			return servicestatus.Status{}, err
 		}
 	}
-	status := servicestatus.Build(in)
-	response.Status = &status
-	return response, nil
+	return servicestatus.Build(in), nil
 }
 
 // serviceStatusSettingsResponse is the body of GET and PUT /service-status.
+// Its enabled and show_pools are the switches of portalaccess.ServiceStatus and
+// portalaccess.AccountPools, under the names a panel from before 2026-12-29 knows
+// them by.
 type serviceStatusSettingsResponse struct {
 	servicestatus.Settings
 	NoticeMaxLength int `json:"notice_max_length"`
@@ -127,30 +131,42 @@ type serviceStatusSettingsResponse struct {
 	NoticeEdits bool `json:"notice_edits"`
 }
 
-func serviceStatusSettingsView(settings servicestatus.Settings) serviceStatusSettingsResponse {
-	return serviceStatusSettingsResponse{Settings: settings, NoticeMaxLength: servicestatus.MaxNoticeRunes, NoticeEdits: true}
-}
-
-// GetServiceStatusSettings returns what the effective tenant publishes.
-func (h *Handler) GetServiceStatusSettings(c *gin.Context) {
-	settings, _, err := store.ServiceStatusSettings{}.Load(c.Request.Context(), effectiveTenantID(c))
+func (h *Handler) answerServiceStatusSettings(c *gin.Context, tenantID string, settings servicestatus.Settings) {
+	access, _, err := store.PortalAccessSettings{}.Load(c.Request.Context(), tenantID)
 	if err != nil {
-		writeInternalError(c, "读取服务状态公开设置", err)
+		writeInternalError(c, "读取门户功能权限", err)
 		return
 	}
-	c.JSON(http.StatusOK, serviceStatusSettingsView(settings))
+	settings.Enabled, _ = access.On("", portalaccess.ServiceStatus)
+	settings.ShowPools, _ = access.On("", portalaccess.AccountPools)
+	c.JSON(http.StatusOK, serviceStatusSettingsResponse{Settings: settings, NoticeMaxLength: servicestatus.MaxNoticeRunes, NoticeEdits: true})
+}
+
+// GetServiceStatusSettings returns the effective tenant's notice.
+func (h *Handler) GetServiceStatusSettings(c *gin.Context) {
+	tenantID := strings.TrimSpace(effectiveTenantID(c))
+	settings, _, err := store.ServiceStatusSettings{}.Load(c.Request.Context(), tenantID)
+	if err != nil {
+		writeInternalError(c, "读取公告", err)
+		return
+	}
+	h.answerServiceStatusSettings(c, tenantID, settings)
 }
 
 // PutServiceStatusSettings changes the fields the body names and keeps the rest.
 func (h *Handler) PutServiceStatusSettings(c *gin.Context) {
-	var change servicestatus.Change
+	var change struct {
+		servicestatus.Change
+		Enabled   *bool `json:"enabled"`
+		ShowPools *bool `json:"show_pools"`
+	}
 	if err := c.ShouldBindJSON(&change); err != nil {
 		writeInvalidBodyError(c, err)
 		return
 	}
 	tenantID := strings.TrimSpace(effectiveTenantID(c))
 	saved, err := store.ServiceStatusSettings{}.Update(c.Request.Context(), tenantID, func(s servicestatus.Settings) (servicestatus.Settings, error) {
-		return s.Apply(change, time.Now())
+		return s.Apply(change.Change, time.Now())
 	})
 	switch {
 	case errors.Is(err, servicestatus.ErrNoticeTooLong):
@@ -163,10 +179,21 @@ func (h *Handler) PutServiceStatusSettings(c *gin.Context) {
 		writeError(c, http.StatusServiceUnavailable, "service_status_not_persistent", "没有可用的数据库，设置无法保存")
 		return
 	case err != nil:
-		writeInternalError(c, "保存服务状态公开设置", err)
+		writeInternalError(c, "保存公告", err)
 		return
 	}
-	// The other nodes catch up within the cache's lifetime.
-	h.statusCache.forget(tenantID)
-	c.JSON(http.StatusOK, serviceStatusSettingsView(saved))
+	switches := map[portalaccess.Feature]bool{}
+	if change.Enabled != nil {
+		switches[portalaccess.ServiceStatus] = *change.Enabled
+	}
+	if change.ShowPools != nil {
+		switches[portalaccess.AccountPools] = *change.ShowPools
+	}
+	if len(switches) > 0 {
+		if _, err := h.savePortalAccess(c.Request.Context(), tenantID, portalaccess.Change{Default: switches}); err != nil {
+			writePortalAccessError(c, err)
+			return
+		}
+	}
+	h.answerServiceStatusSettings(c, tenantID, saved)
 }

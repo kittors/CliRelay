@@ -151,6 +151,7 @@ func TestManagementAPIPostgresDataStackRegression(t *testing.T) {
 	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/reset-periods", `{"api_key":"sk-test-postgres-route"}`, http.StatusOK, `"enabled":false`)
 	client.expectStatus(t, http.MethodPut, "/v0/management/portal-access", `{"default":{"reset-periods":true}}`, http.StatusOK)
 	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/reset-periods", `{"api_key":"sk-test-postgres-route","days":30}`, http.StatusOK, `"enabled":true`)
+	client.expectStatus(t, http.MethodGet, "/v0/management/end-users/11111111-1111-1111-1111-111111111111/portal-access", "", http.StatusNotFound)
 	client.expectBodyContains(t, http.MethodGet, "/v0/management/quota-resets", "", http.StatusOK, `"reading":true`)
 	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/usage/summary", `{"api_key":"sk-test-postgres-route","days":1}`, http.StatusOK, `"total_calls":1`)
 
