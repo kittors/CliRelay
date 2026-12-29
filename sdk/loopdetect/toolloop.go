@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	"github.com/tidwall/gjson"
 )
 
@@ -80,7 +81,7 @@ func DetectToolLoop(p Protocol, body []byte, limits ToolLimits) (ToolLoop, bool)
 	if path == "" || !mayLoop(p, body, limits.Repeats) {
 		return ToolLoop{}, false
 	}
-	list := gjson.GetBytes(body, path)
+	list := gjson.Get(jsonview.String(body), path)
 	if !list.IsArray() {
 		return ToolLoop{}, false
 	}

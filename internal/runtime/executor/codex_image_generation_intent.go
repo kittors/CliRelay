@@ -3,6 +3,7 @@ package executor
 import (
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	"github.com/tidwall/gjson"
 )
 
@@ -89,15 +90,17 @@ var codexInjectedContextBlocks = []codexInjectedContextBlock{
 // the user's message. Walking back stops at that anchor, so an earlier ask that sits right
 // before it (a turn the user interrupted, say) does not leak into the current one.
 func classifyCodexImageGenerationIntent(body []byte) codexImageIntent {
-	input := gjson.GetBytes(body, "input")
+	request := jsonview.ParseObject(body)
+	return gradeCodexImageIntent(request.View("input"), codexInputItems(request))
+}
+
+// gradeCodexImageIntent is classifyCodexImageGenerationIntent for a request that is already
+// read; items are the elements of input when it is an array.
+func gradeCodexImageIntent(input gjson.Result, items []gjson.Result) codexImageIntent {
 	if input.Type == gjson.String {
 		level, _ := gradeCodexUserText(input.String())
 		return codexImageIntent{level: level}
 	}
-	if !input.IsArray() {
-		return codexImageIntent{}
-	}
-	items := input.Array()
 	last := -1
 	for i := len(items) - 1; i >= 0; i-- {
 		if isCodexMessageItem(items[i]) && codexMessageRole(items[i]) == "user" {

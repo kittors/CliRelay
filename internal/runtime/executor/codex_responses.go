@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -29,13 +30,15 @@ func sanitizeCodexResponsesRequest(body []byte, edits ...*codexBodyEdits) []byte
 		"max_completion_tokens",
 		"max_tokens",
 	})
-	body = stripCodexResponsesImageGenerationSize(body)
+	request := jsonview.ParseObject(body)
+	if sized := stripCodexResponsesImageGenerationSize(body, request.View("tools")); !samePayloadStorage(sized, body) {
+		body, request = sized, jsonview.ParseObject(sized)
+	}
 	// History hygiene: never forward multi-MB data:image blobs from Desktop session replay.
 	// With store=false, also remove server item IDs so upstream treats retained history as
 	// inline content instead of looking up items that were never persisted.
-	store := gjson.GetBytes(body, "store")
-	body = stripCodexHistoryDataURLImagesForStore(body, store.Exists() && !store.Bool(), edits...)
-	return body
+	store := request.View("store")
+	return stripCodexInputHistoryImages(body, request.View("input"), store.Exists() && !store.Bool(), edits...)
 }
 
 func stripCodexStoredHistoryItemReference(itemRaw string) (string, bool, bool) {
@@ -76,8 +79,7 @@ func codexHistoryItemIsReferenceOnly(item gjson.Result) bool {
 	return referenceOnly
 }
 
-func stripCodexResponsesImageGenerationSize(body []byte) []byte {
-	tools := gjson.GetBytes(body, "tools")
+func stripCodexResponsesImageGenerationSize(body []byte, tools gjson.Result) []byte {
 	if !tools.IsArray() {
 		return body
 	}

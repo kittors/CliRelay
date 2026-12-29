@@ -1,17 +1,33 @@
 package bodyutil
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonstrict"
 )
 
-// checkedJSONBodyKey holds the stored body CheckJSONRequestBody last passed.
+// checkedJSONBodyKey holds the checkedJSONBody CheckJSONRequestBody last passed.
 const checkedJSONBodyKey = "cliproxy.request_body_json_checked"
+
+// checkedJSONBody is a stored body that passed the check, and where its
+// top-level members are.
+type checkedJSONBody struct {
+	storage BodyStorage
+	outline *jsonstrict.Outline
+}
+
+func checkedBody(c *gin.Context, storage BodyStorage) (checkedJSONBody, bool) {
+	value, _ := c.Get(checkedJSONBodyKey)
+	checked, ok := value.(checkedJSONBody)
+	return checked, ok && checked.storage == storage
+}
 
 // CheckJSONRequestBody reports whether the request body is one strict JSON
 // text (see jsonstrict): a *jsonstrict.Error when it is not, or the error of
@@ -32,28 +48,79 @@ func CheckJSONRequestBody(c *gin.Context, limit int64) error {
 	if err != nil || storage == nil || storage.Size() == 0 {
 		return err
 	}
-	if checked, ok := c.Get(checkedJSONBodyKey); ok && checked == storage {
+	if _, ok := checkedBody(c, storage); ok {
 		return nil
 	}
+	var outline *jsonstrict.Outline
 	if storage.IsDisk() {
 		if _, err = storage.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		err = jsonstrict.CheckReader(storage)
+		outline, err = jsonstrict.CheckReaderOutline(storage)
 		if restoreErr := restoreRequestBody(c, storage); err == nil {
 			err = restoreErr
 		}
 	} else {
 		var data []byte
 		if data, err = storage.Bytes(); err == nil {
-			err = jsonstrict.Check(data)
+			outline, err = jsonstrict.CheckOutline(data)
 		}
 	}
 	if err != nil {
 		return err
 	}
-	c.Set(checkedJSONBodyKey, storage)
+	c.Set(checkedJSONBodyKey, checkedJSONBody{storage: storage, outline: outline})
 	return nil
+}
+
+// DecodeJSONRequestMembers is DecodeJSONRequestBody for a v that takes only the
+// top-level members named: "model" or "stream", out of a conversation that may
+// be tens of megabytes. It reads those members and nothing else of the body,
+// from where the check found them (see CheckJSONRequestBody), and decodes them
+// with encoding/json as DecodeJSONRequestBody would: a member whose name
+// differs only in case counts, and of several the last one wins.
+//
+// A body that is not one strict JSON object is decoded whole, so that what it
+// decodes to, or fails with, is DecodeJSONRequestBody's own answer.
+func DecodeJSONRequestMembers(c *gin.Context, limit int64, v any, names ...string) (err error) {
+	storage, err := GetRequestBodyStorage(c, limit)
+	if err != nil {
+		return err
+	}
+	if storage == nil || CheckJSONRequestBody(c, limit) != nil {
+		return DecodeJSONRequestBody(c, limit, v)
+	}
+	checked, ok := checkedBody(c, storage)
+	if !ok || !checked.outline.Object || checked.outline.Truncated {
+		return DecodeJSONRequestBody(c, limit, v)
+	}
+	defer func() {
+		if restoreErr := restoreRequestBody(c, storage); err == nil {
+			err = restoreErr
+		}
+	}()
+	members := []byte{'{'}
+	for _, member := range checked.outline.Members {
+		if !slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, member.Name) }) {
+			continue
+		}
+		if _, err = storage.Seek(member.Start, io.SeekStart); err != nil {
+			return err
+		}
+		value := make([]byte, member.End-member.Start)
+		if _, err = io.ReadFull(storage, value); err != nil {
+			return err
+		}
+		name, err := json.Marshal(member.Name)
+		if err != nil {
+			return err
+		}
+		if len(members) > 1 {
+			members = append(members, ',')
+		}
+		members = append(append(append(members, name...), ':'), value...)
+	}
+	return json.Unmarshal(append(members, '}'), v)
 }
 
 // RequestBodyProblem is how a model request is answered whose body could not

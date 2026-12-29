@@ -67,6 +67,14 @@ go test ./...
   go build -o /dev/null .
 )
 
+# third_party/gjson is a module of its own as well: gjson with its string scans
+# changed. Its own tests are what says that no answer changed with them.
+(
+  cd third_party/gjson
+  go vet ./...
+  go test ./...
+)
+
 # Enforce the decoupling instead of trusting it: the updater must not acquire a
 # dependency on the application it updates, or on anything else. If this fails, the
 # fix is to move the data into the protocol, not to relax the check.

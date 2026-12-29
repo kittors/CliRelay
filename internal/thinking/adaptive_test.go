@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/registry"
+	"github.com/router-for-me/CLIProxyAPI/v6/sdk/jsonview"
 )
 
 func TestConvertMaxLevelRoundTrips(t *testing.T) {
@@ -86,7 +87,7 @@ func TestExtractClaudeConfigReadsAdaptiveShapes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := extractClaudeConfig([]byte(tc.body)); got != tc.want {
+			if got := extractClaudeConfig(jsonview.ParseObject([]byte(tc.body))); got != tc.want {
 				t.Fatalf("extractClaudeConfig = %+v, want %+v", got, tc.want)
 			}
 		})

@@ -46,6 +46,7 @@ WORKDIR /app
 
 COPY go.mod go.sum ./
 COPY updater/go.mod ./updater/go.mod
+COPY third_party/gjson/go.mod third_party/gjson/go.sum ./third_party/gjson/
 RUN go mod download
 
 COPY . .
