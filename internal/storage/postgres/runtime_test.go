@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 63 {
-		t.Fatalf("RuntimeMigrations len = %d, want 63", len(migrations))
+	if len(migrations) != 64 {
+		t.Fatalf("RuntimeMigrations len = %d, want 64", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -264,6 +264,13 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 		!strings.Contains(got.SQL, "usage_rollup_buckets ADD COLUMN IF NOT EXISTS billed_delta DOUBLE PRECISION NOT NULL DEFAULT 0") ||
 		strings.Contains(got.SQL, "UPDATE") {
 		t.Fatalf("billed usage migration = %q: %q", got.Version, got.SQL)
+	}
+	// Announcements: one new table. The notices it takes over stay where they are,
+	// for nodes of the previous build.
+	if got := migrations[63]; got.Version != "202612300003_announcements" ||
+		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS announcements") ||
+		strings.Contains(got.SQL, "UPDATE runtime_settings") || strings.Contains(got.SQL, "DELETE FROM") {
+		t.Fatalf("announcements migration = %q: %q", got.Version, got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

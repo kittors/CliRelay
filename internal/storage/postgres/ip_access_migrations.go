@@ -106,6 +106,9 @@ func laterRuntimeMigrations() []Migration {
 		// billed. See billing_rate_migrations.go.
 		{Version: "202612300001_billing_pricing", SQL: billingPricingSQL},
 		{Version: "202612300002_billed_usage", SQL: billedUsageSQL},
+		// Announcements to portal users and key holders. See
+		// announcement_migrations.go.
+		{Version: "202612300003_announcements", SQL: announcementsSQL},
 	}
 }
 

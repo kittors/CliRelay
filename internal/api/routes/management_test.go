@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 456; got != want {
+	if got, want := len(routes), 463; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -237,6 +237,12 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodGet, "/v0/management/service-status", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/service-status", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/quota-resets", "tenant_settings.read"},
+		{http.MethodGet, "/v0/management/announcements", "tenant_settings.read"},
+		{http.MethodGet, "/v0/management/announcements/audience", "tenant_settings.read"},
+		{http.MethodPost, "/v0/management/announcements", "tenant_settings.write"},
+		{http.MethodPut, "/v0/management/announcements/a-1", "tenant_settings.write"},
+		{http.MethodPost, "/v0/management/announcements/a-1/withdraw", "tenant_settings.write"},
+		{http.MethodDelete, "/v0/management/announcements/a-1", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/portal-access", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/portal-access", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/end-users/user-1/portal-access", "end_users.read"},
@@ -578,6 +584,12 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/logging-to-file",
 		"GET /v0/management/logs",
 		"GET /v0/management/logs-max-total-size-mb",
+		"GET /v0/management/announcements",
+		"GET /v0/management/announcements/audience",
+		"POST /v0/management/announcements",
+		"PUT /v0/management/announcements/:id",
+		"POST /v0/management/announcements/:id/withdraw",
+		"DELETE /v0/management/announcements/:id",
 		"GET /v0/management/service-status",
 		"GET /v0/management/quota-resets",
 		"GET /v0/management/portal-access",
@@ -730,6 +742,7 @@ func expectedManagementRoutes() []string {
 		"POST /v0/management/proxy-pool/:id/adopt",
 		"POST /v0/management/public/usage",
 		"POST /v0/management/public/service-status",
+		"POST /v0/management/public/announcements",
 		"POST /v0/management/public/quota-resets",
 		"POST /v0/management/public/reset-periods",
 		"POST /v0/management/public/usage/chart-data",

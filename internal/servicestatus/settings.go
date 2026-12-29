@@ -8,74 +8,14 @@
 // requests or accounts the operator has is the operator's business.
 package servicestatus
 
-import (
-	"errors"
-	"strings"
-	"time"
-	"unicode/utf8"
-)
-
 // SettingKey is the tenant's runtime_settings row.
 const SettingKey = "service-status"
 
-// MaxNoticeRunes bounds the operator's message: it is a line on a status board,
-// not an article.
-const MaxNoticeRunes = 500
-
-// ErrNoticeTooLong is returned for a notice over MaxNoticeRunes.
-var ErrNoticeTooLong = errors.New("the notice is longer than 500 characters")
-
-// ErrNoticeChanged is returned when somebody else has replaced the notice since
-// the editor read it.
-var ErrNoticeChanged = errors.New("the notice was changed by somebody else")
-
-// Settings is the tenant's message to its portal users.
+// Settings is what the tenant published until 2026-12-29: the status itself, and
+// what is left of the account pools. Both are switches of package portalaccess
+// now, and only read here for a tenant whose row there does not say it yet. The
+// row also held the notice, which package announcement has taken over.
 type Settings struct {
-	// Enabled and ShowPools published the service status and what is left of the
-	// account pools until 2026-12-29. They are switches of package portalaccess
-	// now, and only read for a tenant whose row there does not say it yet.
 	Enabled   bool `json:"enabled"`
 	ShowPools bool `json:"show_pools"`
-	// Notice is a message to the users, shown while it is not empty.
-	Notice string `json:"notice"`
-	// NoticeAt is when the notice was published. The panel also tells by it which
-	// notice a user has already put away, so a quiet edit keeps it.
-	NoticeAt *time.Time `json:"notice_at,omitempty"`
-}
-
-// Change is a partial update: a nil field stays as it is.
-type Change struct {
-	Notice *string `json:"notice"`
-	// NoticeBase is the notice the editor started from. Two people may write one
-	// at the same time, and the second must not replace the first unseen.
-	NoticeBase *string `json:"notice_base"`
-	// NoticeQuiet is for a corrected typo: who has put the notice away is not
-	// shown it again.
-	NoticeQuiet bool `json:"notice_quiet"`
-}
-
-// Apply returns s with the change made at now.
-func (s Settings) Apply(change Change, now time.Time) (Settings, error) {
-	if change.Notice != nil {
-		notice := strings.TrimSpace(*change.Notice)
-		if utf8.RuneCountInString(notice) > MaxNoticeRunes {
-			return Settings{}, ErrNoticeTooLong
-		}
-		if notice != s.Notice {
-			if change.NoticeBase != nil && strings.TrimSpace(*change.NoticeBase) != s.Notice {
-				return Settings{}, ErrNoticeChanged
-			}
-			published := s.NoticeAt
-			s.Notice, s.NoticeAt = notice, nil
-			switch {
-			case notice == "":
-			case change.NoticeQuiet && published != nil:
-				s.NoticeAt = published
-			default:
-				at := now.UTC().Truncate(time.Second)
-				s.NoticeAt = &at
-			}
-		}
-	}
-	return s, nil
 }

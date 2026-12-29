@@ -117,8 +117,10 @@ var MenuCatalog = []MenuSeed{
 	{Code: "access.end-users", ParentCode: "group.portal", Type: "menu", Path: "/access/end-users", Component: "end-users", LabelKey: "shell.nav_end_users", Icon: "user-round", PermissionCode: "end_users.read", SortOrder: 10},
 	// Stable code kept; quota templates belong with the accounts they are bound to.
 	{Code: "system.api-key-permissions", ParentCode: "group.portal", Type: "menu", Path: "/access/api-key-permissions", Component: "api-key-permissions", LabelKey: "shell.nav_api_key_permissions", Icon: "gauge", PermissionCode: "api_key_profiles.read", SortOrder: 20},
-	// What the portal shows: features per template, service status and notices, access freezes.
+	// What the portal shows: features per template, the service status, access freezes.
 	{Code: "access.portal-settings", ParentCode: "group.portal", Type: "menu", Path: "/access/portal-settings", Component: "portal-settings", LabelKey: "shell.nav_portal_settings", Icon: "layout-grid", PermissionCode: "tenant_settings.read", SortOrder: 30},
+	// What the tenant has to say to its portal users and key holders.
+	{Code: "access.announcements", ParentCode: "group.portal", Type: "menu", Path: "/access/announcements", Component: "announcements", LabelKey: "shell.nav_announcements", Icon: "megaphone", PermissionCode: "tenant_settings.read", SortOrder: 35},
 	// Stable code kept for existing menu references; content moderation judges what users send.
 	{Code: ContentModerationMenuCode, ParentCode: "group.portal", Type: "menu", Path: "/access/content-moderation", Component: "content-moderation", LabelKey: "shell.nav_content_moderation", Icon: "shield-alert", PermissionCode: "content_moderation.read", SortOrder: 40},
 	{Code: "access.billing", ParentCode: "group.portal", Type: "menu", Path: "/access/billing", Component: "billing", LabelKey: "shell.nav_billing", Icon: "wallet", PermissionCode: "billing.read", SortOrder: 50},

@@ -17,6 +17,7 @@ import (
 func TestServiceStatusIsPublishedOnlyWhenTheTenantSaysSo(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	setupUsageSummaryTestDB(t)
+	createAnnouncementsTable(t)
 
 	const (
 		tenant = "00000000-0000-0000-0000-0000000000ab"
@@ -60,7 +61,7 @@ func TestServiceStatusIsPublishedOnlyWhenTheTenantSaysSo(t *testing.T) {
 		}
 	}
 
-	if rec = call(http.MethodPut, "/service-status", `{"enabled":true,"notice":"tonight 23:00"}`); rec.Code != http.StatusOK {
+	if rec = call(http.MethodPut, "/service-status", `{"enabled":true}`); rec.Code != http.StatusOK {
 		t.Fatalf("save: %d %s", rec.Code, rec.Body.String())
 	}
 	// The change shows at once, not after the cached answer expires.
@@ -68,7 +69,6 @@ func TestServiceStatusIsPublishedOnlyWhenTheTenantSaysSo(t *testing.T) {
 	var got struct {
 		Enabled bool   `json:"enabled"`
 		Pools   bool   `json:"pools"`
-		Notice  string `json:"notice"`
 		State   string `json:"state"`
 		Vendors []struct {
 			ID          string   `json:"id"`
@@ -79,7 +79,7 @@ func TestServiceStatusIsPublishedOnlyWhenTheTenantSaysSo(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.Enabled || got.Pools || got.Notice != "tonight 23:00" || got.State != "operational" ||
+	if !got.Enabled || got.Pools || got.State != "operational" ||
 		len(got.Vendors) != 1 || got.Vendors[0].ID != "openai" || got.Vendors[0].SuccessRate == nil || *got.Vendors[0].SuccessRate != 95 || len(got.Vendors[0].Hours) != 24 {
 		t.Fatalf("published: %s", rec.Body.String())
 	}
@@ -90,13 +90,10 @@ func TestServiceStatusIsPublishedOnlyWhenTheTenantSaysSo(t *testing.T) {
 	}
 
 	// A partial save keeps what it does not name.
-	if rec = call(http.MethodPut, "/service-status", `{"show_pools":true}`); !strings.Contains(rec.Body.String(), `"enabled":true`) || !strings.Contains(rec.Body.String(), "tonight 23:00") {
+	if rec = call(http.MethodPut, "/service-status", `{"show_pools":true}`); !strings.Contains(rec.Body.String(), `"enabled":true`) {
 		t.Fatalf("partial save: %s", rec.Body.String())
 	}
 	if rec = call(http.MethodPost, "/public/service-status", ask); !strings.Contains(rec.Body.String(), `"pools":true`) {
 		t.Fatalf("with pools: %s", rec.Body.String())
-	}
-	if rec = call(http.MethodPut, "/service-status", `{"notice":"`+strings.Repeat("a", 501)+`"}`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("long notice: %d %s", rec.Code, rec.Body.String())
 	}
 }
