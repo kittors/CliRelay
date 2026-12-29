@@ -3,6 +3,7 @@ package openai
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -41,31 +42,42 @@ func websocketUpstreamSupportsIncrementalInput(attributes map[string]string, met
 	return false
 }
 
+// mergeJSONArrayRaw joins two JSON arrays, leaving every item byte for byte as
+// it came. What a turn is expanded to is compared with the previous request
+// before it goes upstream (internal/runtime/executor/codex_incremental_match.go),
+// and a full request reaches that comparison as the client wrote it. Marshalling
+// the items again escaped <, > and &, so the turn after every full request
+// looked like a different conversation and was sent upstream in full.
 func mergeJSONArrayRaw(existingRaw, appendRaw string) (string, error) {
-	existingRaw = strings.TrimSpace(existingRaw)
-	appendRaw = strings.TrimSpace(appendRaw)
-	if existingRaw == "" {
-		existingRaw = "[]"
-	}
-	if appendRaw == "" {
-		appendRaw = "[]"
-	}
-
-	var existing []json.RawMessage
-	if err := json.Unmarshal([]byte(existingRaw), &existing); err != nil {
-		return "", err
-	}
-	var appendItems []json.RawMessage
-	if err := json.Unmarshal([]byte(appendRaw), &appendItems); err != nil {
-		return "", err
-	}
-
-	merged := append(existing, appendItems...)
-	out, err := json.Marshal(merged)
+	existing, err := jsonArrayItemsRaw(existingRaw)
 	if err != nil {
 		return "", err
 	}
-	return string(out), nil
+	appended, err := jsonArrayItemsRaw(appendRaw)
+	if err != nil {
+		return "", err
+	}
+	separator := ""
+	if existing != "" && appended != "" {
+		separator = ","
+	}
+	return "[" + existing + separator + appended + "]", nil
+}
+
+// jsonArrayItemsRaw returns what stands between the brackets of a JSON array.
+// Nothing and null count as an empty array.
+func jsonArrayItemsRaw(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return "", nil
+	}
+	if !gjson.Valid(raw) {
+		return "", errors.New("invalid JSON")
+	}
+	if raw[0] != '[' {
+		return "", errors.New("not a JSON array")
+	}
+	return strings.TrimSpace(raw[1 : len(raw)-1]), nil
 }
 
 func normalizeJSONArrayRaw(raw []byte) string {

@@ -103,6 +103,10 @@ Key 不对，或者已经停用。依次看：
 
 中间有东西在缓冲。nginx 要设 `proxy_buffering off`，见[反向代理](/deploy/reverse-proxy)。
 
+### Codex 越聊越慢，或者截图一多就慢
+
+看 `~/.codex/config.toml` 里有没有 `supports_websockets = true`。没有的话，每一轮都在重新上传整段对话和以前的截图。加上再重开 Codex，写法见[接入 Codex](/use/tools#codex-cli-与-desktop)。
+
 ### 长对话或者带图片时报 413
 
 反向代理限制了请求大小。nginx 设 `client_max_body_size 128m`。

@@ -103,6 +103,10 @@ Usually the address is wrong. Claude Code and Gemini CLI take it **without** `/v
 
 Something in between is buffering. In nginx set `proxy_buffering off`; see [Reverse proxy](/en/deploy/reverse-proxy).
 
+### Codex gets slower as the conversation or its screenshots grow
+
+Check `~/.codex/config.toml` for `supports_websockets = true`. Without it, every turn uploads the whole conversation again, earlier screenshots included. Add it and restart Codex; see [Codex CLI and Desktop](/en/use/tools#codex-cli-and-desktop).
+
 ### 413 with long conversations or images
 
 The reverse proxy limits the size of a request. In nginx set `client_max_body_size 128m`.
