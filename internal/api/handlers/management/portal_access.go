@@ -1,27 +1,36 @@
 package management
 
 import (
+	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/billing"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
+	log "github.com/sirupsen/logrus"
 )
 
-// Which parts of the portal a tenant's users get, by permission profile
-// (package portalaccess):
+// Which parts of the portal a tenant's users get (package portalaccess):
 //
-//	GET /portal-access    the switches, with the profiles they can differ for
+//	GET /portal-access    the switches, for everyone
 //	PUT /portal-access    a partial change
+//	GET /end-users/:id/portal-access    what one user gets, and what decides it
 //
-// A portal session reads its own answer from GET /v0/portal/auth/me
-// (portal_features), and every route behind a feature checks it again.
+// A permission profile's exceptions travel with the profile, as portal-features
+// of GET and PUT /api-key-permission-profiles, so that whoever may edit a profile
+// may edit them. A portal session reads its own answer from
+// GET /v0/portal/auth/me (portal_features), and every route behind a feature
+// checks it again.
 
-// portalAccessResponse is the body of GET and PUT /portal-access.
+// portalAccessResponse is the body of GET and PUT /portal-access. Profiles,
+// UnboundAccounts and the exceptions are for a panel from before 2026-12-29,
+// which edited the exceptions here.
 type portalAccessResponse struct {
 	Features []portalFeatureView `json:"features"`
 	Profiles []portalProfileView `json:"profiles"`
@@ -31,19 +40,37 @@ type portalAccessResponse struct {
 }
 
 type portalFeatureView struct {
-	ID      portalaccess.Feature `json:"id"`
-	Default bool                 `json:"default"`
+	portalFeatureSwitch
 	// Ready is false while the tenant still has to set the feature up elsewhere:
 	// allowing it then shows nothing yet.
 	Ready bool `json:"ready"`
+	// Missing is the first step of that.
+	Missing billing.MissingStep `json:"missing,omitempty"`
 	// Exceptions holds the profiles that differ from the default.
 	Exceptions map[string]bool `json:"exceptions"`
+}
+
+// portalFeatureSwitch is a feature's switch for everyone.
+type portalFeatureSwitch struct {
+	ID      portalaccess.Feature `json:"id"`
+	Default bool                 `json:"default"`
+	// Requires is the feature this one is a part of.
+	Requires portalaccess.Feature `json:"requires,omitempty"`
 }
 
 type portalProfileView struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Accounts int    `json:"accounts"`
+}
+
+func portalFeatureSwitches(settings portalaccess.Settings) []portalFeatureSwitch {
+	out := make([]portalFeatureSwitch, 0, len(portalaccess.Features()))
+	for _, feature := range portalaccess.Features() {
+		on, _ := settings.On("", feature)
+		out = append(out, portalFeatureSwitch{ID: feature, Default: on, Requires: portalaccess.Requires(feature)})
+	}
+	return out
 }
 
 func (h *Handler) portalAccessView(c *gin.Context, tenantID string, settings portalaccess.Settings) (portalAccessResponse, error) {
@@ -63,11 +90,15 @@ func (h *Handler) portalAccessView(c *gin.Context, tenantID string, settings por
 			out.UnboundAccounts += accounts
 		}
 	}
-	for _, feature := range portalaccess.Features() {
-		view := portalFeatureView{ID: feature, Default: settings.DefaultAllowed(feature), Ready: h.portalFeatureReady(c, tenantID, feature), Exceptions: map[string]bool{}}
+	missing := h.portalBillingMissing(c, tenantID, "")
+	for _, feature := range portalFeatureSwitches(settings) {
+		view := portalFeatureView{portalFeatureSwitch: feature, Ready: true, Exceptions: map[string]bool{}}
+		if feature.ID == portalaccess.Billing {
+			view.Missing, view.Ready = missing, missing != billing.MissingSwitch
+		}
 		for profileID, features := range settings.Profiles {
-			if allowed, ok := features[feature]; ok && known[profileID] {
-				view.Exceptions[profileID] = allowed
+			if on, ok := features[feature.ID]; ok && known[profileID] {
+				view.Exceptions[profileID] = on
 			}
 		}
 		out.Features = append(out.Features, view)
@@ -75,23 +106,19 @@ func (h *Handler) portalAccessView(c *gin.Context, tenantID string, settings por
 	return out, nil
 }
 
-// portalFeatureReady reports whether the tenant has set up what the feature
-// shows. Not being able to tell counts as ready: it only picks a hint.
-func (h *Handler) portalFeatureReady(c *gin.Context, tenantID string, feature portalaccess.Feature) bool {
-	switch feature {
-	case portalaccess.ServiceStatus:
-		settings, _, err := store.ServiceStatusSettings{}.Load(c.Request.Context(), tenantID)
-		return err != nil || settings.Enabled
-	case portalaccess.Billing:
-		service := h.billingService()
-		if service == nil {
-			return false
-		}
-		settings, err := service.GetSettingsView(c.Request.Context(), tenantID, "")
-		return err != nil || settings.Enabled
-	default:
-		return true
+// portalBillingMissing is billing.Service.PortalMissing. Not being able to tell
+// counts as nothing missing: it only picks a hint.
+func (h *Handler) portalBillingMissing(c *gin.Context, tenantID, endUserID string) billing.MissingStep {
+	service := h.billingService()
+	if service == nil {
+		return billing.MissingSwitch
 	}
+	missing, err := service.PortalMissing(c.Request.Context(), tenantID, endUserID)
+	if err != nil {
+		log.WithError(err).Warn("portal access: could not tell what billing still needs")
+		return ""
+	}
+	return missing
 }
 
 // GetPortalAccess returns the effective tenant's switches.
@@ -113,26 +140,70 @@ func (h *Handler) PutPortalAccess(c *gin.Context) {
 		return
 	}
 	tenantID := strings.TrimSpace(effectiveTenantID(c))
+	saved, err := h.savePortalAccess(c.Request.Context(), tenantID, change)
+	if err != nil {
+		writePortalAccessError(c, err)
+		return
+	}
+	h.answerPortalAccess(c, tenantID, saved)
+}
+
+// savePortalAccess applies change, and drops the exceptions of profiles that are
+// gone.
+func (h *Handler) savePortalAccess(ctx context.Context, tenantID string, change portalaccess.Change) (portalaccess.Settings, error) {
 	known := map[string]bool{}
 	for _, profile := range usage.ListAPIKeyPermissionProfilesForTenant(tenantID) {
 		known[profile.ID] = true
 	}
-	saved, err := store.PortalAccessSettings{}.Update(c.Request.Context(), tenantID, func(s portalaccess.Settings) (portalaccess.Settings, error) {
+	return store.PortalAccessSettings{}.Update(ctx, tenantID, func(s portalaccess.Settings) (portalaccess.Settings, error) {
 		return s.Apply(change, func(profileID string) bool { return known[profileID] })
 	})
+}
+
+// portalChangeOfProfiles is the change the profiles' portal-features ask for. A
+// profile without the field, as a panel from before it sends, keeps what it has.
+func portalChangeOfProfiles(items []permissionProfileDTO) (portalaccess.Change, error) {
+	var change portalaccess.Change
+	for _, item := range items {
+		if item.PortalFeatures != nil {
+			change.SetExceptions(strings.TrimSpace(item.ID), *item.PortalFeatures)
+		}
+	}
+	_, err := portalaccess.Settings{}.Apply(change, nil)
+	return change, err
+}
+
+// savePortalFeaturesOfProfiles saves that change once the profiles are saved.
+// Most saves of the profiles leave the portal alone, and then so does this; a
+// deleted profile takes its exceptions with it.
+func (h *Handler) savePortalFeaturesOfProfiles(ctx context.Context, tenantID string, change portalaccess.Change) error {
+	known := map[string]bool{}
+	for _, profile := range usage.ListAPIKeyPermissionProfilesForTenant(tenantID) {
+		known[profile.ID] = true
+	}
+	keep := func(profileID string) bool { return known[profileID] }
+	current, _, err := store.PortalAccessSettings{}.Load(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	next, err := current.Apply(change, keep)
+	if err != nil || maps.EqualFunc(current.Profiles, next.Profiles, maps.Equal) {
+		return err
+	}
+	_, err = h.savePortalAccess(ctx, tenantID, change)
+	return err
+}
+
+func writePortalAccessError(c *gin.Context, err error) {
 	var unknown portalaccess.UnknownFeatureError
 	switch {
 	case errors.As(err, &unknown):
 		writeError(c, http.StatusBadRequest, "unknown_portal_feature", "没有这项门户功能："+string(unknown.Feature))
-		return
 	case errors.Is(err, store.ErrPortalAccessNotPersistent):
 		writeError(c, http.StatusServiceUnavailable, "portal_access_not_persistent", "没有可用的数据库，设置无法保存")
-		return
-	case err != nil:
+	default:
 		writeInternalError(c, "保存门户功能权限", err)
-		return
 	}
-	h.answerPortalAccess(c, tenantID, saved)
 }
 
 func (h *Handler) answerPortalAccess(c *gin.Context, tenantID string, settings portalaccess.Settings) {
@@ -164,12 +235,19 @@ func (h *Handler) portalFeatureAccess(c *gin.Context, feature portalaccess.Featu
 }
 
 // publicSubjectAllowed answers the same for the lookups that also accept a bare
-// API key: a key of a portal user follows that user, any other key the profile
-// it is bound to itself.
+// API key.
 func (h *Handler) publicSubjectAllowed(c *gin.Context, subject publicUsageSubject, feature portalaccess.Feature) (bool, error) {
+	settings, profileID, err := h.publicSubjectAccess(c, subject)
+	return err == nil && settings.Allowed(profileID, feature), err
+}
+
+// publicSubjectAccess returns the tenant's settings and the profile they apply
+// to the subject by: a key of a portal user follows that user, any other key the
+// profile it is bound to itself.
+func (h *Handler) publicSubjectAccess(c *gin.Context, subject publicUsageSubject) (portalaccess.Settings, string, error) {
 	settings, _, err := store.PortalAccessSettings{}.Load(c.Request.Context(), subject.TenantID)
 	if err != nil {
-		return false, err
+		return portalaccess.Settings{}, "", err
 	}
 	endUserID, profileID := subject.EndUserID, ""
 	if row := subject.APIKeyRow; row != nil {
@@ -178,9 +256,9 @@ func (h *Handler) publicSubjectAllowed(c *gin.Context, subject publicUsageSubjec
 	if endUserID != "" {
 		user, err := h.endUserService().GetUser(c.Request.Context(), subject.TenantID, endUserID)
 		if err != nil {
-			return false, err
+			return portalaccess.Settings{}, "", err
 		}
 		profileID = strings.TrimSpace(user.PermissionProfileID)
 	}
-	return settings.Allowed(profileID, feature), nil
+	return settings, profileID, nil
 }

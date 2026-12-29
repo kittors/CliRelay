@@ -83,6 +83,7 @@ func registerManagementIdentityRoutes(group *gin.RouterGroup, h *managementhandl
 	group.POST("/end-users/batch/permission-profile", h.PostEndUsersBatchPermissionProfile)
 	group.PATCH("/end-users/:id", h.PatchEndUser)
 	group.DELETE("/end-users/:id", h.DeleteEndUser)
+	group.GET("/end-users/:id/portal-access", h.GetEndUserPortalAccess)
 	group.POST("/end-users/:id/reset-password", h.PostEndUserResetPassword)
 	group.POST("/end-users/:id/daily-spending/reset", h.PostEndUserDailySpendingReset)
 	group.POST("/end-users/:id/period-spending/reset", h.PostEndUserPeriodSpendingReset)

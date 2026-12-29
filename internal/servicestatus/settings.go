@@ -29,13 +29,12 @@ var ErrNoticeTooLong = errors.New("the notice is longer than 500 characters")
 // the editor read it.
 var ErrNoticeChanged = errors.New("the notice was changed by somebody else")
 
-// Settings is what a tenant decides to show its portal users. The zero value
-// shows nothing: publishing how the service is doing is the operator's choice.
+// Settings is the tenant's message to its portal users.
 type Settings struct {
-	// Enabled publishes the health of each upstream family.
-	Enabled bool `json:"enabled"`
-	// ShowPools adds what is left of the account pools. It says more about the
-	// operator's business than the health does, so it has a switch of its own.
+	// Enabled and ShowPools published the service status and what is left of the
+	// account pools until 2026-12-29. They are switches of package portalaccess
+	// now, and only read for a tenant whose row there does not say it yet.
+	Enabled   bool `json:"enabled"`
 	ShowPools bool `json:"show_pools"`
 	// Notice is a message to the users, shown while it is not empty.
 	Notice string `json:"notice"`
@@ -46,9 +45,7 @@ type Settings struct {
 
 // Change is a partial update: a nil field stays as it is.
 type Change struct {
-	Enabled   *bool   `json:"enabled"`
-	ShowPools *bool   `json:"show_pools"`
-	Notice    *string `json:"notice"`
+	Notice *string `json:"notice"`
 	// NoticeBase is the notice the editor started from. Two people may write one
 	// at the same time, and the second must not replace the first unseen.
 	NoticeBase *string `json:"notice_base"`
@@ -59,12 +56,6 @@ type Change struct {
 
 // Apply returns s with the change made at now.
 func (s Settings) Apply(change Change, now time.Time) (Settings, error) {
-	if change.Enabled != nil {
-		s.Enabled = *change.Enabled
-	}
-	if change.ShowPools != nil {
-		s.ShowPools = *change.ShowPools
-	}
 	if change.Notice != nil {
 		notice := strings.TrimSpace(*change.Notice)
 		if utf8.RuneCountInString(notice) > MaxNoticeRunes {

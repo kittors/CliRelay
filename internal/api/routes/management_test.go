@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 449; got != want {
+	if got, want := len(routes), 450; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -239,6 +239,7 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodGet, "/v0/management/quota-resets", "tenant_settings.read"},
 		{http.MethodGet, "/v0/management/portal-access", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/portal-access", "tenant_settings.write"},
+		{http.MethodGet, "/v0/management/end-users/user-1/portal-access", "end_users.read"},
 		{http.MethodGet, "/v0/management/loop-guard", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/loop-guard", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/loop-guard/keys/key-1", "api_keys.read"},
@@ -403,6 +404,7 @@ func expectedManagementRoutes() []string {
 		"POST /v0/management/end-users/access-freezes/:freeze_id/release",
 		"PATCH /v0/management/end-users/:id",
 		"DELETE /v0/management/end-users/:id",
+		"GET /v0/management/end-users/:id/portal-access",
 		"POST /v0/management/end-users/:id/reset-password",
 		"POST /v0/management/end-users/:id/daily-spending/reset",
 		"POST /v0/management/end-users/:id/period-spending/reset",

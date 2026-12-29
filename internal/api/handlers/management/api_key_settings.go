@@ -16,9 +16,11 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/contentmoderation"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	apikeysettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/apikey"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
+	log "github.com/sirupsen/logrus"
 )
 
 // refreshAPIKeyCache rebuilds the in-memory access provider cache from the database.
@@ -181,11 +183,26 @@ func (h *Handler) DeleteAPIKeys(c *gin.Context) {
 func (h *Handler) GetAPIKeyPermissionProfiles(c *gin.Context) {
 	profiles := permissionProfileDTOs(h.apiKeySettings(c).PermissionProfiles())
 	setVersionHeader(c, usage.ConfigCollectionVersion(configsync.DomainPermissionProfiles, effectiveTenantID(c)))
-	c.JSON(200, gin.H{
+	capabilities := accessPolicyCapabilities()
+	response := gin.H{
 		"api-key-permission-profiles": profiles,
 		"items":                       profiles,
-		"capabilities":                accessPolicyCapabilities(),
-	})
+		"capabilities":                capabilities,
+	}
+	settings, _, err := store.PortalAccessSettings{}.Load(c.Request.Context(), strings.TrimSpace(effectiveTenantID(c)))
+	if err != nil {
+		// The profiles are of use without it. Not declaring it keeps the panel from
+		// showing every feature as following the default, and from saving that.
+		log.WithError(err).Warn("permission profiles: could not read their portal features")
+	} else {
+		for i := range profiles {
+			exceptions := settings.Exceptions(profiles[i].ID)
+			profiles[i].PortalFeatures = &exceptions
+		}
+		response["portal-features"] = portalFeatureSwitches(settings)
+		capabilities["portal-features"] = true
+	}
+	c.JSON(200, response)
 }
 
 func (h *Handler) PutAPIKeyPermissionProfiles(c *gin.Context) {
@@ -217,6 +234,12 @@ func (h *Handler) PutAPIKeyPermissionProfiles(c *gin.Context) {
 		return
 	}
 
+	portalChange, err := portalChangeOfProfiles(items)
+	if err != nil {
+		writePortalAccessError(c, err)
+		return
+	}
+
 	result, err := settings.ReplacePermissionProfilesWithCaps(profiles, syncAccounts)
 	if err != nil {
 		if writeConfigConflict(c, err) || writeAccessPolicyError(c, err) {
@@ -227,6 +250,10 @@ func (h *Handler) PutAPIKeyPermissionProfiles(c *gin.Context) {
 		} else {
 			writeError(c, http.StatusBadRequest, "save_permission_profiles_failed", "保存权限模板失败："+err.Error())
 		}
+		return
+	}
+	if err := h.savePortalFeaturesOfProfiles(c.Request.Context(), strings.TrimSpace(effectiveTenantID(c)), portalChange); err != nil {
+		writePortalAccessError(c, err)
 		return
 	}
 	if err := h.refreshAPIKeyCache(); err != nil {

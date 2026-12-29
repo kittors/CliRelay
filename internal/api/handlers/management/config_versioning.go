@@ -331,6 +331,11 @@ type configCapabilities struct {
 	// PortalAccess: GET/PUT /portal-access (which portal features each permission
 	// profile gets) and portal_features in GET /v0/portal/auth/me.
 	PortalAccess bool `json:"portal-access"`
+	// PortalFeatures: the switches of GET /portal-access are the only ones (the
+	// service status has none of its own any more), a permission profile carries
+	// its exceptions as portal-features, and GET /end-users/:id/portal-access says
+	// what one user gets.
+	PortalFeatures bool `json:"portal-features"`
 	// QuotaResets: GET /quota-resets and /v0/management/public/quota-resets.
 	QuotaResets bool `json:"quota-resets"`
 }
@@ -338,7 +343,7 @@ type configCapabilities struct {
 // currentCapabilities is what this build declares, in GET /config and in
 // GET /v0/auth/me.
 func currentCapabilities() configCapabilities {
-	return configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, QuotaResets: true}
+	return configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, PortalFeatures: true, QuotaResets: true}
 }
 
 func newConfigResponse(cfg *config.Config, versions map[string]int64) configResponse {
