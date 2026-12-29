@@ -32,7 +32,8 @@ func TestResolveCodexAccountClientIdentityCoherentAcrossStates(t *testing.T) {
 	disabledCfg := &config.Config{}
 	disabledCfg.IdentityFingerprint.Codex.Enabled = false
 	ua, orig := ResolveCodexAccountClientIdentity(disabledCfg, auth)
-	if ua != config.DefaultCodexFingerprintUserAgent || orig != config.DefaultCodexFingerprintOriginator {
+	builtinUA := identityfingerprint.CodexUserAgentAtCurrentRelease(config.DefaultCodexFingerprintUserAgent)
+	if ua != builtinUA || orig != config.DefaultCodexFingerprintOriginator {
 		t.Fatalf("disabled = (%q, %q), want builtin CLI pair", ua, orig)
 	}
 

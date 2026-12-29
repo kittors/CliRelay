@@ -182,11 +182,13 @@ func SelectCodexProfile(records []LearnedRecord, policy AccountPolicy) ProfileSe
 		}
 		profiles = append(profiles, record)
 	}
+	// The first profile learned stays the choice. Ordering by last use made an
+	// account without a chosen profile change clients with every caller.
 	sort.SliceStable(profiles, func(i, j int) bool {
-		if profiles[i].LastSeenAt.Equal(profiles[j].LastSeenAt) {
+		if profiles[i].CreatedAt.Equal(profiles[j].CreatedAt) {
 			return profiles[i].ProfileKey < profiles[j].ProfileKey
 		}
-		return profiles[i].LastSeenAt.After(profiles[j].LastSeenAt)
+		return profiles[i].CreatedAt.Before(profiles[j].CreatedAt)
 	})
 
 	if policy.Strategy == AccountStrategyActiveProfile {

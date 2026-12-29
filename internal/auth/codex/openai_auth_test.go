@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -167,8 +168,8 @@ func TestCodexAuthRequestsCarryCanonicalIdentityHeadersWithoutVersion(t *testing
 		if _, err := svc.RefreshTokens(context.Background(), "rt-zero"); err != nil {
 			t.Fatalf("RefreshTokens: %v", err)
 		}
-		if seenUA != config.DefaultCodexFingerprintUserAgent {
-			t.Fatalf("User-Agent = %q, want %q", seenUA, config.DefaultCodexFingerprintUserAgent)
+		if want := identityfingerprint.CodexUserAgentAtCurrentRelease(config.DefaultCodexFingerprintUserAgent); seenUA != want {
+			t.Fatalf("User-Agent = %q, want %q", seenUA, want)
 		}
 		if seenOriginator != config.DefaultCodexFingerprintOriginator {
 			t.Fatalf("Originator = %q, want %q", seenOriginator, config.DefaultCodexFingerprintOriginator)
@@ -183,7 +184,7 @@ func TestCodexAuthRequestsCarryCanonicalIdentityHeadersWithoutVersion(t *testing
 			IdentityFingerprint: config.IdentityFingerprintConfig{
 				Codex: config.CodexIdentityFingerprintConfig{
 					Enabled:    true,
-					UserAgent:  "codex_cli_rs/0.155.0 (Mac OS 26.5; arm64)",
+					UserAgent:  "codex_cli_rs/0.161.0 (Mac OS 26.5; arm64)",
 					Originator: "codex_cli_rs",
 				},
 			},
@@ -195,7 +196,7 @@ func TestCodexAuthRequestsCarryCanonicalIdentityHeadersWithoutVersion(t *testing
 		if _, err := svc.ExchangeCodeForTokensWithRedirect(context.Background(), "code-1", RedirectURI, &PKCECodes{CodeVerifier: "v"}); err != nil {
 			t.Fatalf("ExchangeCodeForTokensWithRedirect: %v", err)
 		}
-		if seenUA != "codex_cli_rs/0.155.0 (Mac OS 26.5; arm64)" || seenOriginator != "codex_cli_rs" || seenVersion != "" {
+		if seenUA != "codex_cli_rs/0.161.0 (Mac OS 26.5; arm64)" || seenOriginator != "codex_cli_rs" || seenVersion != "" {
 			t.Fatalf("exchange headers = (%q, %q, %q)", seenUA, seenOriginator, seenVersion)
 		}
 

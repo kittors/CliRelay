@@ -15,8 +15,14 @@ import (
 // Background: management probes (wham/usage, accounts/check, reset-credits) and
 // OAuth re-authorization previously fell back to mismatched pairs (such as a
 // codex_cli_rs User-Agent paired with Originator: Codex Desktop). Resolving
-// through the same profile selection keeps every plane for one account aligned.
+// through the same profile selection keeps every plane for one account aligned,
+// the client version included.
 func ResolveCodexAccountClientIdentity(cfg *config.Config, auth *coreauth.Auth) (userAgent, originator string) {
+	userAgent, originator = resolveCodexAccountProfileIdentity(cfg, auth)
+	return identityfingerprint.CodexUserAgentAtCurrentRelease(userAgent), originator
+}
+
+func resolveCodexAccountProfileIdentity(cfg *config.Config, auth *coreauth.Auth) (userAgent, originator string) {
 	if cfg != nil && !cfg.IdentityFingerprint.Codex.Enabled {
 		return config.DefaultCodexFingerprintUserAgent, config.DefaultCodexFingerprintOriginator
 	}
