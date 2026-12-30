@@ -397,6 +397,11 @@ func MergeObservation(existing *LearnedRecord, obs Observation) MergeResult {
 		isNewerVersion(record.Version, obs.Version) {
 		return MergeResult{Record: record, Changed: true, Reason: "older_version_last_seen"}
 	}
+	if obs.Provider == ProviderXAI {
+		if kept, ok := keepLearnedXAIIdentity(record, obs, now); ok {
+			return kept
+		}
+	}
 	if obs.Provider == ProviderCodex {
 		onMachine, newer := codexObservationOnLearnedMachine(record, obs)
 		if !newer {

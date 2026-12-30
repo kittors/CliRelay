@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/grokclientver"
 )
 
 // xaiVersionAboveDefault is a Grok CLI version newer than the builtin default,
@@ -140,7 +141,7 @@ func TestResolveXAIGivesWayToTheDefaultBelowItsVersion(t *testing.T) {
 
 	fp, effective := ResolveXAI(config.XAIIdentityFingerprintConfig{Enabled: true}, learned)
 	defaults := config.DefaultXAIIdentityFingerprint()
-	if fp.UserAgent != defaults.UserAgent || fp.ClientIdentifier != defaults.ClientIdentifier || fp.ClientVersion != defaults.ClientVersion {
+	if fp.UserAgent != XAIUserAgentAtCurrentRelease(defaults.UserAgent) || fp.ClientIdentifier != defaults.ClientIdentifier || fp.ClientVersion != grokclientver.Current() {
 		t.Fatalf("resolved = %#v, want the builtin identity whole", fp)
 	}
 	if mode := XAIClientMode(effective); mode != "" {

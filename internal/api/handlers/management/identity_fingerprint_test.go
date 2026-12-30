@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/grokclientver"
 	identitypkg "github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
@@ -364,19 +365,19 @@ func TestGetIdentityFingerprintAccountReturnsXAIBuiltinDefaultFields(t *testing.
 	if payload.Summary.PrimarySource != "builtin_default" || payload.Summary.EffectiveFields != 3 {
 		t.Fatalf("summary = %+v, want three builtin default fields", payload.Summary)
 	}
-	if payload.Summary.Version != config.DefaultXAIFingerprintClientVersion {
-		t.Fatalf("summary version = %q, want %q", payload.Summary.Version, config.DefaultXAIFingerprintClientVersion)
+	if payload.Summary.Version != grokclientver.Current() {
+		t.Fatalf("summary version = %q, want %q", payload.Summary.Version, grokclientver.Current())
 	}
 	if payload.Summary.SourceCounts["builtin_default"] != 3 {
 		t.Fatalf("source counts = %#v, want three builtin default fields", payload.Summary.SourceCounts)
 	}
-	if got := payload.Effective.Fields[identityfingerprint.FieldUserAgent]; got.Value != config.DefaultXAIFingerprintUserAgent || got.Source != "builtin_default" {
+	if got := payload.Effective.Fields[identityfingerprint.FieldUserAgent]; got.Value != identityfingerprint.XAIUserAgentAtCurrentRelease(config.DefaultXAIFingerprintUserAgent) || got.Source != "builtin_default" {
 		t.Fatalf("user-agent field = %+v, want xAI builtin default", got)
 	}
 	if got := payload.Effective.Fields[identityfingerprint.FieldXAIClientIdentifier]; got.Value != config.DefaultXAIFingerprintClientIdentifier || got.Source != "builtin_default" {
 		t.Fatalf("client identifier field = %+v, want xAI builtin default", got)
 	}
-	if got := payload.Effective.Fields[identityfingerprint.FieldXAIClientVersion]; got.Value != config.DefaultXAIFingerprintClientVersion || got.Source != "builtin_default" {
+	if got := payload.Effective.Fields[identityfingerprint.FieldXAIClientVersion]; got.Value != grokclientver.Current() || got.Source != "builtin_default" {
 		t.Fatalf("client version field = %+v, want xAI builtin default", got)
 	}
 }

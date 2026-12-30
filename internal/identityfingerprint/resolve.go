@@ -193,6 +193,13 @@ func ResolveXAI(cfg config.XAIIdentityFingerprintConfig, learned *LearnedRecord)
 	if mode := bundle[FieldXAIClientMode]; mode != "" {
 		fields[FieldXAIClientMode] = FieldValue{Value: mode, Source: FieldSourceLearned}
 	}
+	// Everything sent for the account names the current release: the stored
+	// identity says who it is, not how old it was when it was learned.
+	resolved.UserAgent = XAIUserAgentAtCurrentRelease(resolved.UserAgent)
+	resolved.ClientVersion = XAIVersionAtCurrentRelease(resolved.ClientVersion)
+	for field, value := range map[string]string{FieldUserAgent: resolved.UserAgent, FieldXAIClientVersion: resolved.ClientVersion} {
+		fields[field] = FieldValue{Value: value, Source: fields[field].Source}
+	}
 	effective := effective(ProviderXAI, clean.Enabled, learned, fields)
 	if value := strings.TrimSpace(resolved.ClientVersion); value != "" {
 		effective.Version = value
