@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 473; got != want {
+	if got, want := len(routes), 481; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -251,6 +251,9 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodPut, "/v0/management/announcements/a-1", "tenant_settings.write"},
 		{http.MethodPost, "/v0/management/announcements/a-1/withdraw", "tenant_settings.write"},
 		{http.MethodDelete, "/v0/management/announcements/a-1", "tenant_settings.write"},
+		{http.MethodGet, "/v0/management/tutorials", "tenant_settings.read"},
+		{http.MethodPost, "/v0/management/tutorials/images", "tenant_settings.write"},
+		{http.MethodPut, "/v0/management/tutorials/selection", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/portal-access", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/portal-access", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/portal-appearance", "tenant_settings.read"},
@@ -608,6 +611,14 @@ func expectedManagementRoutes() []string {
 		"PUT /v0/management/announcements/:id",
 		"POST /v0/management/announcements/:id/withdraw",
 		"DELETE /v0/management/announcements/:id",
+		"GET /v0/management/tutorials",
+		"POST /v0/management/tutorials",
+		"PUT /v0/management/tutorials/selection",
+		"POST /v0/management/tutorials/images",
+		"PUT /v0/management/tutorials/:id",
+		"DELETE /v0/management/tutorials/:id",
+		"POST /v0/management/public/tutorials",
+		"GET /v0/management/public/tutorial-images/:id",
 		"GET /v0/management/service-status",
 		"GET /v0/management/quota-resets",
 		"GET /v0/management/portal-access",

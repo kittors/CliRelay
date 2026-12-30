@@ -115,6 +115,9 @@ func laterRuntimeMigrations() []Migration {
 		// Requests and tokens added to a lifetime limit. See
 		// quota_bonus_migrations.go.
 		{Version: "202612300005_quota_bonus", SQL: quotaBonusSQL},
+		// Tutorials a tenant writes for its users, and their pictures. See
+		// tutorial_migrations.go.
+		{Version: "202612300006_tutorials", SQL: tutorialsSQL},
 	}
 }
 
