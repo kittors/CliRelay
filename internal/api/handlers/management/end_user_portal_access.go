@@ -41,7 +41,7 @@ type subjectPortalFeature struct {
 type subjectPortalAccess struct {
 	Features []subjectPortalFeature `json:"features"`
 	// ProfileID and ProfileName are the permission profile that applies, empty
-	// without one.
+	// without one and for a key, which no profile decides about.
 	ProfileID   string `json:"profile_id"`
 	ProfileName string `json:"profile_name"`
 	// AccountID and AccountName are the account a key belongs to.
@@ -64,9 +64,8 @@ func newSubjectPortalAccess(settings portalaccess.Settings, scope portalaccess.S
 	}
 	own, above := portalaccess.FromAccount, scope
 	above.AccountID = ""
-	if scope.KeyID != "" {
-		own, above = portalaccess.FromKey, scope
-		above.KeyID = ""
+	if scope.ByKey {
+		own, above = portalaccess.FromKey, portalaccess.KeyScope("")
 	}
 	for _, feature := range features {
 		on, source := settings.On(scope, feature)
@@ -217,14 +216,9 @@ func portalKeyRow(c *gin.Context, tenantID string) (usage.APIKeyRow, bool) {
 }
 
 func (h *Handler) answerAPIKeyPortalAccess(c *gin.Context, tenantID string, row usage.APIKeyRow, settings portalaccess.Settings) {
-	scope, err := keyPortalScope(row)
-	if err != nil {
-		endUserError(c, err)
-		return
-	}
-	out := newSubjectPortalAccess(settings, scope, tenantID, portalaccess.KeyFeatures())
-	if scope.AccountID != "" {
-		out.AccountID, out.AccountName = scope.AccountID, usage.DisplayNameForEndUser(scope.AccountID)
+	out := newSubjectPortalAccess(settings, portalaccess.KeyScope(strings.TrimSpace(row.ID)), tenantID, portalaccess.KeyFeatures())
+	if ownerID := strings.TrimSpace(row.EndUserID); ownerID != "" {
+		out.AccountID, out.AccountName = ownerID, usage.DisplayNameForEndUser(ownerID)
 	}
 	c.JSON(http.StatusOK, out)
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -16,9 +17,10 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// Which parts of the portal a tenant's users get (package portalaccess):
+// Which parts of the portal a tenant's users get, and what the lookup of an API
+// key shows (package portalaccess):
 //
-//	GET /portal-access    the switches, for everyone
+//	GET /portal-access    the switches, for everyone and for every key
 //	PUT /portal-access    a partial change
 //	GET, PUT /end-users/:id/portal-access        one user's own, and what decides
 //	GET, PUT /api-key-entries/:id/portal-access  the same for the lookup of one key
@@ -49,6 +51,9 @@ type portalFeatureView struct {
 	Missing billing.MissingStep `json:"missing,omitempty"`
 	// Exceptions holds the profiles that differ from the default.
 	Exceptions map[string]bool `json:"exceptions"`
+	// KeyDefault is the switch of the key lookup, absent for what needs an
+	// account. A panel from before 2026-12-31 does not know it.
+	KeyDefault *bool `json:"key_default,omitempty"`
 	// Accounts and Keys count the portal accounts and the API keys with a switch
 	// of their own for it, which a change here does not reach.
 	Accounts int `json:"accounts,omitempty"`
@@ -112,6 +117,10 @@ func (h *Handler) portalAccessView(c *gin.Context, tenantID string, settings por
 		}
 		view.Accounts = countPortalExceptions(settings.Accounts, feature.ID, keep.Account)
 		view.Keys = countPortalExceptions(settings.Keys, feature.ID, keep.Key)
+		if slices.Contains(portalaccess.KeyFeatures(), feature.ID) {
+			on, _ := settings.On(portalaccess.KeyScope(""), feature.ID)
+			view.KeyDefault = &on
+		}
 		out.Features = append(out.Features, view)
 	}
 	return out, nil
@@ -296,9 +305,7 @@ func (h *Handler) publicSubjectAllowed(c *gin.Context, subject publicUsageSubjec
 }
 
 // publicSubjectAccess returns the tenant's settings and whose switches apply to
-// the subject: a portal session has the account's, a key its own and then those
-// of the account it belongs to. A key without an account follows the profile it
-// is bound to itself.
+// the subject: a portal session has the account's, a key its own.
 func (h *Handler) publicSubjectAccess(c *gin.Context, subject publicUsageSubject) (portalaccess.Settings, portalaccess.Scope, error) {
 	ctx := c.Request.Context()
 	settings, _, err := store.PortalAccessSettings{}.Load(ctx, subject.TenantID)
@@ -306,26 +313,11 @@ func (h *Handler) publicSubjectAccess(c *gin.Context, subject publicUsageSubject
 		return portalaccess.Settings{}, portalaccess.Scope{}, err
 	}
 	if row := subject.APIKeyRow; row != nil {
-		scope, err := keyPortalScope(*row)
-		return settings, scope, err
+		return settings, portalaccess.KeyScope(strings.TrimSpace(row.ID)), nil
 	}
 	if subject.EndUserID == "" {
-		return settings, portalaccess.Scope{}, nil
+		return settings, portalaccess.KeyScope(""), nil
 	}
 	user, err := h.endUserService().GetUser(ctx, subject.TenantID, subject.EndUserID)
 	return settings, accountPortalScope(user), err
-}
-
-func keyPortalScope(row usage.APIKeyRow) (portalaccess.Scope, error) {
-	scope := portalaccess.Scope{ProfileID: strings.TrimSpace(row.PermissionProfileID)}
-	if ownerID := strings.TrimSpace(row.EndUserID); ownerID != "" {
-		// Without the account nobody can tell what its profile withholds.
-		account := usage.GetEndUserQuota(ownerID)
-		if account == nil {
-			return portalaccess.Scope{}, enduser.ErrNotFound
-		}
-		scope = portalaccess.Scope{AccountID: ownerID, ProfileID: strings.TrimSpace(account.PermissionProfileID)}
-	}
-	scope.KeyID = strings.TrimSpace(row.ID)
-	return scope, nil
 }

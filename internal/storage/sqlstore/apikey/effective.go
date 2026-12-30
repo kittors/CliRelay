@@ -37,6 +37,8 @@ func EffectiveAPIKeyRowWithProfiles(row APIKeyRow, profiles []PermissionProfileS
 	row.AccessPolicy = matched.AccessPolicy.Clone()
 	row.ProfileSpendingLimit = matched.AccessPolicy.Limits.Cost.Lifetime
 	row.ProfilePricing = matched.Pricing.Clone()
+	row.TotalQuota += int(row.Bonus.Requests)
+	row.AccessPolicy.Limits.Tokens.Lifetime += row.Bonus.Tokens
 	return row
 }
 

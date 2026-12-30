@@ -201,7 +201,8 @@ func (h *Handler) PutServiceStatusSettings(c *gin.Context) {
 	}
 	tenantID := strings.TrimSpace(effectiveTenantID(c))
 	if len(switches) > 0 {
-		if _, err := h.savePortalAccess(c.Request.Context(), tenantID, portalaccess.Change{Default: switches}); err != nil {
+		// These switches are from when there was one portal, so they still mean both.
+		if _, err := h.savePortalAccess(c.Request.Context(), tenantID, portalaccess.Change{Default: switches, KeyDefault: switches}); err != nil {
 			writePortalAccessError(c, err)
 			return
 		}

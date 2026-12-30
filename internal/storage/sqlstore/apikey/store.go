@@ -51,6 +51,9 @@ type APIKeyRow struct {
 	// 接口写入；ProfilePricing 是绑定的模板的，只在叠加模板后填充。
 	Pricing        quota.Pricing `json:"-"`
 	ProfilePricing quota.Pricing `json:"-"`
+	// Bonus 是绑着模板的独立 Key 单独加的请求次数与 Token 总额度，叠加模板时与模板给的
+	// 相加。没绑模板的 Key 直接抬高自己的上限，不用它。
+	Bonus quota.Bonus `json:"-"`
 }
 
 // EffectivePricing 是独立 Key 生效的倍率：Key 自己的优先，没设的看模板。

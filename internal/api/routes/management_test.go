@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 469; got != want {
+	if got, want := len(routes), 471; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -91,6 +91,8 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		"POST /v0/management/api-call",
 		"PATCH /v0/management/api-key-entries",
 		"GET /v0/management/end-users/:id/daily-spending/reset-history",
+		"POST /v0/management/end-users/:id/quota-grants",
+		"POST /v0/management/api-key-entries/:id/quota-grants",
 		"POST /v0/management/end-users/:id/api-keys/:key_id/daily-spending/reset",
 		"POST /v0/management/end-users/:id/api-keys/:key_id/period-spending/reset",
 		"GET /v0/management/end-users/:id/api-keys/:key_id/daily-spending/reset-history",
@@ -196,6 +198,8 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodGet, "/v0/management/end-users/u-1/api-keys", "api_keys.read"},
 		{http.MethodGet, "/v0/management/end-users/u-1/api-keys/k-1/secret", "api_keys.reveal"},
 		{http.MethodPatch, "/v0/management/end-users/u-1/api-keys/secret", "api_keys.write"},
+		{http.MethodPost, "/v0/management/end-users/u-1/quota-grants", "end_users.write"},
+		{http.MethodPost, "/v0/management/api-key-entries/k-1/quota-grants", "api_keys.write"},
 		{http.MethodGet, "/v0/management/ai-accounts/status", "auth_files.read"},
 		{http.MethodPost, "/v0/management/ai-accounts/status-refresh", "auth_files.write"},
 		{http.MethodGet, "/v0/management/ai-accounts/status-refresh/job-1", "auth_files.read"},
@@ -424,6 +428,8 @@ func expectedManagementRoutes() []string {
 		"DELETE /v0/management/end-users/:id",
 		"GET /v0/management/end-users/:id/portal-access",
 		"PUT /v0/management/end-users/:id/portal-access",
+		"POST /v0/management/end-users/:id/quota-grants",
+		"POST /v0/management/api-key-entries/:id/quota-grants",
 		"GET /v0/management/api-key-entries/:id/portal-access",
 		"PUT /v0/management/api-key-entries/:id/portal-access",
 		"POST /v0/management/end-users/:id/reset-password",

@@ -40,8 +40,11 @@ type User struct {
 	// SpendingLimit 是账号自己的总额度；ProfileSpendingLimit 是绑定的模板给的那部分。
 	// 生效的是两者之和。QuotaLimits.Cost.Lifetime 与 SpendingLimit 一致：绑定模板后账号
 	// 仍可改自己的这一份，读出来的值必须能原样写回去。
-	SpendingLimit        float64                    `json:"spending-limit,omitempty"`
-	ProfileSpendingLimit float64                    `json:"profile-spending-limit,omitempty"`
+	SpendingLimit        float64 `json:"spending-limit,omitempty"`
+	ProfileSpendingLimit float64 `json:"profile-spending-limit,omitempty"`
+	// Bonus 是单独加给账号的请求次数与 Token（加油包、手动加的额度），已经算进 TotalQuota
+	// 与 QuotaLimits 的累计一列；绑着模板时面板靠它分清哪部分是模板给的。
+	Bonus                quota.Bonus                `json:"bonus-quota,omitzero"`
 	DailySpendingLimit   float64                    `json:"daily-spending-limit,omitempty"`
 	PeriodSpendingLimits quota.PeriodSpendingLimits `json:"period-spending-limits"`
 	ConcurrencyLimit     int                        `json:"concurrency-limit,omitempty"`
@@ -89,6 +92,9 @@ type QuotaPatch struct {
 	// QuotaLimits 是矩阵的局部修改；与上面的旧字段（daily-limit 等）指向同一格时
 	// 二者必须一致，否则返回 ErrQuotaLegacyConflict。
 	QuotaLimits *quota.MatrixPatch `json:"quota-limits,omitempty"`
+	// Bonus 改写单独加给账号的请求次数与 Token，只用于绑着模板的账号：没绑模板时直接改
+	// QuotaLimits 的累计一列。
+	Bonus *quota.BonusPatch `json:"bonus-quota,omitempty"`
 	// ModelRules / ModelRoutes 非 nil 时整体替换。
 	ModelRules  *[]quota.ModelRule  `json:"model-rules,omitempty"`
 	ModelRoutes *[]quota.ModelRoute `json:"model-routes,omitempty"`

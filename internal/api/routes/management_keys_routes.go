@@ -25,6 +25,7 @@ func registerManagementAPIKeyRoutes(group *gin.RouterGroup, h *managementhandler
 	// What whoever looks this key up is shown; keys of portal accounts included.
 	group.GET("/api-key-entries/:id/portal-access", h.GetAPIKeyPortalAccess)
 	group.PUT("/api-key-entries/:id/portal-access", h.PutAPIKeyPortalAccess)
+	group.POST("/api-key-entries/:id/quota-grants", h.PostAPIKeyQuotaGrant)
 
 	group.GET("/gemini-api-key", keys.GetGeminiKeys)
 	group.PUT("/gemini-api-key", keys.PutGeminiKeys)

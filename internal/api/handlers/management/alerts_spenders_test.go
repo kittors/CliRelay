@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS end_users (
 	id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, username TEXT NOT NULL, username_normalized TEXT NOT NULL,
 	display_name TEXT NOT NULL, password_hash TEXT NOT NULL DEFAULT 'x', status TEXT NOT NULL DEFAULT 'active',
 	permission_profile_id TEXT NOT NULL DEFAULT '',
-	daily_limit INTEGER NOT NULL DEFAULT 0, total_quota INTEGER NOT NULL DEFAULT 0,
+	daily_limit INTEGER NOT NULL DEFAULT 0, total_quota INTEGER NOT NULL DEFAULT 0, bonus_requests INTEGER NOT NULL DEFAULT 0, bonus_tokens INTEGER NOT NULL DEFAULT 0,
 	spending_limit REAL NOT NULL DEFAULT 0, daily_spending_limit REAL NOT NULL DEFAULT 0,
 	five_hour_spending_limit REAL NOT NULL DEFAULT 0, weekly_spending_limit REAL NOT NULL DEFAULT 0,
 	monthly_spending_limit REAL NOT NULL DEFAULT 0,

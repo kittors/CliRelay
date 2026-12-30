@@ -363,16 +363,19 @@ func TestApplyCallerBillingRates(t *testing.T) {
 	models := list()
 	applyCallerBillingRates(quota.Pricing{ModelRates: []quota.ModelRate{{Models: []string{"gpt-*"}, Rate: 0.6}}}, models)
 	priced := models[0]["pricing"].(map[string]any)
-	if priced["input_price_per_million"] != 6.0 || priced["price_per_call"] != 0.3 || priced["mode"] != "token" {
+	if priced["input_price_per_million"] != 6.0 || priced["price_per_call"] != 0.3 || priced["mode"] != "token" || priced["billing_rate"] != 0.6 {
 		t.Fatalf("billed prices = %+v", priced)
 	}
-	if other := models[1]["pricing"].(map[string]any); other["input_price_per_million"] != 10.0 {
+	if other := models[1]["pricing"].(map[string]any); other["input_price_per_million"] != 10.0 || other["billing_rate"] != 1.0 {
 		t.Fatalf("catalog prices = %+v", other)
 	}
 	models = list()
 	applyCallerBillingRates(quota.Pricing{}, models)
-	if got := models[0]["pricing"].(map[string]any)["input_price_per_million"]; got != 10.0 {
+	if got := models[0]["pricing"].(map[string]any); got["input_price_per_million"] != 10.0 || got["billing_rate"] != 1.0 {
 		t.Fatalf("price without a rate = %v", got)
+	}
+	if _, priced := models[2]["pricing"]; priced {
+		t.Fatal("a rate is of no use without a price")
 	}
 }
 

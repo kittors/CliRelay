@@ -34,6 +34,9 @@ type EndUserQuota struct {
 	AllowedChannels      []string
 	AllowedChannelGroups []string
 	SystemPrompt         string
+	// Bonus 是单独加给账号的请求次数与 Token 总额度，已经算进 TotalQuota 与
+	// AccessPolicy 的累计格子（绑着模板的账号在叠加模板时算进去）。
+	Bonus quota.Bonus
 	// AccessPolicy 是 access_policy 列：固定列之外的额度格子、按模型规则与模型路由。
 	AccessPolicy quota.AccessPolicy
 	// Pricing 是账号自己的计费倍率，ProfilePricing 是绑定的模板的；前者优先。
@@ -58,6 +61,12 @@ func (q EndUserQuota) QuotaMatrix() quota.Matrix {
 	return quota.AccountColumnLayout.MatrixFromColumns(quota.ColumnValues{
 		Period: period, LifetimeCost: q.TotalSpendingLimit(), DailyRequests: q.DailyLimit, TotalRequests: q.TotalQuota,
 	}, q.AccessPolicy.Limits)
+}
+
+// addBonus 把单独加的额度算进累计上限。
+func (q *EndUserQuota) addBonus() {
+	q.TotalQuota += int(q.Bonus.Requests)
+	q.AccessPolicy.Limits.Tokens.Lifetime += q.Bonus.Tokens
 }
 
 func decodeEndUserAccessPolicy(endUserID, raw string) quota.AccessPolicy {
@@ -110,7 +119,8 @@ func GetEndUserQuota(endUserID string) *EndUserQuota {
 			COALESCE(five_hour_spending_limit, 0), COALESCE(weekly_spending_limit, 0), COALESCE(monthly_spending_limit, 0),
 			COALESCE(concurrency_limit, 0), COALESCE(rpm_limit, 0), COALESCE(tpm_limit, 0),
 			COALESCE(allowed_models, '[]'), COALESCE(allowed_channels, '[]'), COALESCE(allowed_channel_groups, '[]'),
-			COALESCE(system_prompt, ''), COALESCE(access_policy, '{}'), COALESCE(pricing, '{}')
+			COALESCE(system_prompt, ''), COALESCE(access_policy, '{}'), COALESCE(pricing, '{}'),
+			COALESCE(bonus_requests, 0), COALESCE(bonus_tokens, 0)
 		FROM end_users WHERE id = ?
 	`, endUserID).Scan(
 		&q.ID, &q.TenantID, &q.DisplayName, &q.Status,
@@ -118,6 +128,7 @@ func GetEndUserQuota(endUserID string) *EndUserQuota {
 		&q.SpendingLimit, &q.DailySpendingLimit,
 		&q.PeriodSpendingLimits.FiveHour, &q.PeriodSpendingLimits.Week, &q.PeriodSpendingLimits.Month, &q.ConcurrencyLimit, &q.RPMLimit, &q.TPMLimit,
 		&modelsJSON, &channelsJSON, &groupsJSON, &q.SystemPrompt, &policyJSON, &pricingJSON,
+		&q.Bonus.Requests, &q.Bonus.Tokens,
 	)
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "no such column") {
 		err = db.QueryRow(`
@@ -145,6 +156,9 @@ func GetEndUserQuota(endUserID string) *EndUserQuota {
 	q.AllowedChannelGroups = decodeQuotaStringList(groupsJSON)
 	q.AccessPolicy = decodeEndUserAccessPolicy(q.ID, policyJSON)
 	q.Pricing = decodeEndUserPricing(q.ID, pricingJSON)
+	if strings.TrimSpace(q.PermissionProfileID) == "" {
+		q.addBonus()
+	}
 	return &q
 }
 
@@ -394,6 +408,8 @@ func EnsureEndUserQuotaColumns(db *sql.DB) error {
 		{"system_prompt", "TEXT NOT NULL DEFAULT ''"},
 		{"access_policy", "TEXT NOT NULL DEFAULT '{}'"},
 		{"pricing", "TEXT NOT NULL DEFAULT '{}'"},
+		{"bonus_requests", "INTEGER NOT NULL DEFAULT 0"},
+		{"bonus_tokens", "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if _, err := db.Exec("ALTER TABLE end_users ADD COLUMN " + col.name + " " + col.def); err != nil {
 			if !strings.Contains(strings.ToLower(err.Error()), "duplicate") {
@@ -431,7 +447,8 @@ func ListEndUserQuotasByIDs(endUserIDs []string) (map[string]EndUserQuota, error
 				COALESCE(five_hour_spending_limit, 0), COALESCE(weekly_spending_limit, 0), COALESCE(monthly_spending_limit, 0),
 				COALESCE(concurrency_limit, 0), COALESCE(rpm_limit, 0), COALESCE(tpm_limit, 0),
 				COALESCE(allowed_models, '[]'), COALESCE(allowed_channels, '[]'), COALESCE(allowed_channel_groups, '[]'),
-				COALESCE(system_prompt, ''), COALESCE(access_policy, '{}'), COALESCE(pricing, '{}')
+				COALESCE(system_prompt, ''), COALESCE(access_policy, '{}'), COALESCE(pricing, '{}'),
+				COALESCE(bonus_requests, 0), COALESCE(bonus_tokens, 0)
 			FROM end_users WHERE id IN (`+placeholders(len(chunk))+`)`, stringsToAny(chunk)...)
 		if err != nil {
 			return nil, err
@@ -443,7 +460,8 @@ func ListEndUserQuotasByIDs(endUserIDs []string) (map[string]EndUserQuota, error
 				&q.PermissionProfileID, &q.DailyLimit, &q.TotalQuota, &q.SpendingLimit, &q.DailySpendingLimit,
 				&q.PeriodSpendingLimits.FiveHour, &q.PeriodSpendingLimits.Week, &q.PeriodSpendingLimits.Month,
 				&q.ConcurrencyLimit, &q.RPMLimit, &q.TPMLimit,
-				&modelsJSON, &channelsJSON, &groupsJSON, &q.SystemPrompt, &policyJSON, &pricingJSON); err != nil {
+				&modelsJSON, &channelsJSON, &groupsJSON, &q.SystemPrompt, &policyJSON, &pricingJSON,
+				&q.Bonus.Requests, &q.Bonus.Tokens); err != nil {
 				_ = rows.Close()
 				return nil, err
 			}
@@ -453,6 +471,9 @@ func ListEndUserQuotasByIDs(endUserIDs []string) (map[string]EndUserQuota, error
 			q.AllowedChannelGroups = decodeQuotaStringList(groupsJSON)
 			q.AccessPolicy = decodeEndUserAccessPolicy(q.ID, policyJSON)
 			q.Pricing = decodeEndUserPricing(q.ID, pricingJSON)
+			if strings.TrimSpace(q.PermissionProfileID) == "" {
+				q.addBonus()
+			}
 			out[q.ID] = q
 		}
 		if err := rows.Close(); err != nil {
@@ -497,6 +518,8 @@ func EffectiveEndUserQuotaWithProfiles(q EndUserQuota, profiles []APIKeyPermissi
 		q.AccessPolicy = profile.AccessPolicy.Clone()
 		q.ProfileSpendingLimit = profile.AccessPolicy.Limits.Cost.Lifetime
 		q.ProfilePricing = profile.Pricing.Clone()
+		// 单独加给账号的次数与 Token 在模板给的之上，换成哪个模板都还在。
+		q.addBonus()
 		return q
 	}
 	return q

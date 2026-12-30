@@ -1,14 +1,14 @@
 // Package portalaccess decides which parts of the portal a user gets.
 //
-// A tenant sets one switch per feature for everyone. Where the users of a
-// permission profile should differ, the profile makes an exception: it already
-// carries what they may call and how much, and it is where the panel edits the
-// exceptions. A single portal account can differ from its profile, and a single
-// API key from the account it belongs to. The closest one that says anything
-// about a feature decides: the key, the account, the profile, the tenant.
+// There are two portals, each with switches of its own. A portal user signs in
+// to an account: the tenant sets one switch per feature for all of them, a
+// permission profile can make an exception for the users bound to it, and a
+// single account one from its profile. The closest one that says anything about
+// a feature decides: the account, the profile, the tenant.
 //
-// A key's own switches apply to whoever looks the key itself up. Its owner's
-// portal follows the owner.
+// Whoever holds an API key can look it up without an account. What that page
+// shows is the tenant's decision for all keys, or the one made for this key. The
+// account a key belongs to has no say in it, nor has a profile.
 //
 // A user's own sensitive words are not listed here: they have a permission of
 // their own, per account, that the gateway checks on every request (package
@@ -62,6 +62,11 @@ const (
 	PrivacyMasking Feature = "privacy-masking"
 	// Billing is buying a plan. The tenant also has to offer one.
 	Billing Feature = "billing"
+	// Models is the page with the models one may call and what they cost. It is
+	// about the page: GET /v1/models answers any key, as clients rely on it.
+	Models Feature = "models"
+	// SetupGuide is the page on how to use all this from one's own computer.
+	SetupGuide Feature = "setup-guide"
 )
 
 // builtin is what applies until a tenant decides. What a user does with their
@@ -84,6 +89,8 @@ var builtin = map[Feature]bool{
 	KeyTemplates:   false,
 	PrivacyMasking: true,
 	Billing:        true,
+	Models:         true,
+	SetupGuide:     true,
 }
 
 // requires names the feature another one is a part of. A user without the first
@@ -105,19 +112,24 @@ func Features() []Feature {
 // KeyFeatures lists the ones the lookup of a single API key shows; the others
 // need the account's own session.
 func KeyFeatures() []Feature {
-	return []Feature{TodayUsage, RequestsLeft, Balance, RequestCosts, ServiceStatus, AccountPools, ResetPeriods, QuotaResets}
+	return []Feature{Models, SetupGuide, TodayUsage, RequestsLeft, Balance, RequestCosts, ServiceStatus, AccountPools, ResetPeriods, QuotaResets}
 }
 
-// Scope is who is asking. The empty scope is everyone the tenant has made no
-// exception for.
+// Scope is who is asking. The empty scope is every portal user the tenant has
+// made no exception for.
 type Scope struct {
-	// KeyID is the API key somebody looks up, empty in the portal.
+	// ByKey is set for whoever looks an API key up instead of signing in, and
+	// KeyID is that key. Without one it is every key.
+	ByKey bool
 	KeyID string
-	// AccountID is the portal account, or the one that owns the key.
+	// AccountID is the portal account.
 	AccountID string
-	// ProfileID is the permission profile of that account, or of a key without one.
+	// ProfileID is the permission profile of that account.
 	ProfileID string
 }
+
+// KeyScope is whoever looks this API key up; "" is every key.
+func KeyScope(id string) Scope { return Scope{ByKey: true, KeyID: id} }
 
 // Source says which setting decides.
 type Source string
@@ -126,7 +138,9 @@ const (
 	FromTenant  Source = "tenant"
 	FromProfile Source = "profile"
 	FromAccount Source = "account"
-	FromKey     Source = "key"
+	// FromKeys is the tenant's decision for all keys, FromKey the one for this one.
+	FromKeys Source = "keys"
+	FromKey  Source = "key"
 )
 
 // Requires returns the feature that has to be on for this one, or "".
@@ -134,7 +148,11 @@ func Requires(feature Feature) Feature { return requires[feature] }
 
 // Settings is what a tenant has decided. The zero value is the built-in default.
 type Settings struct {
+	// Default is for the portal users.
 	Default map[Feature]bool `json:"default,omitempty"`
+	// KeyDefault is for whoever looks an API key up. It is nil in a row from
+	// before 2026-12-31, when a key showed what its account did; see SplitKeys.
+	KeyDefault map[Feature]bool `json:"key_default"`
 	// Profiles holds the exceptions by permission profile id. A feature a profile
 	// does not mention follows the default.
 	Profiles map[string]map[Feature]bool `json:"profiles,omitempty"`
@@ -166,6 +184,43 @@ func (s Settings) Merged(published, pools bool) Settings {
 	return next
 }
 
+// KeyOwner is an API key and what used to decide about it: the account it
+// belongs to and the profile that applies to it.
+type KeyOwner struct{ KeyID, AccountID, ProfileID string }
+
+// SplitKeys gives the lookup of API keys the switches it has had to itself since
+// 2026-12-31. Nobody sees anything else for it: they start as copies of the
+// portal users' ones, and a key that an account or a profile made an exception
+// for gets that exception as its own. keys is only asked where there are any.
+func (s Settings) SplitKeys(keys func() []KeyOwner) Settings {
+	if s.KeyDefault != nil {
+		return s
+	}
+	next := s.clone()
+	next.KeyDefault = map[Feature]bool{}
+	for _, feature := range KeyFeatures() {
+		if on, decided := s.Default[feature]; decided {
+			next.KeyDefault[feature] = on
+		}
+	}
+	if len(s.Accounts) == 0 && len(s.Profiles) == 0 {
+		return next
+	}
+	for _, key := range keys() {
+		for _, feature := range KeyFeatures() {
+			on, source := s.On(Scope{AccountID: key.AccountID, ProfileID: key.ProfileID}, feature)
+			if _, own := next.Keys[key.KeyID][feature]; own || source == FromTenant {
+				continue
+			}
+			if next.Keys[key.KeyID] == nil {
+				next.Keys[key.KeyID] = map[Feature]bool{}
+			}
+			next.Keys[key.KeyID][feature] = on
+		}
+	}
+	return next
+}
+
 func (s Settings) clone() Settings {
 	next := Settings{
 		Default:  map[Feature]bool{},
@@ -174,6 +229,7 @@ func (s Settings) clone() Settings {
 		Keys:     cloneExceptions(s.Keys),
 	}
 	maps.Copy(next.Default, s.Default)
+	next.KeyDefault = maps.Clone(s.KeyDefault)
 	return next
 }
 
@@ -187,17 +243,23 @@ func cloneExceptions(from map[string]map[Feature]bool) map[string]map[Feature]bo
 	return out
 }
 
+type level struct {
+	id     string
+	by     map[string]map[Feature]bool
+	source Source
+}
+
 // On is the feature's own switch for scope, and which setting it comes from.
 func (s Settings) On(scope Scope, feature Feature) (bool, Source) {
-	for _, level := range []struct {
-		id     string
-		by     map[string]map[Feature]bool
-		source Source
-	}{
-		{scope.KeyID, s.Keys, FromKey},
-		{scope.AccountID, s.Accounts, FromAccount},
-		{scope.ProfileID, s.Profiles, FromProfile},
-	} {
+	levels := []level{{scope.AccountID, s.Accounts, FromAccount}, {scope.ProfileID, s.Profiles, FromProfile}}
+	defaults, source := s.Default, FromTenant
+	if scope.ByKey {
+		levels, source = []level{{scope.KeyID, s.Keys, FromKey}}, FromKeys
+		if s.KeyDefault != nil {
+			defaults = s.KeyDefault
+		}
+	}
+	for _, level := range levels {
 		if level.id == "" {
 			continue
 		}
@@ -205,10 +267,10 @@ func (s Settings) On(scope Scope, feature Feature) (bool, Source) {
 			return on, level.source
 		}
 	}
-	if on, ok := s.Default[feature]; ok {
-		return on, FromTenant
+	if on, ok := defaults[feature]; ok {
+		return on, source
 	}
-	return builtin[feature], FromTenant
+	return builtin[feature], source
 }
 
 // Allowed reports whether scope gets feature.
@@ -240,7 +302,7 @@ func (s Settings) For(scope Scope) map[Feature]bool {
 // know which profiles, accounts and keys are in use, or who belongs to whom, so
 // it can say yes for an unused one.
 func (s Settings) AllowsAnyone(feature Feature) bool {
-	if s.Allowed(Scope{}, feature) {
+	if s.Allowed(Scope{}, feature) || s.Allowed(KeyScope(""), feature) {
 		return true
 	}
 	for id := range s.Profiles {
@@ -254,7 +316,7 @@ func (s Settings) AllowsAnyone(feature Feature) bool {
 		}
 	}
 	for id := range s.Keys {
-		if s.Allowed(Scope{KeyID: id}, feature) {
+		if s.Allowed(KeyScope(id), feature) {
 			return true
 		}
 	}
@@ -274,8 +336,9 @@ func (s Settings) Exceptions(profileID string) map[Feature]bool {
 // for a feature of a profile, an account or a key removes the exception, so what
 // is above it applies again.
 type Change struct {
-	Default  map[Feature]bool             `json:"default"`
-	Profiles map[string]map[Feature]*bool `json:"profiles"`
+	Default    map[Feature]bool             `json:"default"`
+	KeyDefault map[Feature]bool             `json:"key_default"`
+	Profiles   map[string]map[Feature]*bool `json:"profiles"`
 	// Accounts and Keys are saved through the account and the key they are about,
 	// by whoever may edit those.
 	Accounts map[string]map[Feature]*bool `json:"-"`
@@ -313,11 +376,22 @@ func (e UnknownFeatureError) Error() string {
 // dropped: a deleted profile's id could be used again.
 func (s Settings) Apply(change Change, keep Keep) (Settings, error) {
 	next := s.clone()
-	for feature, allowed := range change.Default {
-		if !slices.Contains(Features(), feature) {
-			return Settings{}, UnknownFeatureError{feature}
+	if next.KeyDefault == nil && len(change.KeyDefault) > 0 {
+		next.KeyDefault = map[Feature]bool{}
+	}
+	for _, defaults := range []struct {
+		stored, change map[Feature]bool
+		offered        []Feature
+	}{
+		{next.Default, change.Default, Features()},
+		{next.KeyDefault, change.KeyDefault, KeyFeatures()},
+	} {
+		for feature, allowed := range defaults.change {
+			if !slices.Contains(defaults.offered, feature) {
+				return Settings{}, UnknownFeatureError{feature}
+			}
+			defaults.stored[feature] = allowed
 		}
-		next.Default[feature] = allowed
 	}
 	for _, level := range []struct {
 		stored  map[string]map[Feature]bool

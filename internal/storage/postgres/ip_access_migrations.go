@@ -112,6 +112,9 @@ func laterRuntimeMigrations() []Migration {
 		// The templates portal users keep for their own API keys. See
 		// key_template_migrations.go.
 		{Version: "202612300004_portal_key_templates", SQL: portalKeyTemplatesSQL},
+		// Requests and tokens added to a lifetime limit. See
+		// quota_bonus_migrations.go.
+		{Version: "202612300005_quota_bonus", SQL: quotaBonusSQL},
 	}
 }
 

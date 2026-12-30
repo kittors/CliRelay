@@ -466,6 +466,7 @@ func capProfileOwnedKeysTx(tx *sql.Tx, tenantID string, profiles []PermissionPro
 		ceilings[profile.ID] = ProfileQuotaMatrix(profile)
 	}
 	rows, err := tx.Query(`SELECT k.id, e.permission_profile_id, COALESCE(e.spending_limit,0),
+		COALESCE(e.bonus_requests,0), COALESCE(e.bonus_tokens,0),
 		COALESCE(k.daily_spending_limit,0), COALESCE(k.five_hour_spending_limit,0),
 		COALESCE(k.weekly_spending_limit,0), COALESCE(k.monthly_spending_limit,0), COALESCE(k.access_policy,'{}')
 		FROM api_keys k JOIN end_users e ON e.id = k.end_user_id AND e.tenant_id = k.tenant_id
@@ -478,15 +479,16 @@ func capProfileOwnedKeysTx(tx *sql.Tx, tenantID string, profiles []PermissionPro
 	}
 	type item struct {
 		id, profileID string
-		ownTotal      float64
-		limits        quota.PeriodSpendingLimits
-		policy        quota.AccessPolicy
+		// own 是账号自己的那份总额度，加在模板给的上面才是 Key 的天花板。
+		own    quota.Matrix
+		limits quota.PeriodSpendingLimits
+		policy quota.AccessPolicy
 	}
 	items := make([]item, 0)
 	for rows.Next() {
 		var v item
 		var policyJSON string
-		if err := rows.Scan(&v.id, &v.profileID, &v.ownTotal, &v.limits.Day, &v.limits.FiveHour, &v.limits.Week, &v.limits.Month, &policyJSON); err != nil {
+		if err := rows.Scan(&v.id, &v.profileID, &v.own.Cost.Lifetime, &v.own.Requests.Lifetime, &v.own.Tokens.Lifetime, &v.limits.Day, &v.limits.FiveHour, &v.limits.Week, &v.limits.Month, &policyJSON); err != nil {
 			_ = rows.Close()
 			return nil, err
 		}
@@ -502,17 +504,15 @@ func capProfileOwnedKeysTx(tx *sql.Tx, tenantID string, profiles []PermissionPro
 		if !ok {
 			continue
 		}
-		ceiling.Cost.Lifetime += v.ownTotal
-		cells, err := capOwnedKeyMatrixTx(tx, tenantID, v.id, v.limits, v.policy, ceiling, now)
+		cells, err := capOwnedKeyMatrixTx(tx, tenantID, v.id, v.limits, v.policy, ceiling.Add(v.own), now)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, cells...)
 	}
-	return out, CapKeyTemplatesTx(tx, tenantID, "", func(profileID string, ownTotal float64) (quota.Matrix, bool) {
+	return out, CapKeyTemplatesTx(tx, tenantID, "", func(profileID string, own quota.Matrix) (quota.Matrix, bool) {
 		ceiling, ok := ceilings[profileID]
-		ceiling.Cost.Lifetime += ownTotal
-		return ceiling, ok
+		return ceiling.Add(own), ok
 	}, now)
 }
 

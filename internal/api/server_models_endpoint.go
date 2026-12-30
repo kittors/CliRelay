@@ -339,11 +339,9 @@ func enrichOpenAIModelsWithCatalog(tenantID string, models []map[string]interfac
 
 // applyCallerBillingRates turns catalog prices into what this caller is billed.
 // The price list belongs to the key that asks for it, and its logs and budgets
-// count the billed amounts, so the two have to agree.
+// count the billed amounts, so the two have to agree. billing_rate says which
+// rate the prices already include, for the portal's price list.
 func applyCallerBillingRates(rates quota.Pricing, models []map[string]interface{}) {
-	if rates.Uniform() {
-		return
-	}
 	for _, model := range models {
 		prices, ok := model["pricing"].(map[string]any)
 		if !ok {
@@ -356,6 +354,7 @@ func applyCallerBillingRates(rates quota.Pricing, models []map[string]interface{
 				prices[name] = price * rate
 			}
 		}
+		prices["billing_rate"] = rate
 	}
 }
 
