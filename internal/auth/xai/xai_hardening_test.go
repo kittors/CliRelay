@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/grokclientver"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/tlsfingerprint"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
@@ -81,8 +82,8 @@ func TestXAIAuthRefreshUsesRustlsAndGrokCLIUserAgent(t *testing.T) {
 	if td.AccessToken != "at-new" {
 		t.Fatalf("AccessToken = %q, want at-new", td.AccessToken)
 	}
-	if capturedUA != "grok-shell/1.0.77 (macos; aarch64)" {
-		t.Fatalf("User-Agent = %q, want grok-shell/1.0.77 (macos; aarch64)", capturedUA)
+	if want := "grok-shell/" + grokclientver.Current() + " (macos; aarch64)"; capturedUA != want {
+		t.Fatalf("User-Agent = %q, want %q", capturedUA, want)
 	}
 	if len(capturedCiphers) != 9 {
 		t.Fatalf("captured TLS cipher count = %d, want 9 (rustls 0.23 aws-lc-rs)", len(capturedCiphers))

@@ -13,6 +13,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/auth/refreshguard"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identityfingerprint"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/tlsfingerprint"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	log "github.com/sirupsen/logrus"
@@ -59,6 +60,7 @@ func NewXAIAuthWithOptions(cfg *config.Config, proxyURL, accountKey, userAgent s
 	if strings.TrimSpace(userAgent) == "" {
 		userAgent = config.DefaultXAIFingerprintUserAgent
 	}
+	userAgent = identityfingerprint.XAIUserAgentAtCurrentRelease(userAgent)
 	sdkCfg.ProxyURL = effectiveProxyURL
 	return &XAIAuth{
 		httpClient:       newXAIAuthHTTPClient(cfg, &sdkCfg, accountKey),
@@ -72,7 +74,7 @@ func (a *XAIAuth) effectiveUserAgent() string {
 	if a != nil && strings.TrimSpace(a.userAgent) != "" {
 		return strings.TrimSpace(a.userAgent)
 	}
-	return config.DefaultXAIFingerprintUserAgent
+	return identityfingerprint.XAIUserAgentAtCurrentRelease(config.DefaultXAIFingerprintUserAgent)
 }
 
 func ValidateOAuthEndpoint(rawURL string, field string) (string, error) {

@@ -36,9 +36,9 @@ func ResolveAccountTransportIsolationKey(auth *coreauth.Auth) string {
 // presents upstream.
 func ResolveXAIAccountClientIdentity(cfg *config.Config, auth *coreauth.Auth) (userAgent, clientIdentifier, clientVersion, clientMode string) {
 	if cfg != nil && !cfg.IdentityFingerprint.XAI.Enabled {
-		return config.DefaultXAIFingerprintUserAgent,
+		return identityfingerprint.XAIUserAgentAtCurrentRelease(config.DefaultXAIFingerprintUserAgent),
 			config.DefaultXAIFingerprintClientIdentifier,
-			config.DefaultXAIFingerprintClientVersion,
+			identityfingerprint.XAIVersionAtCurrentRelease(""),
 			""
 	}
 
@@ -61,13 +61,13 @@ func ResolveXAIAccountClientIdentity(cfg *config.Config, auth *coreauth.Auth) (u
 	mode := identityfingerprint.XAIClientMode(effective)
 
 	if ua == "" {
-		ua = config.DefaultXAIFingerprintUserAgent
+		ua = identityfingerprint.XAIUserAgentAtCurrentRelease(config.DefaultXAIFingerprintUserAgent)
 	}
 	if identifier == "" {
 		identifier = config.DefaultXAIFingerprintClientIdentifier
 	}
 	if version == "" {
-		version = config.DefaultXAIFingerprintClientVersion
+		version = identityfingerprint.XAIVersionAtCurrentRelease("")
 	}
 	if mode == "" {
 		mode = DefaultXAIClientMode(identifier)
