@@ -65,6 +65,8 @@ func registerManagementSettingsRoutes(group *gin.RouterGroup, h *managementhandl
 	group.GET("/quota-resets", h.GetQuotaResets)
 	group.GET("/portal-access", h.GetPortalAccess)
 	group.PUT("/portal-access", h.PutPortalAccess)
+	group.GET("/portal-appearance", h.GetPortalAppearance)
+	group.PUT("/portal-appearance", h.PutPortalAppearance)
 	// Loop protection of the tenant, and the override of one of its API keys.
 	group.GET("/loop-guard", h.GetLoopGuard)
 	group.PUT("/loop-guard", h.PutLoopGuard)

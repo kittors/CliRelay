@@ -210,6 +210,8 @@ func (h *Handler) GetPortalMe(c *gin.Context) {
 		// Which parts of the portal this user gets (portal_access.go). An older
 		// backend does not send it, and everything it has is on then.
 		"portal_features": features,
+		// How the tenant wants the portal to look (portal_appearance.go).
+		"portal_appearance": portalAppearance(c.Request.Context(), user.TenantID),
 	})
 }
 

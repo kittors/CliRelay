@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	apikeysettings "github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/apikey"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalappearance"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 )
@@ -24,6 +25,9 @@ type usageSummaryResponse struct {
 	// Display says which figures the caller may see; the ones it withholds are
 	// missing here, or 0 in a quota scope.
 	Display portalDisplay `json:"display"`
+	// Appearance is how the tenant wants the page to look, absent for a key nobody
+	// has.
+	Appearance *portalappearance.Settings `json:"appearance,omitempty"`
 }
 
 type usageStatsBody struct {
@@ -156,6 +160,9 @@ func (h *Handler) GetPublicUsageSummary(c *gin.Context) {
 		QuotaScopes: quotas.scopes(subject, display),
 		QuotaLeft:   quotas.left(display),
 		Display:     display,
+	}
+	if subject.known() {
+		resp.Appearance = portalAppearance(c.Request.Context(), subject.TenantID)
 	}
 	if display.TodayUsage {
 		resp.Stats = &usageStatsBody{TotalCalls: stats.Total, TotalTokens: stats.TotalTokens, QuotaCost: stats.TotalCost}

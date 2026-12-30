@@ -51,6 +51,8 @@ func newPortalProfilesFixture(t *testing.T) portalProfilesFixture {
 	})
 	router.GET("/portal-access", h.GetPortalAccess)
 	router.PUT("/portal-access", h.PutPortalAccess)
+	router.GET("/portal-appearance", h.GetPortalAppearance)
+	router.PUT("/portal-appearance", h.PutPortalAppearance)
 	router.GET("/profiles", h.GetAPIKeyPermissionProfiles)
 	router.PUT("/profiles", h.PutAPIKeyPermissionProfiles)
 	router.GET("/end-users/:id/portal-access", h.GetEndUserPortalAccess)
