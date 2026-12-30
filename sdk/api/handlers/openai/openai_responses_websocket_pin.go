@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/sdk/api/handlers"
@@ -90,6 +91,7 @@ func (h *OpenAIResponsesAPIHandler) runResponsesWebsocketTurn(
 ) ([]byte, string, error) {
 	for placedAfresh := false; ; placedAfresh = true {
 		turnPin := *pinnedAuthID
+		markFirstResponse(c, time.Time{})
 		cliCtx, cliCancel := h.GetContextWithCancel(h, c, conn.Context())
 		cliCtx = cliproxyexecutor.WithDownstreamWebsocket(cliCtx)
 		cliCtx = handlers.WithExecutionSessionID(cliCtx, sessionID)

@@ -46,7 +46,7 @@ type ResponseWriterWrapper struct {
 	headers             map[string][]string        // headers stores the response headers.
 	headersCaptured     bool                       // headersCaptured avoids cloning immutable response headers per stream chunk.
 	logOnErrorOnly      bool                       // logOnErrorOnly enables logging only when an error response is detected.
-	firstChunkTimestamp time.Time                  // firstChunkTimestamp captures TTFB for streaming responses.
+	firstChunkTimestamp time.Time                  // firstChunkTimestamp captures TTFB for streaming responses, keep-alives excluded.
 }
 
 // NewResponseWriterWrapper creates and initializes a new ResponseWriterWrapper.
@@ -87,7 +87,7 @@ func (w *ResponseWriterWrapper) Write(data []byte) (int, error) {
 	}
 
 	n, err := w.ResponseWriter.Write(data)
-	if n > 0 {
+	if n > 0 && w.firstChunkTimestamp.IsZero() && !isStreamKeepAlive(data) {
 		w.markFirstResponseWrite()
 	}
 
@@ -137,7 +137,7 @@ func (w *ResponseWriterWrapper) WriteString(data string) (int, error) {
 	}
 
 	n, err := w.ResponseWriter.WriteString(data)
-	if n > 0 {
+	if n > 0 && w.firstChunkTimestamp.IsZero() && !isStreamKeepAlive(data) {
 		w.markFirstResponseWrite()
 	}
 
@@ -228,10 +228,26 @@ func (w *ResponseWriterWrapper) captureCurrentHeaders() {
 	w.headersCaptured = true
 }
 
-func (w *ResponseWriterWrapper) markFirstResponseWrite() {
-	if !w.firstChunkTimestamp.IsZero() {
-		return
+// isStreamKeepAlive reports whether a chunk holds nothing but SSE comments and
+// blank lines. The handlers send ": keep-alive" every 15 seconds while the
+// upstream has not answered yet. It is not part of the answer: counting it made
+// every slower stream report a first token after 15 seconds.
+func isStreamKeepAlive[T string | []byte](chunk T) bool {
+	lineStart := true
+	for i := 0; i < len(chunk); i++ {
+		switch c := chunk[i]; {
+		case c == '\n' || c == '\r':
+			lineStart = true
+		case lineStart && c != ':':
+			return false
+		default:
+			lineStart = false
+		}
 	}
+	return true
+}
+
+func (w *ResponseWriterWrapper) markFirstResponseWrite() {
 	timestamp := time.Now()
 	w.firstChunkTimestamp = timestamp
 	if w.ginCtx != nil {
