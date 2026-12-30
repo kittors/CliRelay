@@ -19,6 +19,7 @@ const DEFAULTS: Record<string, boolean> = {
   "requests-left": true,
   balance: true,
   "request-costs": true,
+  models: true,
   "service-status": true,
   "account-pools": true,
   "reset-periods": false,
@@ -29,6 +30,18 @@ const DEFAULTS: Record<string, boolean> = {
   "privacy-masking": true,
   billing: true,
 };
+/** Key 查询页那一套：账号池和重置消息只给登录的人看。 */
+const KEY_DEFAULTS: Record<string, boolean> = {
+  models: true,
+  "today-usage": true,
+  "requests-left": true,
+  balance: true,
+  "request-costs": true,
+  "service-status": true,
+  "account-pools": false,
+  "reset-periods": false,
+  "quota-resets": false,
+};
 const switches = () =>
   Object.entries(DEFAULTS).map(([id, on]) => ({ id, default: on, requires: REQUIRES[id] }));
 
@@ -38,6 +51,7 @@ const EXCEPTIONS: Record<string, Record<string, boolean>> = { p3: { "manage-keys
 const portalAccess = () => ({
   features: switches().map((item) => ({
     ...item,
+    key_default: KEY_DEFAULTS[item.id],
     ready: item.id !== "billing",
     missing: item.id === "billing" ? "switch" : undefined,
     exceptions: Object.fromEntries(
@@ -74,6 +88,29 @@ const userAccess = () => ({
     }),
     { id: "sensitive-words", allowed: true, source: "tenant" },
   ],
+});
+
+/** 一把 Key 的门户设置：跟着 Key 查询页，只有余额单独藏起来。 */
+const keyAccess = () => ({
+  profile_id: "",
+  profile_name: "",
+  account_id: X.endUsers[0]!.id,
+  account_name: X.endUsers[0]!.display_name,
+  features: switches().flatMap(({ id, requires }) =>
+    id in KEY_DEFAULTS
+      ? [
+          {
+            id,
+            requires,
+            allowed: OWN[id] ?? KEY_DEFAULTS[id],
+            source: id in OWN ? "key" : "keys",
+            own: OWN[id],
+            inherited: KEY_DEFAULTS[id],
+            inherited_from: "keys",
+          },
+        ]
+      : [],
+  ),
 });
 
 // ── 公告 ──
@@ -327,6 +364,24 @@ const features = {
   "billing-rates": true,
   "portal-subjects": true,
   "portal-appearance": true,
+  "quota-grants": true,
+};
+/** 加额度时看到的：总共给了多少、用了多少。用户给了 $1,500；叫 Codex 的那把 Key 另外封顶 $60。 */
+const standing = (kind: string, id: string) => {
+  const matrix = (cost: number, requests: number, tokens: number, day = 0) => ({
+    cost: { "5h": 0, day, week: 0, month: 0, lifetime: cost },
+    requests: { "5h": 0, day: 0, week: 0, month: 0, lifetime: requests },
+    tokens: { "5h": 0, day: 0, week: 0, month: 0, lifetime: tokens },
+  });
+  const user = X.endUsers.find((item) => item.id === id) ?? X.endUsers[0]!;
+  const spent = user["lifetime-spending-used"];
+  const account = { limits: matrix(Math.ceil((spent * 1.06) / 10) * 10, 0, 0), used: matrix(spent, 8420, 1_260_000_000) };
+  if (kind === "end-users") return account;
+  return {
+    limits: matrix(id === "k3" ? 60 : 0, 0, 0),
+    used: matrix(id === "k3" ? 52.05 : 98.4, 640, 82_000_000),
+    account: { id: user.id, name: user.display_name, ...account },
+  };
 };
 /** 一个用户的三把 Key：第二把单独打了折，其余跟着他用的倍率走。 */
 const userKeys = (owner: string) => {
@@ -353,7 +408,13 @@ const userKeys = (owner: string) => {
   ];
 };
 /** 门户的外观。改了的只在那一张图里算数，不记着，免得串到下一张。 */
-const LOOK = { keys_view: "cards", density: "comfortable", text_size: "standard", width: "standard" };
+const LOOK = {
+  keys_view: "cards",
+  density: "comfortable",
+  text_size: "standard",
+  width: "standard",
+  key: { density: "comfortable", text_size: "large", width: "standard" },
+};
 /** 按倍率收费的那几处：客服模板打六折，贵的模型单独定。 */
 const PRICING: Record<string, unknown> = {
   p1: { rate: 0.6, "model-rates": [{ id: "m1", models: ["claude-opus-*"], rate: 0.8 }] },
@@ -370,12 +431,16 @@ export function answer(path: string, write: boolean, body: string | null, lang: 
         "portal-access": true,
         "portal-subjects": true,
         "portal-appearance": true,
+        "portal-keys": true,
         announcements: true,
       },
     };
   }
   if (path === "/portal-access") return portalAccess();
-  if (path === "/portal-appearance") return { ...LOOK, ...JSON.parse(body ?? "{}") };
+  if (path === "/portal-appearance") {
+    const change = JSON.parse(body ?? "{}");
+    return { ...LOOK, ...change, key: { ...LOOK.key, ...change.key } };
+  }
   if (path === "/announcements") return announcements();
   if (path === "/announcements/audience") return recipients();
   if (path === "/tenants") {
@@ -413,6 +478,9 @@ export function answer(path: string, write: boolean, body: string | null, lang: 
     return { items, capabilities: { ...X.accessCaps, ...features } };
   }
   if (/^\/end-users\/[^/]+\/portal-access$/.test(path)) return userAccess();
+  if (/^\/api-key-entries\/[^/]+\/portal-access$/.test(path)) return keyAccess();
+  const grant = /^\/(end-users|api-key-entries)\/([^/]+)\/quota-grants$/.exec(path);
+  if (grant) return standing(grant[1]!, grant[2]!);
   const owner = /^\/end-users\/([^/]+)\/api-keys$/.exec(path)?.[1];
   if (owner) return { items: userKeys(owner), capabilities: { ...X.accessCaps, ...features } };
   if (path === "/api-key-entries") {
