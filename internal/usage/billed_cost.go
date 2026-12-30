@@ -57,12 +57,46 @@ func billedAmount(v float64) float64 {
 	return v
 }
 
-// lookupBillingRate reads the rate model is billed at for a key.
+// modelToBill is what a rate can be set for: the model's name, and what the
+// tenant's catalog says it can do.
+func modelToBill(tenantID, model string) quota.BilledModel {
+	billed := quota.BilledModel{Name: model}
+	if row, ok := resolveModelPricingRowForTenant(tenantID, model); ok {
+		billed.Tags = quota.TagsOf(row.InputModalities, row.OutputModalities)
+	}
+	return billed
+}
+
+// billingClock puts a moment on the clock the time windows of a rate are read by:
+// the one the days of every usage figure are.
+func billingClock(at time.Time) time.Time {
+	if at.IsZero() {
+		at = time.Now()
+	}
+	return at.In(getUsageLocation())
+}
+
+// BillingUTCOffset is that clock's distance from UTC now, for a panel that shows
+// the windows.
+func BillingUTCOffset() time.Duration {
+	_, seconds := billingClock(time.Time{}).Zone()
+	return time.Duration(seconds) * time.Second
+}
+
+// BillingRateNow is the rate a model is billed at right now under pricing, and
+// what it becomes next, nil if it does not change by itself.
+func BillingRateNow(pricing quota.Pricing, tenantID, model string) (float64, *quota.RateChange) {
+	billed, now := modelToBill(tenantID, model), billingClock(time.Time{})
+	return pricing.RateAt(billed, now), pricing.NextChange(billed, now)
+}
+
+// lookupBillingRate reads the rate model is billed at for a key, at the moment
+// of the request: a record retried later must not get the rate of that hour.
 //
 // Like lookupRequestLogKeyIdentity it surfaces connection failures, because a
 // record retried later must not be billed at a rate made up during an outage.
 // Anything else (an unexpected schema, say) bills at 1 rather than drop the log.
-func lookupBillingRate(db *sql.DB, apiKey, model string, timeout time.Duration) (float64, error) {
+func lookupBillingRate(db *sql.DB, tenantID, apiKey, model string, at time.Time, timeout time.Duration) (float64, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	pricing, err := lookupBillingPricing(ctx, db, apiKey)
@@ -72,7 +106,7 @@ func lookupBillingRate(db *sql.DB, apiKey, model string, timeout time.Duration) 
 		}
 		log.Warnf("usage: read billing rate, billing at 1: %v", err)
 	}
-	return pricing.RateFor(model), nil
+	return pricing.RateAt(modelToBill(tenantID, model), billingClock(at)), nil
 }
 
 // BillingPricingForKey is what the holder of a key is billed, for the prices

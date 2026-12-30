@@ -264,7 +264,7 @@ func planRequestLogWrite(db *sql.DB, entry RequestLogEntry, timeout time.Duratio
 			plan.entry.APIKeyName = identity.name
 		}
 		plan.endUserID = identity.endUserID
-		if plan.rate, err = lookupBillingRate(db, entry.APIKey, plan.entry.Model, timeout); err != nil {
+		if plan.rate, err = lookupBillingRate(db, plan.tenantID, entry.APIKey, plan.entry.Model, plan.entry.Timestamp, timeout); err != nil {
 			return requestLogWritePlan{}, fmt.Errorf("resolve billing rate: %w", err)
 		}
 	}

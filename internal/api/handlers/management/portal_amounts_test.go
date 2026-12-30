@@ -95,7 +95,7 @@ func TestPortalAmountsAreBilledAndNeverNameTheRate(t *testing.T) {
 			continue
 		}
 		seen = true
-		if item.Real == nil || item.Real.Lifetime != 1 || item.ProfilePricing.RateFor("billed") != 0.6 || item.Own != 25 || item.FromProfile != 100 {
+		if item.Real == nil || item.Real.Lifetime != 1 || item.ProfilePricing.RateAt(quota.BilledModel{Name: "billed"}, time.Time{}) != 0.6 || item.Own != 25 || item.FromProfile != 100 {
 			t.Fatalf("console account = %+v", item)
 		}
 		near("console budget progress", item.Used, 0.6)

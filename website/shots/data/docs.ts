@@ -365,6 +365,8 @@ const features = {
   "portal-subjects": true,
   "portal-appearance": true,
   "quota-grants": true,
+  "rate-schedules": true,
+  "rate-utc-offset-minutes": 480,
 };
 /** 加额度时看到的：总共给了多少、用了多少。用户给了 $1,500；叫 Codex 的那把 Key 另外封顶 $60。 */
 const standing = (kind: string, id: string) => {
@@ -415,9 +417,20 @@ const LOOK = {
   width: "standard",
   key: { density: "comfortable", text_size: "large", width: "standard" },
 };
-/** 按倍率收费的那几处：客服模板打六折，贵的模型单独定。 */
+/** 按倍率收费的那几处：研发模板打六折、夜里三折、工作日白天八折，Claude 和生图单独定。 */
 const PRICING: Record<string, unknown> = {
-  p1: { rate: 0.6, "model-rates": [{ id: "m1", models: ["claude-opus-*"], rate: 0.8 }] },
+  p1: {
+    rate: 0.6,
+    schedule: [
+      { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00", rate: 0.8 },
+      { from: "23:00", to: "07:00", rate: 0.3 },
+    ],
+    "model-rates": [
+      { id: "m1", models: ["claude-opus-*"], rate: 1 },
+      { id: "m2", models: ["series:claude"], rate: 0.8 },
+      { id: "m3", models: ["tag:image"], rate: 1.5 },
+    ],
+  },
 };
 
 /** 认得的接口给出答案，其余返回 undefined 交给通用那份。 */

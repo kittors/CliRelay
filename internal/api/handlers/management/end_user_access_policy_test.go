@@ -108,13 +108,13 @@ func TestGetEndUsersReturnsEffectivePolicyUsageAndCapabilities(t *testing.T) {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body)
 	}
 	var body struct {
-		Items        []enduser.User  `json:"items"`
-		Capabilities map[string]bool `json:"capabilities"`
+		Items        []enduser.User `json:"items"`
+		Capabilities map[string]any `json:"capabilities"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if !body.Capabilities["access-policy"] || !body.Capabilities["model-fallback"] || !body.Capabilities["batch-profile-binding"] || !body.Capabilities["portal-features"] || !body.Capabilities["billing-rates"] || !body.Capabilities["portal-subjects"] {
+	if body.Capabilities["access-policy"] != true || body.Capabilities["model-fallback"] != true || body.Capabilities["batch-profile-binding"] != true || body.Capabilities["portal-features"] != true || body.Capabilities["billing-rates"] != true || body.Capabilities["portal-subjects"] != true || body.Capabilities["rate-schedules"] != true {
 		t.Fatalf("capabilities = %+v", body.Capabilities)
 	}
 	if len(body.Items) != 1 {
@@ -201,9 +201,9 @@ func TestPermissionProfilesRoundTripPolicyAndKeepItForOldPanels(t *testing.T) {
 		rec := f.call(t, f.h.GetAPIKeyPermissionProfiles, http.MethodGet, "/v0/management/api-key-permission-profiles", "", nil)
 		var body struct {
 			Items        []permissionProfileDTO `json:"items"`
-			Capabilities map[string]bool        `json:"capabilities"`
+			Capabilities map[string]any         `json:"capabilities"`
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Items) != 1 || !body.Capabilities["access-policy"] {
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Items) != 1 || body.Capabilities["access-policy"] != true {
 			t.Fatalf("get = %s (%v)", rec.Body, err)
 		}
 		return body.Items[0]
@@ -214,7 +214,7 @@ func TestPermissionProfilesRoundTripPolicyAndKeepItForOldPanels(t *testing.T) {
 		t.Fatalf("profile limits = %+v legacy daily=%d", profile.QuotaLimits, profile.DailyLimit)
 	}
 	// A template can give every account a total allowance and set the billing rate.
-	if profile.QuotaLimits.Cost.Lifetime != 999 || profile.Pricing == nil || profile.Pricing.RateFor("claude-opus-4-5") != 0.6 {
+	if profile.QuotaLimits.Cost.Lifetime != 999 || profile.Pricing == nil || profile.Pricing.RateAt(quota.BilledModel{Name: "claude-opus-4-5"}, time.Time{}) != 0.6 {
 		t.Fatalf("profile total = %+v, pricing = %+v", profile.QuotaLimits, profile.Pricing)
 	}
 	if len(*profile.ModelRules) != 1 || (*profile.ModelRules)[0].FallbackModel != "claude-sonnet-4-5" || len(*profile.ModelRoutes) != 1 {
@@ -229,7 +229,7 @@ func TestPermissionProfilesRoundTripPolicyAndKeepItForOldPanels(t *testing.T) {
 	}
 	profile = get()
 	if profile.Name != "Team renamed" || len(*profile.ModelRules) != 1 || len(*profile.ModelRoutes) != 1 || profile.QuotaLimits.Tokens.Month != 9000000 ||
-		profile.QuotaLimits.Cost.Lifetime != 999 || profile.Pricing.RateFor("any") != 0.6 {
+		profile.QuotaLimits.Cost.Lifetime != 999 || profile.Pricing.RateAt(quota.BilledModel{Name: "any"}, time.Time{}) != 0.6 {
 		t.Fatalf("legacy save dropped the policy: %+v rules=%v", profile.QuotaLimits, profile.ModelRules)
 	}
 
