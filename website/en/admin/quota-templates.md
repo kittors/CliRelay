@@ -31,7 +31,7 @@ Open a template and choose Quota on the left:
 
 The three rows count money, requests and tokens. Usually the first row is all you need.
 
-The last column, Total, is a **total allowance**: each user has one of their own, spent once, never refilled by itself. To give one person more, fill in Total on their account; it is **added to** what the template gives. $100 from the template and $20 of their own make $120.
+The last column, Total, is a **total allowance**: each user has one of their own, spent once, never refilled by itself. It counts everything spent so far, not what is left. To give one person more, fill in Total on their account; it is **added to** what the template gives. $100 from the template and $20 of their own make $120.
 
 The other entries on the left are there when you need them:
 
@@ -56,6 +56,15 @@ A request really cost $1. With a rate of 0.6, only $0.6 is taken off the person'
 Input, output and cached tokens are all included: the request is priced at the model's prices first, then multiplied by the rate.
 
 A rate can be set in three places, and the one closest to the request counts: **the key → the user → the quota template**. Set nowhere, it is 1.
+
+For one key: press the key icon in the user's row under Portal Users, Manage API Keys. The list has a Billing rate column with the rate each key is charged at now; click the figure to change it.
+
+<Shot name="portal-user-keys" alt="The keys of one user, with a Billing rate column in the middle">
+
+1. **Pale**: nothing set for this key, so it follows the user or the template.
+2. **Tinted**: this key has a rate of its own.
+
+</Shot>
 
 | Who is looking | What they see |
 | --- | --- |

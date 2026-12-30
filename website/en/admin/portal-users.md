@@ -63,8 +63,17 @@ Press <Icon name="more" /> at the end of the person's row. The usual things are 
 </Shot>
 
 - **To give them more for good**, do not keep resetting. Give them another [quota template](/en/admin/quota-templates), or set a quota on the account.
-- **To add an amount once**, fill in Total in the Spending row of their account. It is added to what the template gives.
-- **To give a discount or charge more**, set a [billing rate](/en/admin/quota-templates#billing-rate) on their account, or on one of their keys if it is only for that key.
+- **To add an amount once**, press Add under Total in the Spending row of their account and enter how much more they get. Total is an overall limit that includes what is already used: enter 100 there for somebody who has used $120 and they stop the moment you save. Add 100 instead, and $100 goes on top of the limit they have now, with what that leaves them written right there. With a template, this amount comes on top of what the template gives.
+
+<Shot name="portal-user-topup" alt="Editing the quota of one user, adding $50 to the total for spending">
+
+1. **Add**: under Total in the Spending row.
+2. **How much more**: enter only what you give on top. No need to work out the new total.
+3. **What it comes to**: the new limit, what is used and what is left. If it looks right, press Save.
+
+</Shot>
+
+- **To give a discount or charge more**, set a [billing rate](/en/admin/quota-templates#billing-rate) on their account. For one key only, press the key icon, Manage API Keys, and click the figure in the Billing rate column of that key.
 - **Delete** cannot be undone, and their keys are disabled too. If you are not sure, disable them first.
 
 ## A key leaked
