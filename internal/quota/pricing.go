@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
+	"time"
 )
 
 // 计费倍率：一次请求按模型价格算出原价（输入、输出、缓存都在内）后，乘上倍率才是
@@ -16,8 +18,11 @@ import (
 // 只有 Key 用户和门户用户看到的金额、以及他们的额度按倍率算；后台统计与 AI 账号的
 // 花费始终是原价。
 //
-// 倍率只在写请求记录时取一次，随记录存下（request_logs.billing_rate），所以改倍率
-// 只影响之后的请求，历史花费不会跟着变。
+// 每一处可以给所有模型一个倍率，再给个别模型、一家的模型或有某种能力的模型
+// （model_groups.go）另设；每个倍率都能按钟点变（rate_schedule.go）。
+//
+// 倍率只在写请求记录时按请求的时刻取一次，随记录存下（request_logs.billing_rate），
+// 所以改倍率只影响之后的请求，历史花费不会跟着变。
 
 const (
 	// DefaultBillingRate 是没有配置倍率时的取值：按原价扣。
@@ -30,11 +35,18 @@ const (
 	billingRateScale = 10000
 )
 
-// ModelRate 给命中 Models 任一模式的模型单独设倍率，替代默认倍率。
+// ModelRate 给命中 Models 任一项的模型单独设倍率，替代默认倍率。一项是模型名（可以
+// 带 *），也可以是一类模型（series:claude、tag:image）。
 type ModelRate struct {
 	ID     string   `json:"id"`
 	Models []string `json:"models"`
 	Rate   float64  `json:"rate"`
+	// Schedule 是另有倍率的时段，其余时间用 Rate。
+	Schedule []RateWindow `json:"schedule,omitempty"`
+}
+
+func (r ModelRate) covers(model BilledModel) bool {
+	return slices.ContainsFunc(r.Models, model.is)
 }
 
 // Pricing 是一把 Key、一个账号或一个权限模板的计费倍率，存在各表的 pricing 列。
@@ -42,7 +54,11 @@ type Pricing struct {
 	// Rate 是所有模型的倍率；nil 表示这一层没有设，看下一层。0 是合法取值：这些请求
 	// 不扣额度。显式的 1 也要保留：它表示「这个人按原价」，会盖住模板上的折扣。
 	Rate *float64 `json:"rate,omitempty"`
-	// ModelRates 按配置顺序匹配，取第一条命中的。
+	// Schedule 是所有模型另有倍率的时段。只有设了 Rate 才能有：平时没有自己的数，
+	// 就说不清这一层到底设没设。
+	Schedule []RateWindow `json:"schedule,omitempty"`
+	// ModelRates 按配置顺序匹配，取第一条命中的。同一层里写着模型名的排在写着一类
+	// 模型的前面（NormalizePricing），「Claude 全部 0.8、其中 Opus 1.2」怎么写都对。
 	ModelRates []ModelRate `json:"model-rates,omitempty"`
 }
 
@@ -58,10 +74,12 @@ func (p Pricing) Clone() Pricing {
 		rate := *p.Rate
 		out.Rate = &rate
 	}
+	out.Schedule = slices.Clone(p.Schedule)
 	if len(p.ModelRates) > 0 {
 		out.ModelRates = make([]ModelRate, len(p.ModelRates))
 		for i, item := range p.ModelRates {
 			item.Models = append([]string(nil), item.Models...)
+			item.Schedule = slices.Clone(item.Schedule)
 			out.ModelRates[i] = item
 		}
 	}
@@ -77,7 +95,7 @@ func (p Pricing) Over(base Pricing) Pricing {
 		return out
 	}
 	base = base.Clone()
-	out.Rate = base.Rate
+	out.Rate, out.Schedule = base.Rate, base.Schedule
 	taken := make(map[string]struct{})
 	for _, item := range out.ModelRates {
 		for _, model := range item.Models {
@@ -99,18 +117,30 @@ func (p Pricing) Over(base Pricing) Pricing {
 	return out
 }
 
-// RateFor 返回模型 model 的倍率。和按模型规则一样按请求记录里的模型名匹配，也就是
-// 改写与降级之后实际使用的模型。
-func (p Pricing) RateFor(model string) float64 {
+// ratesOf 返回管着这个模型的那一条：平时的倍率和另有倍率的时段。
+func (p Pricing) ratesOf(model BilledModel) (float64, []RateWindow) {
 	for _, item := range p.ModelRates {
-		if MatchesAnyModelPattern(item.Models, model) {
-			return item.Rate
+		if item.covers(model) {
+			return item.Rate, item.Schedule
 		}
 	}
 	if p.Rate != nil {
-		return *p.Rate
+		return *p.Rate, p.Schedule
 	}
-	return DefaultBillingRate
+	return DefaultBillingRate, nil
+}
+
+// RateAt 返回模型 model 在 at 那一刻的倍率。和按模型规则一样按请求记录里的模型名
+// 匹配，也就是改写与降级之后实际使用的模型。at 要在服务器的时区里。
+func (p Pricing) RateAt(model BilledModel, at time.Time) float64 {
+	rate, schedule := p.ratesOf(model)
+	return scheduledRate(rate, schedule, at)
+}
+
+// NextChange 返回这个模型的倍率下次变成多少、什么时候变；不会变是 nil。
+func (p Pricing) NextChange(model BilledModel, at time.Time) *RateChange {
+	rate, schedule := p.ratesOf(model)
+	return nextRateChange(rate, schedule, at)
 }
 
 // RealSpending 是一个账号或一把 Key 按原价算的花费，只给管理端：额度进度上的「已用」
@@ -142,6 +172,12 @@ func NormalizePricing(pricing Pricing) (Pricing, error) {
 			return Pricing{}, policyError("pricing.rate", "%s", err.Error())
 		}
 		out.Rate = &rate
+	} else if len(pricing.Schedule) > 0 {
+		return Pricing{}, policyError("pricing.rate", "is required with time windows: it applies the rest of the time")
+	}
+	var err error
+	if out.Schedule, err = normalizeSchedule("pricing.schedule", pricing.Schedule); err != nil {
+		return Pricing{}, err
 	}
 	if len(pricing.ModelRates) > MaxModelRates {
 		return Pricing{}, policyError("pricing.model-rates", "at most %d entries", MaxModelRates)
@@ -159,6 +195,9 @@ func NormalizePricing(pricing Pricing) (Pricing, error) {
 			return Pricing{}, err
 		}
 		for j, model := range models {
+			if isModelGroup(model) && !validateModelGroup(model) {
+				return Pricing{}, policyError(fmt.Sprintf("%s.models[%d]", field, j), "unknown model series or tag %q", model)
+			}
 			key := NormalizeModelPattern(model)
 			if first, dup := owner[key]; dup {
 				// 只有第一条会生效，第二条留着只会让人以为改了却没变化。
@@ -171,9 +210,33 @@ func NormalizePricing(pricing Pricing) (Pricing, error) {
 		if err != nil {
 			return Pricing{}, policyError(field+".rate", "%s", err.Error())
 		}
-		out.ModelRates = append(out.ModelRates, ModelRate{ID: id, Models: models, Rate: rate})
+		schedule, err := normalizeSchedule(field+".schedule", item.Schedule)
+		if err != nil {
+			return Pricing{}, err
+		}
+		out.ModelRates = append(out.ModelRates, ModelRate{ID: id, Models: models, Rate: rate, Schedule: schedule})
 	}
+	out.ModelRates = namesFirst(out.ModelRates)
 	return out, nil
+}
+
+// namesFirst 把写着模型名的条目排到只写着一类模型的前面，各自保持原来的先后：越具体的
+// 越优先。
+func namesFirst(rates []ModelRate) []ModelRate {
+	onlyGroups := func(item ModelRate) bool {
+		return !slices.ContainsFunc(item.Models, func(model string) bool { return !isModelGroup(model) })
+	}
+	slices.SortStableFunc(rates, func(a, b ModelRate) int {
+		switch {
+		case onlyGroups(a) == onlyGroups(b):
+			return 0
+		case onlyGroups(b):
+			return -1
+		default:
+			return 1
+		}
+	})
+	return rates
 }
 
 // DecodePricing 解析 pricing 列。空值与 "{}" 表示这一层没有设倍率。

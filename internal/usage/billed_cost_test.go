@@ -20,20 +20,7 @@ var billedTokens = TokenStats{InputTokens: 1_000_000, TotalTokens: 1_000_000}
 
 func TestBilledCosts(t *testing.T) {
 	initTestUsageDB(t, config.RequestLogStorageConfig{})
-	if _, err := getDB().Exec(`
-		CREATE TABLE IF NOT EXISTS end_users (
-			id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, username TEXT NOT NULL, username_normalized TEXT NOT NULL,
-			display_name TEXT NOT NULL, password_hash TEXT NOT NULL DEFAULT 'x', status TEXT NOT NULL DEFAULT 'active',
-			permission_profile_id TEXT NOT NULL DEFAULT '', daily_limit INTEGER NOT NULL DEFAULT 0,
-			total_quota INTEGER NOT NULL DEFAULT 0, bonus_requests INTEGER NOT NULL DEFAULT 0, bonus_tokens INTEGER NOT NULL DEFAULT 0, spending_limit REAL NOT NULL DEFAULT 0,
-			daily_spending_limit REAL NOT NULL DEFAULT 0, concurrency_limit INTEGER NOT NULL DEFAULT 0,
-			rpm_limit INTEGER NOT NULL DEFAULT 0, tpm_limit INTEGER NOT NULL DEFAULT 0,
-			allowed_models TEXT NOT NULL DEFAULT '[]', allowed_channels TEXT NOT NULL DEFAULT '[]',
-			allowed_channel_groups TEXT NOT NULL DEFAULT '[]', system_prompt TEXT NOT NULL DEFAULT '',
-			pricing TEXT NOT NULL DEFAULT '{}'
-		)`); err != nil {
-		t.Fatalf("create end_users: %v", err)
-	}
+	createEndUsersTable(t)
 	exerciseBilledCosts(t)
 }
 
@@ -135,7 +122,7 @@ func exerciseBilledCosts(t *testing.T) {
 		}
 		expect(tc.name+": billed", used, tc.want)
 		expect(tc.name+": settled reservation", settled, tc.want)
-		expect(tc.name+": list price shown to the holder", BillingPricingForKey(tc.key.Key).RateFor(billedModel), tc.want)
+		expect(tc.name+": list price shown to the holder", BillingPricingForKey(tc.key.Key).RateAt(quota.BilledModel{Name: billedModel}, time.Time{}), tc.want)
 	}
 
 	// The account's budgets add up its keys at their own rates, in every window.
@@ -312,5 +299,70 @@ func TestMergeLegacyRollupKeepsBilledDelta(t *testing.T) {
 	var billed float64
 	if err := db.QueryRow(`SELECT SUM(` + rollupBilledCostSQL + `) FROM usage_rollup_buckets WHERE auth_subject_id = 'current'`).Scan(&billed); err != nil || math.Abs(billed-1.2) > 1e-9 {
 		t.Fatalf("billed after the merge = %v (%v), want 1.2", billed, err)
+	}
+}
+
+// createEndUsersTable makes the part of the account table that a key's rate is read
+// with; the enduser package owns the real one.
+func createEndUsersTable(t *testing.T) {
+	t.Helper()
+	if _, err := getDB().Exec(`
+		CREATE TABLE IF NOT EXISTS end_users (
+			id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, username TEXT NOT NULL, username_normalized TEXT NOT NULL,
+			display_name TEXT NOT NULL, password_hash TEXT NOT NULL DEFAULT 'x', status TEXT NOT NULL DEFAULT 'active',
+			permission_profile_id TEXT NOT NULL DEFAULT '', daily_limit INTEGER NOT NULL DEFAULT 0,
+			total_quota INTEGER NOT NULL DEFAULT 0, bonus_requests INTEGER NOT NULL DEFAULT 0, bonus_tokens INTEGER NOT NULL DEFAULT 0, spending_limit REAL NOT NULL DEFAULT 0,
+			daily_spending_limit REAL NOT NULL DEFAULT 0, concurrency_limit INTEGER NOT NULL DEFAULT 0,
+			rpm_limit INTEGER NOT NULL DEFAULT 0, tpm_limit INTEGER NOT NULL DEFAULT 0,
+			allowed_models TEXT NOT NULL DEFAULT '[]', allowed_channels TEXT NOT NULL DEFAULT '[]',
+			allowed_channel_groups TEXT NOT NULL DEFAULT '[]', system_prompt TEXT NOT NULL DEFAULT '',
+			pricing TEXT NOT NULL DEFAULT '{}'
+		)`); err != nil {
+		t.Fatalf("create end_users: %v", err)
+	}
+}
+
+// A request is billed by the clock of the moment it was made, also when its record
+// is written later, and a tag is what the tenant's catalog says about the model.
+func TestRatesByTimeAndTag(t *testing.T) {
+	initTestUsageDB(t, config.RequestLogStorageConfig{})
+	createEndUsersTable(t)
+	priceModel(t, systemTenantID, billedModel, 1, 0, 0)
+	if err := UpsertModelConfig(ModelConfigRow{ModelID: "painter", Enabled: true, PricingMode: "call", PricePerCall: 1,
+		OutputModalities: []string{"image"}, Source: "user"}); err != nil {
+		t.Fatal(err)
+	}
+	usual := 1.0
+	pricing, err := quota.NormalizePricing(quota.Pricing{Rate: &usual,
+		Schedule:   []quota.RateWindow{{From: "22:00", To: "06:00", Rate: 0.5}},
+		ModelRates: []quota.ModelRate{{Models: []string{"tag:image"}, Rate: 3}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := APIKeyRow{ID: uuid.NewString(), Key: "sk-by-the-clock", Name: "clock"}
+	if err := UpsertAPIKey(row); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := SetAPIKeyPricingForTenant(t.Context(), systemTenantID, row.ID, pricing); err != nil || !ok {
+		t.Fatalf("key pricing: %v %v", ok, err)
+	}
+	now := billingClock(time.Time{})
+	yesterday := func(hour int) time.Time {
+		return time.Date(now.Year(), now.Month(), now.Day()-1, hour, 30, 0, 0, now.Location())
+	}
+	for i, test := range []struct {
+		model string
+		at    time.Time
+		want  float64
+	}{{billedModel, yesterday(12), 1}, {billedModel, yesterday(23), 0.5}, {billedModel, yesterday(3).UTC(), 0.5}, {"painter", yesterday(23), 3}} {
+		InsertRequestLog(RequestLogEntry{RequestID: uuid.NewString(), APIKey: row.Key, Model: test.model, Source: "codex", Timestamp: test.at, Tokens: billedTokens})
+		var rate float64
+		if err := getDB().QueryRow(`SELECT billing_rate FROM request_logs ORDER BY id DESC LIMIT 1`).Scan(&rate); err != nil || rate != test.want {
+			t.Fatalf("request %d was billed at %v (%v), want %v", i, rate, err, test.want)
+		}
+	}
+	if rate, next := BillingRateNow(BillingPricingForKey(row.Key), "", billedModel); next == nil || (rate == next.Rate) || (rate != 1 && rate != 0.5) {
+		t.Fatalf("now %v, then %+v", rate, next)
 	}
 }

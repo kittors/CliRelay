@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"time"
 )
 
 func rateOf(v float64) *float64 { return &v }
@@ -26,11 +27,11 @@ func TestPricingRateForPicksModelThenDefault(t *testing.T) {
 		"claude-opus-5-6":      0.8,
 		"":                     0.8,
 	} {
-		if got := pricing.RateFor(model); got != want {
+		if got := pricing.RateAt(BilledModel{Name: model}, time.Time{}); got != want {
 			t.Errorf("RateFor(%q) = %v, want %v", model, got, want)
 		}
 	}
-	if got := (Pricing{}).RateFor("anything"); got != 1 {
+	if got := (Pricing{}).RateAt(BilledModel{Name: "anything"}, time.Time{}); got != 1 {
 		t.Errorf("unconfigured rate = %v, want 1", got)
 	}
 }
@@ -88,12 +89,12 @@ func TestPricingRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("round trip: %v", err)
 	}
-	if got := decoded.RateFor("any"); got != 0.6 {
+	if got := decoded.RateAt(BilledModel{Name: "any"}, time.Time{}); got != 0.6 {
 		t.Fatalf("rate after round trip = %v, want 0.6", got)
 	}
 	clone := decoded.Clone()
 	*clone.Rate = 0.1
-	if got := decoded.RateFor("any"); got != 0.6 {
+	if got := decoded.RateAt(BilledModel{Name: "any"}, time.Time{}); got != 0.6 {
 		t.Fatalf("Clone shares the rate pointer: original now %v", got)
 	}
 	if raw := EncodePricing(Pricing{}); raw != "{}" {
@@ -130,7 +131,7 @@ func TestPricingOverPrefersTheMoreSpecificLayer(t *testing.T) {
 			merged = tc.layers[i].Over(merged)
 		}
 		for model, want := range tc.rates {
-			if got := merged.RateFor(model); got != want {
+			if got := merged.RateAt(BilledModel{Name: model}, time.Time{}); got != want {
 				t.Errorf("%s: RateFor(%q) = %v, want %v", name, model, got, want)
 			}
 		}

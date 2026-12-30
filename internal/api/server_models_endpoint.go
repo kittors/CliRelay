@@ -232,7 +232,7 @@ func (s *Server) resolveScopedModels(c *gin.Context, openaiHandler *openai.OpenA
 	// Attach tenant catalog metadata so public clients (apikey-lookup plaza)
 	// can show description + pricing without management credentials.
 	enrichOpenAIModelsWithCatalog(tenantID, resp.Data)
-	applyCallerBillingRates(usage.BillingPricingForKey(c.GetString("apiKey")), resp.Data)
+	applyCallerBillingRates(usage.BillingPricingForKey(c.GetString("apiKey")), tenantID, resp.Data)
 	enrichOpenAIModelsWithStaticCapabilities(resp.Data)
 
 	return scopedModelResolution{
@@ -340,21 +340,25 @@ func enrichOpenAIModelsWithCatalog(tenantID string, models []map[string]interfac
 // applyCallerBillingRates turns catalog prices into what this caller is billed.
 // The price list belongs to the key that asks for it, and its logs and budgets
 // count the billed amounts, so the two have to agree. billing_rate says which
-// rate the prices already include, for the portal's price list.
-func applyCallerBillingRates(rates quota.Pricing, models []map[string]interface{}) {
+// rate the prices already include, for the portal's price list, and
+// billing_rate_next what it becomes and when, where it depends on the hour.
+func applyCallerBillingRates(rates quota.Pricing, tenantID string, models []map[string]interface{}) {
 	for _, model := range models {
 		prices, ok := model["pricing"].(map[string]any)
 		if !ok {
 			continue
 		}
 		id, _ := model["id"].(string)
-		rate := rates.RateFor(strings.TrimSpace(id))
+		rate, next := usage.BillingRateNow(rates, tenantID, strings.TrimSpace(id))
 		for name, value := range prices {
 			if price, isPrice := value.(float64); isPrice {
 				prices[name] = price * rate
 			}
 		}
 		prices["billing_rate"] = rate
+		if next != nil {
+			prices["billing_rate_next"] = next
+		}
 	}
 }
 
