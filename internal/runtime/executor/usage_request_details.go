@@ -291,7 +291,13 @@ func contextStringValue(ctx context.Context, key any) string {
 	}
 }
 
-func firstTokenLatencyMsFromContext(ctx context.Context, requestedAt time.Time) int64 {
+// firstTokenLatencyMsFromContext is how long the client waited for the first
+// chunk of the answer, or 0 when there is no client response to time.
+//
+// answeredMs is the attempt's duration when it answered a streaming client, else
+// 0. An answer that arrives in one piece is accounted for before its first chunk
+// has reached the client; its first token then came with the whole answer.
+func firstTokenLatencyMsFromContext(ctx context.Context, requestedAt time.Time, answeredMs int64) int64 {
 	if ctx == nil || requestedAt.IsZero() {
 		return 0
 	}
@@ -299,13 +305,10 @@ func firstTokenLatencyMsFromContext(ctx context.Context, requestedAt time.Time) 
 	if !ok || ginCtx == nil {
 		return 0
 	}
-	value, exists := ginCtx.Get(util.GinKeyFirstResponseAt)
-	if !exists {
-		return 0
-	}
+	value, _ := ginCtx.Get(util.GinKeyFirstResponseAt)
 	firstResponseAt, ok := value.(time.Time)
 	if !ok || firstResponseAt.IsZero() {
-		return 0
+		return answeredMs
 	}
 	latencyMs := firstResponseAt.Sub(requestedAt).Milliseconds()
 	if latencyMs < 0 {

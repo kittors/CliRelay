@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -534,6 +535,9 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesWebsocket(
 			}
 			markAPIResponseTimestamp(c)
 			appendWebsocketEvent(wsBodyLog, "response", payloads[i])
+			if !wrote {
+				markFirstResponse(c, time.Now())
+			}
 			wrote = true
 			if errWrite := conn.WriteText(payloads[i]); errWrite != nil {
 				log.Warnf(

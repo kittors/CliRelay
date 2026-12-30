@@ -330,15 +330,28 @@ func TestRequestDetailsPreferForwardedClientIPForCDNRequests(t *testing.T) {
 
 func TestFirstTokenLatencyMsFromContext(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	ginCtx, _ := gin.CreateTestContext(nil)
 	requestedAt := time.Date(2026, 4, 8, 10, 0, 0, 0, time.UTC)
-	firstResponseAt := requestedAt.Add(183 * time.Millisecond)
-	ginCtx.Set(util.GinKeyFirstResponseAt, firstResponseAt)
-
-	ctx := context.WithValue(context.Background(), util.ContextKeyGin, ginCtx)
-
-	if got := firstTokenLatencyMsFromContext(ctx, requestedAt); got != 183 {
-		t.Fatalf("firstTokenLatencyMsFromContext() = %d, want %d", got, 183)
+	for name, tc := range map[string]struct {
+		firstResponseAt any
+		answeredMs      int64
+		want            int64
+	}{
+		"first chunk written":               {requestedAt.Add(183 * time.Millisecond), 900, 183},
+		"answer in one piece":               {nil, 900, 900},
+		"answer in one piece, later turn":   {time.Time{}, 900, 900},
+		"failed or not streamed, no answer": {nil, 0, 0},
+	} {
+		ginCtx, _ := gin.CreateTestContext(nil)
+		if tc.firstResponseAt != nil {
+			ginCtx.Set(util.GinKeyFirstResponseAt, tc.firstResponseAt)
+		}
+		ctx := context.WithValue(context.Background(), util.ContextKeyGin, ginCtx)
+		if got := firstTokenLatencyMsFromContext(ctx, requestedAt, tc.answeredMs); got != tc.want {
+			t.Errorf("%s: firstTokenLatencyMsFromContext() = %d, want %d", name, got, tc.want)
+		}
+	}
+	if got := firstTokenLatencyMsFromContext(context.Background(), requestedAt, 900); got != 0 {
+		t.Errorf("without a client response: firstTokenLatencyMsFromContext() = %d, want 0", got)
 	}
 }
 

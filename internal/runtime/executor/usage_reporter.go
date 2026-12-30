@@ -418,7 +418,11 @@ func (r *usageReporter) emit(ctx context.Context, detail coreusage.Detail, faile
 	if latencyMs < 0 {
 		latencyMs = 0
 	}
-	firstTokenMs := firstTokenLatencyMsFromContext(ctx, r.requestedAt)
+	answeredMs := int64(0)
+	if r.streamingRequest && !failed {
+		answeredMs = latencyMs
+	}
+	firstTokenMs := firstTokenLatencyMsFromContext(ctx, r.requestedAt, answeredMs)
 	apiIdentifier, requestID, responseStatus := usageRequestMetadata(ctx)
 	client := usageRequestClient(ctx)
 	record := coreusage.Record{
