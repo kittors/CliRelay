@@ -125,7 +125,7 @@ export const SHOTS: Record<string, Shot> = {
   "portal-keys": {
     path: "/portal",
     mode: "portal",
-    size: [1080, 860],
+    size: [1080, 1090],
     prepare: (page) => portalTab(page, "keys"),
     marks: (page, say) => [
       [button(page, say("新建 Key", "New Key")), "bl"],
@@ -175,6 +175,21 @@ export const SHOTS: Record<string, Shot> = {
     marks: (page) => [
       [page.locator("[role=tab][data-id=models]"), "br"],
       [page.getByText("gpt-5.6-sol").first(), "tl"],
+    ],
+  },
+  "portal-guide": {
+    path: "/portal",
+    mode: "portal",
+    size: [1200, 760],
+    prepare: async (page) => {
+      await portalTab(page, "guide");
+      await page.getByTestId("tutorial-article").waitFor();
+      await pause(page, 600);
+    },
+    marks: (page, say) => [
+      [page.getByRole("group", { name: say("选一种接法", "Choose a way to connect") }), "tr"],
+      [page.getByRole("button", { name: say("复制地址", "Copy Address") }).locator("xpath=.."), "tl"],
+      [page.getByRole("navigation", { name: say("步骤", "Steps") }).getByRole("list"), "tl"],
     ],
   },
   "portal-key-templates": {
@@ -254,22 +269,20 @@ export const SHOTS: Record<string, Shot> = {
       [page.getByRole("menuitem", { name: say("重置密码", "Reset password") }), "l"],
     ],
   },
-  "portal-user-topup": {
+  "quota-grant": {
     path: "/access/end-users",
-    size: [1100, 900],
+    size: [1100, 760],
     prepare: async (page, say) => {
-      await rows(page).nth(0).getByRole("button", { name: say(/^编辑/, /^Edit/) }).click();
-      await pause(page);
-      await dialog(page).getByRole("tab", { name: say(/^额度(?!来源)/, /^Quota(?! source)/) }).click();
-      await pause(page, 700);
-      await dialog(page).getByRole("button", { name: say(/再加多少/, /^Add to/) }).first().click();
-      await field(page, say(/再加多少/, /^Add to/)).fill("50");
+      await rows(page).nth(0).getByRole("button", { name: say("加额度", "Add quota") }).first().click();
+      await pause(page, 900);
+      await dialog(page).getByRole("button", { name: "$50", exact: true }).click();
+      await pause(page, 500);
     },
     crop: (page) => [dialog(page)],
     marks: (page, say) => [
-      [dialog(page).getByText(say("追加", "Add"), { exact: true }).first(), "r"],
-      [field(page, say(/再加多少/, /^Add to/)), "tl"],
-      [dialog(page).getByText(say(/^加完上限是/, /^The limit becomes/)), "bl"],
+      [dialog(page).getByRole("radiogroup").first(), "tr"],
+      [dialog(page).getByRole("textbox").first(), "tr"],
+      [dialog(page).getByText(say("加完还能用", "Left after this")).first().locator("xpath=.."), "tr"],
     ],
   },
   "portal-user-keys": {
@@ -339,12 +352,51 @@ export const SHOTS: Record<string, Shot> = {
   "template-rate": {
     path: "/access/api-key-permissions",
     size: [1100, 640],
-    prepare: editTemplate(0, /^计费倍率/, /^Billing rate/),
+    prepare: editTemplate(1, /^计费倍率/, /^Billing rate/),
     crop: (page) => [dialog(page)],
     marks: (page, say) => [
       [dialog(page).getByRole("textbox", { name: say("所有模型的倍率", "Rate for all models") }), "b"],
       [dialog(page).getByText(say(/^真实花费/, /^Real cost/)).first().locator("xpath=.."), "b"],
       [dialog(page).getByRole("textbox", { name: say("第 1 条的倍率", "Value of rate 1") }), "b"],
+    ],
+  },
+
+  "template-rate-time": {
+    path: "/access/api-key-permissions",
+    size: [1100, 900],
+    prepare: async (page, say) => {
+      await editTemplate(0, /^计费倍率/, /^Billing rate/)(page, say);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("textbox", { name: say("第 1 段的倍率", "Rate of time 1") }).first(), "r"],
+      [dialog(page).getByRole("button", { name: say("再加一段", "Add another time") }).first(), "r"],
+      [dialog(page).getByRole("figure", { name: say(/^一周里每个钟点的倍率/, /^The rate at every hour/) }).first(), "tr"],
+    ],
+  },
+
+  // ── 使用教程 ──
+  tutorials: {
+    path: "/access/tutorials",
+    size: [1360, 820],
+    wait: 3500,
+    marks: (page, say) => [
+      [page.getByRole("switch").first(), "l"],
+      [page.locator("main li").nth(1), "tl"],
+      [page.getByTestId("tutorial-preview"), "tr"],
+      [button(page, say("复制一份来改", "Copy to edit")), "bl"],
+      [button(page, say("更多操作", "More actions")), "br"],
+    ],
+  },
+  "tutorial-edit": {
+    path: "/access/tutorials?new=builtin:magpie",
+    size: [1360, 820],
+    wait: 3500,
+    marks: (page, say) => [
+      [page.getByRole("textbox").first(), "tl"],
+      [page.getByRole("toolbar"), "tl"],
+      [button(page, say("读者的信息", "Reader's details")), "br"],
+      [page.getByRole("textbox", { name: say("正文", "Text") }), "tr"],
     ],
   },
 

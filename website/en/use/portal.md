@@ -4,8 +4,8 @@ This page is for people who **use** the gateway. You do not need to know anythin
 
 | You have | Open | You see |
 | --- | --- | --- |
-| a username and password | `http://your-host/manage/portal` | everything: what is left, every request, your keys, available models |
-| only a key | `http://your-host/manage/key` | what is left on that key and what it used |
+| a username and password | `http://your-host/manage/portal` | everything: what is left, every request, your keys, available models, a guide |
+| only a key | `http://your-host/manage/key` | what is left on that key and what it used, available models and a guide |
 
 Ask whoever gave you the key what `your-host` is. The older addresses `/manage/apikey-lookup` and `/manage/apikey-usage` still work and take you to the new ones.
 
@@ -111,8 +111,20 @@ You will not find the text of your requests here. That is normal: the gateway do
 
 <Shot name="portal-models" alt="The Models page">
 
-1. **Models**: open this tab. The numbers are prices per million tokens.
+1. **Models**: open this tab. The numbers are prices per million tokens, with the rate already included. The Rate column says which rate applies now.
 2. **The model name**: click to copy it, and use it exactly as it is.
+
+</Shot>
+
+## Guide
+
+If your administrator keeps it on, the menu has a Guide: step by step, with pictures of the real apps, how to use this on your own computer.
+
+<Shot name="portal-guide" alt="The Guide page of the portal: ways to connect on top, the steps below">
+
+1. **Choose a way to connect**: if you would rather not touch a configuration file, take the one with magpie.
+2. **Your address and key**: with several keys, choose which one to use. The commands below follow, ready to copy.
+3. **Steps**: press one to jump to it.
 
 </Shot>
 
