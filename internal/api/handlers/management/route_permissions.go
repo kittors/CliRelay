@@ -367,7 +367,8 @@ func permissionForManagementRequest(method, path string) string {
 	case relative == "/alerts" || strings.HasPrefix(relative, "/alerts/"),
 		// What the tenant's portal users are shown, and which of them get what.
 		relative == "/service-status", relative == "/quota-resets", relative == "/portal-access", relative == "/portal-appearance",
-		relative == "/announcements" || strings.HasPrefix(relative, "/announcements/"):
+		relative == "/announcements" || strings.HasPrefix(relative, "/announcements/"),
+		relative == "/tutorials" || strings.HasPrefix(relative, "/tutorials/"):
 		if write {
 			return "tenant_settings.write"
 		}

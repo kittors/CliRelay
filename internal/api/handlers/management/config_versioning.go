@@ -351,6 +351,9 @@ type configCapabilities struct {
 	// Announcements: /announcements and /v0/management/public/announcements. The
 	// notice of /service-status is read-only since.
 	Announcements bool `json:"announcements"`
+	// Tutorials: the /tutorials routes and /v0/management/public/tutorials. The
+	// setup-guide switch of /portal-access has a page behind it since.
+	Tutorials bool `json:"tutorials"`
 	// QuotaResets: GET /quota-resets and /v0/management/public/quota-resets.
 	QuotaResets bool `json:"quota-resets"`
 }
@@ -358,7 +361,7 @@ type configCapabilities struct {
 // currentCapabilities is what this build declares, in GET /config and in
 // GET /v0/auth/me.
 func currentCapabilities() configCapabilities {
-	return configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, PortalFeatures: true, PortalSubjects: true, PortalAppearance: true, PortalKeys: true, Announcements: true, QuotaResets: true}
+	return configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, PortalFeatures: true, PortalSubjects: true, PortalAppearance: true, PortalKeys: true, Announcements: true, Tutorials: true, QuotaResets: true}
 }
 
 func newConfigResponse(cfg *config.Config, versions map[string]int64) configResponse {
