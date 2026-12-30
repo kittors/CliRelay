@@ -20,6 +20,7 @@ const DEFAULTS: Record<string, boolean> = {
   balance: true,
   "request-costs": true,
   models: true,
+  "setup-guide": true,
   "service-status": true,
   "account-pools": true,
   "reset-periods": false,
@@ -33,6 +34,7 @@ const DEFAULTS: Record<string, boolean> = {
 /** Key 查询页那一套：账号池和重置消息只给登录的人看。 */
 const KEY_DEFAULTS: Record<string, boolean> = {
   models: true,
+  "setup-guide": true,
   "today-usage": true,
   "requests-left": true,
   balance: true,
@@ -431,7 +433,31 @@ const PRICING: Record<string, unknown> = {
       { id: "m3", models: ["tag:image"], rate: 1.5 },
     ],
   },
+  p2: { rate: 0.6, "model-rates": [{ id: "m1", models: ["series:claude"], rate: 0.8 }] },
 };
+
+// ── 使用教程：两篇自带的，一篇自己写的 ──
+export const tutorial = (lang: string) => {
+  const zh = lang === "zh";
+  return {
+    id: "3f1c8a52-7d0e-4a4b-9f63-2b8c1d5e7a90",
+    title: zh ? "新同事第一天" : "Your first day",
+    summary: zh ? "公司电脑上要装的东西，还有遇到问题找谁。" : "What to install on a company laptop, and who to ask.",
+    body: zh
+      ? "## 领一台电脑\n\n找 IT 领电脑，用工作邮箱登录。\n\n## 接上 Codex\n\n{{import:magpie}}\n\n```text 地址\n{{base_url}}\n```\n\n## 找谁帮忙\n\n在群里喊一声就行。"
+      : "## Get a laptop\n\nIT hands them out. Sign in with your work email.\n\n## Connect Codex\n\n{{import:magpie}}\n\n```text Address\n{{base_url}}\n```\n\n## Who to ask\n\nPost in the team channel.",
+    created_by: "admin",
+    created_at: iso(-9 * DAY),
+    updated_by: "admin",
+    updated_at: iso(-2 * DAY),
+    version: 3,
+  };
+};
+const tutorialLibrary = (lang: string) => ({
+  items: [tutorial(lang)],
+  selection: { account: ["builtin:magpie", "builtin:codex", tutorial(lang).id], key: ["builtin:magpie", "builtin:codex"] },
+  limits: { title: 60, summary: 200, body: 60000, tutorials: 50, selected: 10, image_bytes: 3 << 20 },
+});
 
 /** 认得的接口给出答案，其余返回 undefined 交给通用那份。 */
 export function answer(path: string, write: boolean, body: string | null, lang: string): unknown {
@@ -446,6 +472,7 @@ export function answer(path: string, write: boolean, body: string | null, lang: 
         "portal-appearance": true,
         "portal-keys": true,
         announcements: true,
+        tutorials: true,
       },
     };
   }
@@ -456,6 +483,9 @@ export function answer(path: string, write: boolean, body: string | null, lang: 
   }
   if (path === "/announcements") return announcements();
   if (path === "/announcements/audience") return recipients();
+  if (path === "/tutorials") return write ? { ...tutorial(lang), ...JSON.parse(body ?? "{}"), id: "t-new", version: 1 } : tutorialLibrary(lang);
+  if (path === "/tutorials/selection") return { ...tutorialLibrary(lang).selection, ...JSON.parse(body ?? "{}") };
+  if (/^\/tutorials\/[^/]+$/.test(path)) return { ...tutorial(lang), ...JSON.parse(body ?? "{}"), version: 4 };
   if (path === "/tenants") {
     if (!write) return { items: tenants() };
     return { ...X.tenants[1]!, id: "t-new", initial_password: "Sample-Password-1" };

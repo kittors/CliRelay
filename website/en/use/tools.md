@@ -77,6 +77,16 @@ Already using Codex? Add the line and restart Codex; existing conversations carr
 When another app lets you choose the endpoint for a Codex model, choose **Responses** rather than Chat Completions, which can only send the whole conversation every time.
 :::
 
+::: tip For the desktop app, save the list of models to a file
+The desktop app does not read `model_catalog_url` at the moment and shows an empty menu. Save the list on your computer and both can offer the models:
+
+```bash
+curl -fsSL https://relay.example.com/v1/codex/model-catalog -H "Authorization: Bearer sk-your-key" -o ~/.codex/relay-models.json
+```
+
+Then remove the `model_catalog_url` line and put `model_catalog_json = "relay-models.json"` at the very top of the file. Run the command again when the models you can use change. Guide in the portal has every step with pictures, and its commands already contain your key.
+:::
+
 Details of `model_catalog_url` are in [Codex model catalog endpoint](/en/reference/codex-model-catalog).
 
 ## Gemini CLI

@@ -77,6 +77,16 @@ codex
 用别的软件接 Codex 模型时，接口能选的话选 **Responses**，不要选 Chat Completions，后者只能每一轮整段重传。
 :::
 
+::: tip 用桌面客户端的，模型清单要存成文件
+桌面客户端目前不认 `model_catalog_url`，菜单里会是空的。把清单存到本地，两边就都能选：
+
+```bash
+curl -fsSL https://relay.example.com/v1/codex/model-catalog -H "Authorization: Bearer sk-你的Key" -o ~/.codex/relay-models.json
+```
+
+然后去掉 `model_catalog_url` 那一行，在配置文件最上面写 `model_catalog_json = "relay-models.json"`。以后能用的模型有变化，重新运行一次。门户的「使用教程」里有带图的完整步骤，命令已经填好你的 Key。
+:::
+
 `model_catalog_url` 的细节见 [Codex 模型目录接口](/reference/codex-model-catalog)。
 
 ## Gemini CLI
