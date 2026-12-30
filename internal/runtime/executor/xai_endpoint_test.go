@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/xai"
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/grokclientver"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -86,8 +86,8 @@ func TestApplyXAIChatHeaders(t *testing.T) {
 		if got := req.Header.Get(xaiTokenAuthHeader); got != xaiTokenAuthValue {
 			t.Fatalf("%s = %q, want %q", xaiTokenAuthHeader, got, xaiTokenAuthValue)
 		}
-		if got := req.Header.Get("X-Grok-Client-Version"); got != config.DefaultXAIFingerprintClientVersion {
-			t.Fatalf("X-Grok-Client-Version = %q, want %q", got, config.DefaultXAIFingerprintClientVersion)
+		if got := req.Header.Get("X-Grok-Client-Version"); got != grokclientver.Current() {
+			t.Fatalf("X-Grok-Client-Version = %q, want %q", got, grokclientver.Current())
 		}
 	})
 
