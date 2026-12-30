@@ -1,6 +1,7 @@
 package management
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -32,6 +33,17 @@ func TestQuotaGrants(t *testing.T) {
 	})
 	router.POST("/end-users/:id/quota-grants", h.PostEndUserQuotaGrant)
 	router.POST("/api-key-entries/:id/quota-grants", h.PostAPIKeyQuotaGrant)
+	router.GET("/end-users/:id/quota-grants", h.GetEndUserQuotaGrant)
+	router.GET("/api-key-entries/:id/quota-grants", h.GetAPIKeyQuotaGrant)
+	read := func(path string) (view quotaGrantView) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path+"/quota-grants", nil))
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &view) != nil {
+			t.Fatalf("read %s: %d %s", path, rec.Code, rec.Body)
+		}
+		return view
+	}
 	grant := func(path, body string, want int) string {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -56,8 +68,31 @@ func TestQuotaGrants(t *testing.T) {
 	if got := left("", p.loose.Key); got != "cost/lifetime=7, tokens/lifetime=1e+06" {
 		t.Fatalf("$5 on top of $3 and a million tokens after one: %q", got)
 	}
+	if view := read(owned); view.Limits.Cost.Lifetime != 0 || view.Used.Cost.Lifetime != 1 || view.Limits.Requests.Day != 5 ||
+		view.Account == nil || view.Account.ID != p.alice || view.Account.Name != "alice" || view.Account.Limits.Cost.Lifetime != 21 || view.Account.Used.Cost.Lifetime != 1 {
+		t.Fatalf("her key and its account: %+v %+v", view, view.Account)
+	}
 	// Her key had no money limit of its own, so it gets one, and the account more.
-	grant(owned, `{"cost":10}`, http.StatusOK)
+	// The answer says where that leaves both, for a paused key too.
+	if _, err := usage.RuntimeDB().Exec(`UPDATE api_keys SET disabled = 1 WHERE id = ?`, p.owned.ID); err != nil {
+		t.Fatal(err)
+	}
+	var after quotaGrantView
+	if err := json.Unmarshal([]byte(grant(owned, `{"cost":10}`, http.StatusOK)), &after); err != nil {
+		t.Fatal(err)
+	}
+	if after.Limits.Cost.Lifetime != 11 || after.Account == nil || after.Account.Limits.Cost.Lifetime != 31 {
+		t.Fatalf("after the grant: %+v %+v", after, after.Account)
+	}
+	if _, err := usage.RuntimeDB().Exec(`UPDATE api_keys SET disabled = 0 WHERE id = ?`, p.owned.ID); err != nil {
+		t.Fatal(err)
+	}
+	if view := read(alice); view.Limits.Requests.Lifetime != 150 || view.Used.Requests.Lifetime != 1 || view.Account != nil {
+		t.Fatalf("alice: %+v", view)
+	}
+	if view := read(loose); view.Limits.Cost.Lifetime != 8 || view.Account != nil {
+		t.Fatalf("a key without an account: %+v", view)
+	}
 	if got := left("", p.owned.Key); got != "cost/lifetime=10, requests/day=4, requests/lifetime=149 shared" {
 		t.Fatalf("$10 for the key: %q", got)
 	}
