@@ -31,6 +31,7 @@ const (
 
 const (
 	// GinKeyFirstResponseAt stores the timestamp of the first downstream response
-	// chunk written to the client, used to derive first-token latency.
+	// chunk written to the client, used to derive first-token latency. Keep-alives
+	// sent while the upstream has not answered yet do not count.
 	GinKeyFirstResponseAt = "cliproxy.first_response_at"
 )

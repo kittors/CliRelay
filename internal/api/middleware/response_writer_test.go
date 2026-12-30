@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 )
 
 func TestResponseWriterWrapperUnwrapReturnsWrappedWriter(t *testing.T) {
@@ -166,5 +167,48 @@ func TestExtractRequestBodySupportsStringOverride(t *testing.T) {
 	body := wrapper.extractRequestBody(c)
 	if string(body) != "override-as-string" {
 		t.Fatalf("request body = %q, want %q", string(body), "override-as-string")
+	}
+}
+
+// Slow streams get ": keep-alive" comments until the upstream answers. The
+// recorded first token is the answer's first chunk, not the first comment.
+func TestFirstResponseTimeIgnoresKeepAlives(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	writes := map[string]func(gin.ResponseWriter, string) (int, error){
+		"Write":       func(w gin.ResponseWriter, s string) (int, error) { return w.Write([]byte(s)) },
+		"WriteString": func(w gin.ResponseWriter, s string) (int, error) { return w.WriteString(s) },
+	}
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			wrapper := NewResponseWriterWrapper(c.Writer, stubRequestLogger{}, &RequestInfo{}, c)
+
+			for _, keepAlive := range []string{": keep-alive\n\n", ":\n\n", "\n", ": a\r\n\r\n: b\r\n\r\n"} {
+				if _, err := write(wrapper, keepAlive); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if at, ok := c.Get(util.GinKeyFirstResponseAt); ok || !wrapper.firstChunkTimestamp.IsZero() {
+				t.Fatalf("a keep-alive was recorded as the first response at %v", at)
+			}
+
+			before := time.Now()
+			if _, err := write(wrapper, ": keep-alive\n\ndata: {}\n\n"); err != nil {
+				t.Fatal(err)
+			}
+			first, _ := c.Get(util.GinKeyFirstResponseAt)
+			at, ok := first.(time.Time)
+			if !ok || at.Before(before) || !at.Equal(wrapper.firstChunkTimestamp) {
+				t.Fatalf("first response = %v, want the time of the first event", first)
+			}
+
+			if _, err := write(wrapper, "data: {}\n\n"); err != nil {
+				t.Fatal(err)
+			}
+			if again, _ := c.Get(util.GinKeyFirstResponseAt); again != first {
+				t.Fatalf("a later chunk moved the first response from %v to %v", first, again)
+			}
+		})
 	}
 }
