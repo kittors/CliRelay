@@ -1,14 +1,30 @@
 # Portal settings
 
-Portal & Users → Portal Settings decides what **every user** gets to see in the portal. To treat a group, one person or one key differently, see [below](#only-for-some-people).
+Portal & Users → Portal Settings decides what the portal of **every user** has, how it looks and what notice it carries. To give a group, one person or one key different features, see [below](#only-for-some-people).
 
-<Shot name="portal-settings" alt="The Portal Settings page: switches on the left, the portal as people see it on the right">
+<Shot name="portal-settings" alt="The Portal Settings page: tabs on top, switches on the left, the portal as people see it on the right">
 
-1. **Switches**: one per feature. They take effect as soon as you flip them; there is nothing to save.
-2. **What people see**: the picture changes with the switches. Dashed boxes are what they do not see now.
-3. **Addresses to share**: the icon copies them.
+1. **Four tabs**: Features, Appearance, Notice and Addresses.
+2. **Switches**: one per feature. They take effect as soon as you flip them; there is nothing to save.
+3. **What people see**: the picture changes with the switches. Dashed boxes are what they do not see now.
 
 </Shot>
+
+## Appearance: how it looks
+
+The Appearance tab has four choices. Each takes effect as soon as you choose, the same for every user. Portals that are already open change by themselves within a minute or two.
+
+<Shot name="portal-look" alt="The Appearance tab: four groups of choices on the left, and the picture of the portal that follows them on the right">
+
+1. **My keys**: cards are easy to recognize when there are few keys. A table, one key per row, makes many keys easy to compare.
+2. **Spacing**: Compact fits more on one screen.
+3. **Text size**: from small to extra large. Only the text changes, not the pictures or the spacing.
+4. **Page width**: Wide and Full width are for large screens.
+5. **See it at once**: the picture turns into what you chose.
+
+</Shot>
+
+Phones follow only the first choice and the text size. When a table does not fit, each key becomes a block of its own. Spacing always stays comfortable there, so that buttons are big enough to tap.
 
 ## Addresses to share
 
@@ -17,9 +33,11 @@ Portal & Users → Portal Settings decides what **every user** gets to see in th
 | `/manage/portal` | people with a username and password |
 | `/manage/key` | people who only have a key |
 
+The icons in the Addresses tab copy them.
+
 The older `/manage/apikey-lookup` and `/manage/apikey-usage` redirect here, so links you already sent keep working.
 
-## What the portal has
+## Features: what the portal has
 
 The switches are grouped by where people see them. A switch that needs another one stays folded away until you turn that one on.
 
@@ -61,6 +79,8 @@ When one of these is off, the numbers never reach the person's browser; they are
 
 ## Only for some people
 
+Features can differ for some people. The appearance cannot; it is the same for everybody.
+
 | For | Go to |
 | --- | --- |
 | everybody on one template | Portal features in the [quota template](/en/admin/quota-templates#portal-features) |
@@ -82,7 +102,7 @@ What you set for a key is for people who open `/manage/key` with it. People sign
 
 When somebody says a part of the portal is missing, look here as well: it shows what is off and what turned it off.
 
-To tell everybody something, write an [announcement](/en/admin/announcements).
+To tell everybody something, write an [announcement](/en/admin/announcements). The Notice tab says how many are showing now.
 
 ## Who can change this page
 

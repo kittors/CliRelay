@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 467; got != want {
+	if got, want := len(routes), 469; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -245,6 +245,8 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodDelete, "/v0/management/announcements/a-1", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/portal-access", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/portal-access", "tenant_settings.write"},
+		{http.MethodGet, "/v0/management/portal-appearance", "tenant_settings.read"},
+		{http.MethodPut, "/v0/management/portal-appearance", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/end-users/user-1/portal-access", "end_users.read"},
 		{http.MethodPut, "/v0/management/end-users/user-1/portal-access", "end_users.write"},
 		{http.MethodGet, "/v0/management/api-key-entries/key-1/portal-access", "api_keys.read"},
@@ -597,6 +599,7 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/service-status",
 		"GET /v0/management/quota-resets",
 		"GET /v0/management/portal-access",
+		"GET /v0/management/portal-appearance",
 		"GET /v0/management/loop-guard",
 		"GET /v0/management/loop-guard/keys/:id",
 		"GET /v0/management/max-retry-interval",
@@ -793,6 +796,7 @@ func expectedManagementRoutes() []string {
 		"PUT /v0/management/logs-max-total-size-mb",
 		"PUT /v0/management/service-status",
 		"PUT /v0/management/portal-access",
+		"PUT /v0/management/portal-appearance",
 		"PUT /v0/management/loop-guard",
 		"PUT /v0/management/loop-guard/keys/:id",
 		"PUT /v0/management/max-retry-interval",

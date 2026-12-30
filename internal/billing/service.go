@@ -31,6 +31,7 @@ type Service struct {
 	xunhu          *XunhuClient
 	dailyReset     DailyResetFunc
 	usageLookup    UsageLookupFunc
+	lifetimeUsage  LifetimeUsageFunc
 	onQuotaChanged func() error
 
 	syncMu       sync.Mutex
@@ -42,6 +43,7 @@ type ServiceOptions struct {
 	XunhuClient    *XunhuClient
 	DailyReset     DailyResetFunc
 	UsageLookup    UsageLookupFunc
+	LifetimeUsage  LifetimeUsageFunc
 	OnQuotaChanged func() error
 }
 
@@ -55,6 +57,7 @@ func NewService(opts ServiceOptions) *Service {
 		xunhu:          client,
 		dailyReset:     opts.DailyReset,
 		usageLookup:    opts.UsageLookup,
+		lifetimeUsage:  opts.LifetimeUsage,
 		onQuotaChanged: opts.OnQuotaChanged,
 		lastSyncByNo:   make(map[string]time.Time),
 	}

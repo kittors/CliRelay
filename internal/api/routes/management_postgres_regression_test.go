@@ -156,6 +156,9 @@ func TestManagementAPIPostgresDataStackRegression(t *testing.T) {
 	client.expectStatus(t, http.MethodPut, "/v0/management/portal-access", `{"default":{"reset-periods":true}}`, http.StatusOK)
 	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/reset-periods", `{"api_key":"sk-test-postgres-route","days":30}`, http.StatusOK, `"enabled":true`)
 	client.expectStatus(t, http.MethodGet, "/v0/management/end-users/11111111-1111-1111-1111-111111111111/portal-access", "", http.StatusNotFound)
+	client.expectBodyContains(t, http.MethodGet, "/v0/management/portal-appearance", "", http.StatusOK, `"keys_view":"cards"`)
+	client.expectBodyContains(t, http.MethodPut, "/v0/management/portal-appearance", `{"keys_view":"table"}`, http.StatusOK, `"keys_view":"table"`)
+	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/usage/summary", `{"api_key":"sk-test-postgres-route"}`, http.StatusOK, `"keys_view":"table"`)
 	keyAccess := "/v0/management/api-key-entries/" + usage.GetAPIKey("sk-test-postgres-route").ID + "/portal-access"
 	client.expectBodyContains(t, http.MethodPut, keyAccess, `{"features":{"today-usage":false}}`, http.StatusOK, `"own":false`)
 	client.expectBodyContains(t, http.MethodPost, "/v0/management/public/usage/summary", `{"api_key":"sk-test-postgres-route"}`, http.StatusOK, `"today-usage":false`)

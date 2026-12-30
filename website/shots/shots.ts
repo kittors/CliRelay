@@ -254,6 +254,37 @@ export const SHOTS: Record<string, Shot> = {
       [page.getByRole("menuitem", { name: say("重置密码", "Reset password") }), "l"],
     ],
   },
+  "portal-user-topup": {
+    path: "/access/end-users",
+    size: [1100, 900],
+    prepare: async (page, say) => {
+      await rows(page).nth(0).getByRole("button", { name: say(/^编辑/, /^Edit/) }).click();
+      await pause(page);
+      await dialog(page).getByRole("tab", { name: say(/^额度(?!来源)/, /^Quota(?! source)/) }).click();
+      await pause(page, 700);
+      await dialog(page).getByRole("button", { name: say(/再加多少/, /^Add to/) }).first().click();
+      await field(page, say(/再加多少/, /^Add to/)).fill("50");
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByText(say("追加", "Add"), { exact: true }).first(), "r"],
+      [field(page, say(/再加多少/, /^Add to/)), "tl"],
+      [dialog(page).getByText(say(/^加完上限是/, /^The limit becomes/)), "bl"],
+    ],
+  },
+  "portal-user-keys": {
+    path: "/access/end-users",
+    size: [1100, 560],
+    prepare: async (page, say) => {
+      await rows(page).nth(0).getByRole("button", { name: say("管理 API Key", "Manage API Keys") }).click();
+      await pause(page);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("button", { name: say("设置「MacBook」的计费倍率", "Set the billing rate of MacBook") }), "r"],
+      [dialog(page).getByRole("button", { name: say("设置「Server」的计费倍率", "Set the billing rate of Server") }), "r"],
+    ],
+  },
   "portal-user-features": {
     path: "/access/end-users",
     size: TALL,
@@ -407,9 +438,26 @@ export const SHOTS: Record<string, Shot> = {
     path: "/access/portal-settings",
     size: [1100, 1090],
     marks: (page, say) => [
+      [page.getByRole("tablist").first(), "r"],
       [page.getByRole("switch", { name: say("服务状态", "Service status") }), "bl"],
       [page.getByRole("complementary").getByRole("img").first(), "tr"],
-      [page.getByRole("complementary").getByRole("list").last(), "tl"],
+    ],
+  },
+  "portal-look": {
+    path: "/access/portal-settings?tab=look",
+    size: [1100, 1090],
+    prepare: async (page, say) => {
+      await page.getByRole("radio", { name: say("表格", "Table"), exact: true }).click();
+      await pause(page);
+    },
+    marks: (page, say) => [
+      ...[
+        say("「我的 Key」怎么摆", "My keys"),
+        say("疏密", "Spacing"),
+        say("文字大小", "Text size"),
+        say("页面宽度", "Page width"),
+      ].map((name): [Locator, "tr"] => [page.getByRole("group", { name }), "tr"]),
+      [page.getByRole("complementary").getByRole("img").first(), "tr"],
     ],
   },
 

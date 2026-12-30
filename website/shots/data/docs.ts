@@ -326,7 +326,34 @@ const features = {
   "access-policy": true,
   "billing-rates": true,
   "portal-subjects": true,
+  "portal-appearance": true,
 };
+/** 一个用户的三把 Key：第二把单独打了折，其余跟着他用的倍率走。 */
+const userKeys = (owner: string) => {
+  const key = (id: string, name: string, masked: string, today: number, total: number, more: object = {}) => ({
+    id,
+    tenant_id: X.tenants[0]!.id,
+    end_user_id: owner,
+    name,
+    key_masked: masked,
+    disabled: false,
+    is_default: id === "k1",
+    created_at: iso(-40 * DAY),
+    "daily-spending-used": today,
+    "lifetime-spending-used": total,
+    "quota-limits": {},
+    "quota-usage": { total: { cost: { day: today, lifetime: total } }, rules: [] },
+    "model-rules": [],
+    ...more,
+  });
+  return [
+    key("k1", "MacBook", "sk-9fK2••••••a81f", 12.6, 262.8),
+    key("k2", "Server", "sk-Qe71••••••77c0", 4.31, 98.4, { pricing: { rate: 0.5 } }),
+    key("k3", "Codex", "sk-L0pd••••••e42b", 1.51, 12.05, { "quota-limits": { cost: { day: 5, month: 80 } } }),
+  ];
+};
+/** 门户的外观。改了的只在那一张图里算数，不记着，免得串到下一张。 */
+const LOOK = { keys_view: "cards", density: "comfortable", text_size: "standard", width: "standard" };
 /** 按倍率收费的那几处：客服模板打六折，贵的模型单独定。 */
 const PRICING: Record<string, unknown> = {
   p1: { rate: 0.6, "model-rates": [{ id: "m1", models: ["claude-opus-*"], rate: 0.8 }] },
@@ -342,11 +369,13 @@ export function answer(path: string, write: boolean, body: string | null, lang: 
         "portal-features": true,
         "portal-access": true,
         "portal-subjects": true,
+        "portal-appearance": true,
         announcements: true,
       },
     };
   }
   if (path === "/portal-access") return portalAccess();
+  if (path === "/portal-appearance") return { ...LOOK, ...JSON.parse(body ?? "{}") };
   if (path === "/announcements") return announcements();
   if (path === "/announcements/audience") return recipients();
   if (path === "/tenants") {
@@ -380,9 +409,12 @@ export function answer(path: string, write: boolean, body: string | null, lang: 
   }
   if (path === "/end-users") {
     if (write) return created(lang);
-    return { items: X.endUsers, capabilities: { ...X.accessCaps, ...features } };
+    const items = X.endUsers.map((user) => ({ ...user, "profile-pricing": PRICING[user["permission-profile-id"]] ?? {} }));
+    return { items, capabilities: { ...X.accessCaps, ...features } };
   }
   if (/^\/end-users\/[^/]+\/portal-access$/.test(path)) return userAccess();
+  const owner = /^\/end-users\/([^/]+)\/api-keys$/.exec(path)?.[1];
+  if (owner) return { items: userKeys(owner), capabilities: { ...X.accessCaps, ...features } };
   if (path === "/api-key-entries") {
     return {
       "api-key-entries": X.endUsers.slice(0, 6).map((user, i) => ({

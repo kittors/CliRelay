@@ -475,7 +475,7 @@ func (s *Service) lookupTargetMeta(ctx context.Context, tenantID string, kind Ta
 				meta.Label = strings.TrimSpace(username)
 			}
 			meta.Subtitle = strings.TrimSpace(username)
-			profileTotal, _ := profileSpendingLimitTx(ctx, db, tenantID, targetID)
+			profileTotal, _ := profileSpendingLimitTx(ctx, db, accountProfilePolicySQL, tenantID, targetID)
 			meta.LifetimeLimitUSD = spend + profileTotal
 			meta.Active = strings.TrimSpace(status) == "active"
 		}
@@ -504,7 +504,7 @@ func (s *Service) lookupTargetMeta(ctx context.Context, tenantID string, kind Ta
 				if meta.LifetimeLimitUSD == 0 {
 					var acctSpend float64
 					if err := db.QueryRowContext(ctx, `SELECT COALESCE(spending_limit, 0) FROM end_users WHERE tenant_id = ? AND id = ?`, tenantID, meta.EndUserID).Scan(&acctSpend); err == nil {
-						profileTotal, _ := profileSpendingLimitTx(ctx, db, tenantID, meta.EndUserID)
+						profileTotal, _ := profileSpendingLimitTx(ctx, db, accountProfilePolicySQL, tenantID, meta.EndUserID)
 						meta.LifetimeLimitUSD = acctSpend + profileTotal
 					}
 				}
