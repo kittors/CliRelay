@@ -2,6 +2,7 @@ package enduser
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -96,12 +97,21 @@ func TestPostgresAccessPolicyLifecycle(t *testing.T) {
 func TestPostgresProfileTotalAddsToAccountTotal(t *testing.T) {
 	db := openLegacyLockPostgresDB(t)
 	actor := identity.Principal{EffectiveTenant: identity.Tenant{ID: identity.SystemTenantID}, Permissions: map[string]bool{"end_users.write": true}}
-	exerciseProfileTotals(t, db, identity.SystemTenantID, actor, func(name string) string {
-		id := uuid.NewString()
-		if _, err := db.ExecContext(context.Background(), `INSERT INTO end_users (id, tenant_id, username, username_normalized, display_name, password_hash)
-			VALUES (?, ?, ?, ?, ?, 'x')`, id, identity.SystemTenantID, name, name, name); err != nil {
-			t.Fatalf("insert account: %v", err)
-		}
-		return id
-	})
+	exerciseProfileTotals(t, db, identity.SystemTenantID, actor, func(name string) string { return insertPostgresUser(t, db, name) })
+}
+
+func TestPostgresAddedQuotaOutlivesTemplates(t *testing.T) {
+	db := openLegacyLockPostgresDB(t)
+	actor := identity.Principal{EffectiveTenant: identity.Tenant{ID: identity.SystemTenantID}, Permissions: map[string]bool{"end_users.write": true}}
+	exerciseAddedQuota(t, db, identity.SystemTenantID, actor, func(name string) string { return insertPostgresUser(t, db, name) })
+}
+
+func insertPostgresUser(t *testing.T, db *sql.DB, name string) string {
+	t.Helper()
+	id := uuid.NewString()
+	if _, err := db.ExecContext(context.Background(), `INSERT INTO end_users (id, tenant_id, username, username_normalized, display_name, password_hash)
+		VALUES (?, ?, ?, ?, ?, 'x')`, id, identity.SystemTenantID, name, name, name); err != nil {
+		t.Fatalf("insert account: %v", err)
+	}
+	return id
 }

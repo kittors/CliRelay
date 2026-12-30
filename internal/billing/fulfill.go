@@ -100,14 +100,14 @@ func (s *Service) fulfillOrder(ctx context.Context, o Order) (string, error) {
 			parts = append(parts, "已应用权限模板")
 		}
 		if plan.QuotaAmountUSD > 0 {
-			if err := addQuotaTx(ctx, tx, o.TenantID, o.TargetKind, o.TargetID, used, plan.QuotaAmountUSD, 0, 0, now); err != nil {
+			if err := addQuotaTx(ctx, tx, o.TenantID, o.TargetKind, o.TargetID, used, QuotaGrant{CostUSD: plan.QuotaAmountUSD}, now); err != nil {
 				return "", err
 			}
 			parts = append(parts, fmt.Sprintf("累计额度 +$%.2f", plan.QuotaAmountUSD))
 		}
 
 	case PlanKindQuotaPack:
-		if err := addQuotaTx(ctx, tx, o.TenantID, o.TargetKind, o.TargetID, used, plan.QuotaAmountUSD, plan.QuotaRequests, plan.QuotaTokens, now); err != nil {
+		if err := addQuotaTx(ctx, tx, o.TenantID, o.TargetKind, o.TargetID, used, QuotaGrant{CostUSD: plan.QuotaAmountUSD, Requests: plan.QuotaRequests, Tokens: plan.QuotaTokens}, now); err != nil {
 			return "", err
 		}
 		if plan.QuotaAmountUSD > 0 {
@@ -125,7 +125,7 @@ func (s *Service) fulfillOrder(ctx context.Context, o Order) (string, error) {
 		if usd <= 0 {
 			return "", fmt.Errorf("computed quota USD must be positive")
 		}
-		if err := addQuotaTx(ctx, tx, o.TenantID, o.TargetKind, o.TargetID, used, usd, 0, 0, now); err != nil {
+		if err := addQuotaTx(ctx, tx, o.TenantID, o.TargetKind, o.TargetID, used, QuotaGrant{CostUSD: usd}, now); err != nil {
 			return "", err
 		}
 		parts = append(parts, fmt.Sprintf("累计额度 +$%.2f", usd))
@@ -134,240 +134,25 @@ func (s *Service) fulfillOrder(ctx context.Context, o Order) (string, error) {
 		return "", fmt.Errorf("unsupported plan kind %q", plan.Kind)
 	}
 
-	if err := configsync.BumpAndCommit(ctx, tx, configsync.DomainAPIKeys, o.TenantID,
-		configsync.Event(configsync.DomainEndUsers, o.TenantID)); err != nil {
-		// In unit tests without config_versions table, fall back to direct commit cleanly.
-		if !isMissingTableErr(err) {
-			return "", err
-		}
-		if commitErr := tx.Commit(); commitErr != nil {
-			return "", commitErr
-		}
+	if err := commitQuotaChange(ctx, tx, o.TenantID); err != nil {
+		return "", err
 	}
-
 	if s.onQuotaChanged != nil {
 		_ = s.onQuotaChanged()
 	}
 	return strings.Join(parts, " · "), nil
 }
 
-// addQuotaTx adds USD spending, request count, and/or token lifetime allowance to
-// either an end_user or an api_key. For an owned API key, it updates the key's
-// access_policy lifetime cell and also raises the owning account's ceiling when
-// the account has a finite ceiling, so the paid allowance is actually usable.
-func addQuotaTx(ctx context.Context, tx *sql.Tx, tenantID string, kind TargetKind, targetID string, used quota.Matrix, deltaUSD float64, deltaReqs, deltaTokens int64, now time.Time) error {
-	switch kind {
-	case TargetKindEndUser:
-		return addEndUserQuotaTx(ctx, tx, tenantID, targetID, used, deltaUSD, deltaReqs, deltaTokens, now)
-	case TargetKindAPIKey:
-		return addAPIKeyQuotaTx(ctx, tx, tenantID, targetID, used, deltaUSD, deltaReqs, deltaTokens, now)
-	default:
-		return fmt.Errorf("invalid target_kind %q", kind)
+// commitQuotaChange commits a change of account or key limits and tells every
+// node to reload both.
+func commitQuotaChange(ctx context.Context, tx *sql.Tx, tenantID string) error {
+	err := configsync.BumpAndCommit(ctx, tx, configsync.DomainAPIKeys, tenantID,
+		configsync.Event(configsync.DomainEndUsers, tenantID))
+	if err != nil && isMissingTableErr(err) {
+		// In unit tests without config_versions table, fall back to direct commit cleanly.
+		return tx.Commit()
 	}
-}
-
-// raisedLimit is a lifetime limit after delta was bought. Such a limit counts
-// everything ever used, so one that only starts now (0 is no limit) has to start
-// from there: buying $50 after having used $120 without a limit would otherwise
-// leave a limit of $50, and the payment would cut the buyer off.
-func raisedLimit(limit, used, delta float64) float64 {
-	if delta <= 0 {
-		return limit
-	}
-	if limit <= 0 {
-		limit = used
-	}
-	return limit + delta
-}
-
-func raisedUSD(limit, used, delta float64) float64 {
-	return math.Round(raisedLimit(limit, used, delta)*100) / 100
-}
-
-func addEndUserQuotaTx(ctx context.Context, tx *sql.Tx, tenantID, userID string, used quota.Matrix, deltaUSD float64, deltaReqs, deltaTokens int64, now time.Time) error {
-	var spend float64
-	var totalQuota int64
-	var policyJSON string
-	err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(spending_limit, 0), COALESCE(total_quota, 0), COALESCE(access_policy, '{}')
-		  FROM end_users
-		 WHERE tenant_id = ? AND id = ?
-	`, tenantID, userID).Scan(&spend, &totalQuota, &policyJSON)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	profileTotal, err := profileSpendingLimitTx(ctx, tx, accountProfilePolicySQL, tenantID, userID)
-	if err != nil {
-		return err
-	}
-	if profileTotal > 0 {
-		// The account's own total comes on top of the profile's, which is a limit
-		// already.
-		used.Cost.Lifetime = 0
-	}
-	nextSpend := raisedUSD(spend, used.Cost.Lifetime, deltaUSD)
-	nextTotal := int64(raisedLimit(float64(totalQuota), used.Requests.Lifetime, float64(deltaReqs)))
-	nextPolicyJSON := policyJSON
-	if deltaTokens > 0 {
-		policy, _ := quota.DecodeAccessPolicy(policyJSON)
-		policy.Limits.Tokens.Lifetime = raisedLimit(policy.Limits.Tokens.Lifetime, used.Tokens.Lifetime, float64(deltaTokens))
-		nextPolicyJSON = quota.EncodeAccessPolicy(policy)
-	}
-	res, err := tx.ExecContext(ctx, `
-		UPDATE end_users
-		   SET spending_limit = ?, total_quota = ?, access_policy = ?, updated_at = ?, version = version + 1
-		 WHERE tenant_id = ? AND id = ?
-	`, nextSpend, nextTotal, nextPolicyJSON, now.UTC(), tenantID, userID)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func addAPIKeyQuotaTx(ctx context.Context, tx *sql.Tx, tenantID, keyID string, used quota.Matrix, deltaUSD float64, deltaReqs, deltaTokens int64, now time.Time) error {
-	var endUserID sql.NullString
-	var spend float64
-	var totalQuota int64
-	var policyJSON string
-	err := tx.QueryRowContext(ctx, `
-		SELECT end_user_id, COALESCE(spending_limit, 0), COALESCE(total_quota, 0), COALESCE(access_policy, '{}')
-		  FROM api_keys
-		 WHERE tenant_id = ? AND id = ?
-	`, tenantID, keyID).Scan(&endUserID, &spend, &totalQuota, &policyJSON)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	ownerID := ""
-	if endUserID.Valid {
-		ownerID = strings.TrimSpace(endUserID.String)
-	}
-	nowStr := now.UTC().Format(time.RFC3339)
-	if ownerID == "" {
-		// Standalone key stores lifetime cost/requests directly on its columns.
-		profileTotal, err := profileSpendingLimitTx(ctx, tx, keyProfilePolicySQL, tenantID, keyID)
-		if err != nil {
-			return err
-		}
-		if profileTotal > 0 {
-			used.Cost.Lifetime = 0
-		}
-		nextSpend := raisedUSD(spend, used.Cost.Lifetime, deltaUSD)
-		nextTotal := int64(raisedLimit(float64(totalQuota), used.Requests.Lifetime, float64(deltaReqs)))
-		nextPolicyJSON := policyJSON
-		if deltaTokens > 0 {
-			policy, _ := quota.DecodeAccessPolicy(policyJSON)
-			policy.Limits.Tokens.Lifetime = raisedLimit(policy.Limits.Tokens.Lifetime, used.Tokens.Lifetime, float64(deltaTokens))
-			nextPolicyJSON = quota.EncodeAccessPolicy(policy)
-		}
-		_, err = tx.ExecContext(ctx, `
-			UPDATE api_keys
-			   SET spending_limit = ?, total_quota = ?, access_policy = ?, updated_at = ?
-			 WHERE tenant_id = ? AND id = ?
-		`, nextSpend, nextTotal, nextPolicyJSON, nowStr, tenantID, keyID)
-		return err
-	}
-
-	// Owned key stores lifetime sub-quotas in api_keys.access_policy (see quota.OwnedKeyColumnLayout).
-	policy, _ := quota.DecodeAccessPolicy(policyJSON)
-	policy.Limits.Cost.Lifetime = raisedUSD(policy.Limits.Cost.Lifetime, used.Cost.Lifetime, deltaUSD)
-	policy.Limits.Requests.Lifetime = raisedLimit(policy.Limits.Requests.Lifetime, used.Requests.Lifetime, float64(deltaReqs))
-	policy.Limits.Tokens.Lifetime = raisedLimit(policy.Limits.Tokens.Lifetime, used.Tokens.Lifetime, float64(deltaTokens))
-	encoded := quota.EncodeAccessPolicy(policy)
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE api_keys
-		   SET access_policy = ?, updated_at = ?
-		 WHERE tenant_id = ? AND id = ?
-	`, encoded, nowStr, tenantID, keyID); err != nil {
-		return err
-	}
-
-	// If the owning account has a finite lifetime ceiling, raise it by the same
-	// delta so the account ceiling never blocks the quota just bought for this key.
-	var acctSpend float64
-	var acctTotal int64
-	var acctPolicyJSON string
-	if err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE(spending_limit, 0), COALESCE(total_quota, 0), COALESCE(access_policy, '{}')
-		  FROM end_users
-		 WHERE tenant_id = ? AND id = ?
-	`, tenantID, ownerID).Scan(&acctSpend, &acctTotal, &acctPolicyJSON); err == nil {
-		needUpdate := false
-		nextAcctSpend := acctSpend
-		nextAcctTotal := acctTotal
-		acctPolicy, _ := quota.DecodeAccessPolicy(acctPolicyJSON)
-		// The ceiling is the account's own total plus its profile's; either makes it finite.
-		profileTotal, err := profileSpendingLimitTx(ctx, tx, accountProfilePolicySQL, tenantID, ownerID)
-		if err != nil {
-			return err
-		}
-		if deltaUSD > 0 && acctSpend+profileTotal > 0 {
-			nextAcctSpend = math.Round((acctSpend+deltaUSD)*100) / 100
-			needUpdate = true
-		}
-		if deltaReqs > 0 && acctTotal > 0 {
-			nextAcctTotal = acctTotal + deltaReqs
-			needUpdate = true
-		}
-		if deltaTokens > 0 && acctPolicy.Limits.Tokens.Lifetime > 0 {
-			acctPolicy.Limits.Tokens.Lifetime += float64(deltaTokens)
-			needUpdate = true
-		}
-		if needUpdate {
-			nextAcctPolicyJSON := quota.EncodeAccessPolicy(acctPolicy)
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE end_users
-				   SET spending_limit = ?, total_quota = ?, access_policy = ?, updated_at = ?, version = version + 1
-				 WHERE tenant_id = ? AND id = ?
-			`, nextAcctSpend, nextAcctTotal, nextAcctPolicyJSON, now.UTC(), tenantID, ownerID); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-const accountProfilePolicySQL = `
-	SELECT COALESCE(p.access_policy, '{}')
-	  FROM end_users u
-	  JOIN api_key_permission_profiles p ON p.tenant_id = u.tenant_id AND p.id = u.permission_profile_id
-	 WHERE u.tenant_id = ? AND u.id = ?`
-
-// keyProfilePolicySQL is the same for a key without an account, which is bound
-// to a profile itself.
-const keyProfilePolicySQL = `
-	SELECT COALESCE(p.access_policy, '{}')
-	  FROM api_keys k
-	  JOIN api_key_permission_profiles p ON p.tenant_id = k.tenant_id AND p.id = k.permission_profile_id
-	 WHERE k.tenant_id = ? AND k.id = ?`
-
-// profileSpendingLimitTx is the total spending limit the permission profile of an
-// account (or of a key without one) gives it, on top of its own; 0 without a
-// profile.
-func profileSpendingLimitTx(ctx context.Context, q interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}, policySQL, tenantID, id string) (float64, error) {
-	var raw string
-	err := q.QueryRowContext(ctx, policySQL, tenantID, id).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) || isMissingTableErr(err) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	policy, err := quota.DecodeAccessPolicy(raw)
-	if err != nil {
-		return 0, nil
-	}
-	return policy.Limits.Cost.Lifetime, nil
+	return err
 }
 
 func applyProfileToEndUserTx(ctx context.Context, tx *sql.Tx, tenantID, userID, profileID string) error {

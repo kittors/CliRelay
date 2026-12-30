@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS api_keys (
   created_at        TEXT NOT NULL DEFAULT '',
   updated_at        TEXT NOT NULL DEFAULT '',
   access_policy     TEXT NOT NULL DEFAULT '{}',
-  pricing           TEXT NOT NULL DEFAULT '{}'
+  pricing           TEXT NOT NULL DEFAULT '{}',
+  bonus_requests    INTEGER NOT NULL DEFAULT 0,
+  bonus_tokens      INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_id ON api_keys(id);
@@ -106,6 +108,8 @@ func migrateColumns(db *sql.DB) {
 		{name: "is_default", definition: "INTEGER NOT NULL DEFAULT 0"},
 		{name: "access_policy", definition: "TEXT NOT NULL DEFAULT '{}'"},
 		{name: "pricing", definition: "TEXT NOT NULL DEFAULT '{}'"},
+		{name: "bonus_requests", definition: "INTEGER NOT NULL DEFAULT 0"},
+		{name: "bonus_tokens", definition: "INTEGER NOT NULL DEFAULT 0"},
 	} {
 		if _, err := db.Exec("ALTER TABLE api_keys ADD COLUMN " + col.name + " " + col.definition); err != nil {
 			if !strings.Contains(strings.ToLower(err.Error()), "duplicate") {

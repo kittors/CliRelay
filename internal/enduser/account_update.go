@@ -228,6 +228,28 @@ func planAccountQuotaUpdate(ctx context.Context, tx *sql.Tx, tenantID string, cu
 		plan.sets = append(plan.sets, "pricing = ?")
 		plan.args = append(plan.args, quota.EncodePricing(pricing))
 	}
+	nextBonus := current.Bonus
+	switch {
+	case bound:
+		if nextBonus, err = patch.Bonus.Apply(current.Bonus); err != nil {
+			return plan, fmt.Errorf("%w: %v", ErrValidation, err)
+		}
+	case !patch.Bonus.IsEmpty():
+		return plan, fmt.Errorf("%w: bonus-quota needs a permission profile; set quota-limits.*.lifetime instead", ErrValidation)
+	default:
+		// 没绑模板时读出来的累计上限已经含加过的额度，直接改它就是改总数：加过的那份并进去，
+		// 否则保存一次就多出一份。
+		if matrixPatch.Get(quota.MetricRequests, quota.PeriodLifetime) != nil {
+			nextBonus.Requests = 0
+		}
+		if matrixPatch.Get(quota.MetricTokens, quota.PeriodLifetime) != nil {
+			nextBonus.Tokens = 0
+		}
+	}
+	if nextBonus != current.Bonus {
+		plan.sets = append(plan.sets, "bonus_requests = ?", "bonus_tokens = ?")
+		plan.args = append(plan.args, int64(nextBonus.Requests), int64(nextBonus.Tokens))
+	}
 	nextMatrix, err := quota.ApplyMatrixPatch(current.matrix(), matrixPatch)
 	if err != nil {
 		return plan, fmt.Errorf("%w: quota-limits.%v", ErrValidation, err)

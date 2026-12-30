@@ -149,7 +149,8 @@ const (
 	apiKeyRowColumns = `key, name, disabled, id, daily_limit, total_quota,
 		permission_profile_id, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit, concurrency_limit, rpm_limit, tpm_limit,
 		allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
-		end_user_id, is_default, access_policy, COALESCE(pricing, '{}')`
+		end_user_id, is_default, access_policy, COALESCE(pricing, '{}'),
+		COALESCE(bonus_requests, 0), COALESCE(bonus_tokens, 0)`
 	apiKeyRowColumnsWithTenant = `tenant_id, ` + apiKeyRowColumns
 )
 
@@ -160,7 +161,7 @@ func scanAPIKeyRowColumns(row scanner, withTenant bool) (*APIKeyRow, bool) {
 	var endUserID sql.NullString
 	var isDefault any
 	var modelsJSON, channelsJSON, channelGroupsJSON, policyJSON, pricingJSON string
-	dest := make([]any, 0, 27)
+	dest := make([]any, 0, 29)
 	if withTenant {
 		dest = append(dest, &entry.TenantID)
 	}
@@ -171,6 +172,7 @@ func scanAPIKeyRowColumns(row scanner, withTenant bool) (*APIKeyRow, bool) {
 		&entry.DailySpendingLimit, &entry.PeriodSpendingLimits.FiveHour, &entry.PeriodSpendingLimits.Week, &entry.PeriodSpendingLimits.Month, &entry.ConcurrencyLimit, &entry.RPMLimit, &entry.TPMLimit,
 		&modelsJSON, &channelsJSON, &channelGroupsJSON, &entry.SystemPrompt,
 		&entry.CreatedAt, &entry.UpdatedAt, &endUserID, &isDefault, &policyJSON, &pricingJSON,
+		&entry.Bonus.Requests, &entry.Bonus.Tokens,
 	)
 	if err := row.Scan(dest...); err != nil {
 		if err != sql.ErrNoRows {

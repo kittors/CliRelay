@@ -49,7 +49,7 @@ func setupEndUserDailySpendingHandlerTest(t *testing.T) (*Handler, identity.Prin
 			version INTEGER NOT NULL DEFAULT 1,
 			permission_profile_id TEXT NOT NULL DEFAULT '',
 			daily_limit INTEGER NOT NULL DEFAULT 0,
-			total_quota INTEGER NOT NULL DEFAULT 0,
+			total_quota INTEGER NOT NULL DEFAULT 0, bonus_requests INTEGER NOT NULL DEFAULT 0, bonus_tokens INTEGER NOT NULL DEFAULT 0,
 			spending_limit REAL NOT NULL DEFAULT 0,
 			daily_spending_limit REAL NOT NULL DEFAULT 0,
 			concurrency_limit INTEGER NOT NULL DEFAULT 0,

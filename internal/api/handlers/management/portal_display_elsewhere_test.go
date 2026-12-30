@@ -61,7 +61,7 @@ func TestResetPeriodsShowTheBilledAmountUnlessWithheld(t *testing.T) {
 	}
 	usage.InsertRequestLog(usage.RequestLogEntry{APIKey: p.owned.Key, AuthSubjectID: subject, Model: "dollar", Source: "codex", Timestamp: now,
 		Tokens: usage.TokenStats{InputTokens: 1_000_000, TotalTokens: 1_000_000}})
-	p.call(http.MethodPut, "/portal-access", `{"default":{"service-status":true,"account-pools":true,"reset-periods":true}}`, http.StatusOK)
+	p.call(http.MethodPut, "/portal-access", `{"default":{"service-status":true,"account-pools":true,"reset-periods":true},"key_default":{"service-status":true,"account-pools":true,"reset-periods":true}}`, http.StatusOK)
 
 	router := gin.New()
 	router.POST("/periods", (&Handler{cfg: &config.Config{}, authManager: manager}).PostPublicResetPeriods)
@@ -135,7 +135,7 @@ func TestRechargePagesFollowTheBalanceSwitch(t *testing.T) {
 	if account.LifetimeLimitUSD != 25 || account.LifetimeUsedUSD != 1 || key.LifetimeLimitUSD != 3 || key.LifetimeUsedUSD != 1 || account.BalanceHidden || key.BalanceHidden {
 		t.Fatalf("by default: account %+v, key %+v", account, key)
 	}
-	p.call(http.MethodPut, "/portal-access", `{"default":{"billing":true,"balance":false}}`, http.StatusOK)
+	p.call(http.MethodPut, "/portal-access", `{"default":{"billing":true,"balance":false},"key_default":{"balance":false}}`, http.StatusOK)
 	for who, target := range map[string]func() billing.PortalTargetView{
 		"account": func() billing.PortalTargetView { account, _ := read(); return account },
 		"key":     func() billing.PortalTargetView { _, key := read(); return key },

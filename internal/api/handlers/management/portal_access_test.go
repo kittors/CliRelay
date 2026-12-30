@@ -146,14 +146,21 @@ func TestPortalFeaturesFollowThePermissionProfile(t *testing.T) {
 		code, body = call(request[0], request[1], "cpt_bob-access", `{"name":"x"}`)
 		want("bob: "+step, code, body, http.StatusForbidden, "portal_feature_off")
 	}
-	// Alice has the exception, and so has whoever holds her key.
+	// Alice has the exception. Whoever holds a key gets what the tenant decided for
+	// keys, whoever the key belongs to and whatever profile it has.
 	code, body = call(http.MethodPost, "/portal/api-keys", "cpt_alice-access", `{"name":"laptop"}`)
 	want("alice creates a key", code, body, http.StatusCreated)
-	for key, allowed := range map[string]string{"sk-alice-access": "true", "sk-loose-access": "true", "sk-plain-access": "false"} {
-		code, body = call(http.MethodPost, "/public/quota-resets", "", `{"api_key":"`+key+`"}`)
-		want("resets for "+key, code, body, http.StatusOK, `"enabled":`+allowed)
-		code, body = call(http.MethodPost, "/public/reset-periods", "", `{"api_key":"`+key+`"}`)
-		want("periods for "+key, code, body, http.StatusOK, `"enabled":`+allowed)
+	for _, allowed := range []string{"false", "true"} {
+		if allowed == "true" {
+			code, body = call(http.MethodPut, "/portal-access", "", `{"key_default":{"quota-resets":true,"reset-periods":true,"service-status":true,"account-pools":true}}`)
+			want("give the keys the same", code, body, http.StatusOK, `"key_default":true`)
+		}
+		for _, key := range []string{"sk-alice-access", "sk-loose-access", "sk-plain-access"} {
+			code, body = call(http.MethodPost, "/public/quota-resets", "", `{"api_key":"`+key+`"}`)
+			want("resets for "+key, code, body, http.StatusOK, `"enabled":`+allowed)
+			code, body = call(http.MethodPost, "/public/reset-periods", "", `{"api_key":"`+key+`"}`)
+			want("periods for "+key, code, body, http.StatusOK, `"enabled":`+allowed)
+		}
 	}
 
 	// The status is Alice's, what the tenant announces is everybody's.

@@ -47,6 +47,7 @@ func (s Store) replaceAllTx(tx *sql.Tx, entries []APIKeyRow) error {
 		periodLimits quota.PeriodSpendingLimits
 		accessPolicy quota.AccessPolicy
 		pricing      quota.Pricing
+		bonus        quota.Bonus
 	}
 	byID := make(map[string]ownership)
 	byKey := make(map[string]ownership)
@@ -65,6 +66,7 @@ func (s Store) replaceAllTx(tx *sql.Tx, entries []APIKeyRow) error {
 			periodLimits: row.PeriodSpendingLimits,
 			accessPolicy: row.AccessPolicy,
 			pricing:      row.Pricing,
+			bonus:        row.Bonus,
 		}
 		if id != "" {
 			byID[id] = own
@@ -110,6 +112,7 @@ func (s Store) replaceAllTx(tx *sql.Tx, entries []APIKeyRow) error {
 		// Ownership is not client-authoritative on full replace for existing keys.
 		entry.AccessPolicy = prev.accessPolicy
 		entry.Pricing = prev.pricing
+		entry.Bonus = prev.bonus
 		if prev.endUserID != "" {
 			entry.EndUserID = prev.endUserID
 			entry.IsDefault = prev.isDefault
@@ -140,8 +143,8 @@ func (s Store) replaceAllTx(tx *sql.Tx, entries []APIKeyRow) error {
 	stmt, err := tx.Prepare(`INSERT INTO api_keys
 		(tenant_id, key, id, name, disabled, permission_profile_id, daily_limit, total_quota, spending_limit, daily_spending_limit, five_hour_spending_limit, weekly_spending_limit, monthly_spending_limit,
 		 concurrency_limit, rpm_limit, tpm_limit, allowed_models, allowed_channels, allowed_channel_groups, system_prompt, created_at, updated_at,
-		 end_user_id, is_default, access_policy, pricing)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		 end_user_id, is_default, access_policy, pricing, bonus_requests, bonus_tokens)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
@@ -170,7 +173,7 @@ func (s Store) replaceAllTx(tx *sql.Tx, entries []APIKeyRow) error {
 			mustJSONStringList(entry.AllowedModels), mustJSONStringList(entry.AllowedChannels),
 			mustJSONStringList(entry.AllowedChannelGroups), entry.SystemPrompt,
 			entry.CreatedAt, now, endUserID, isDefault, quota.EncodeAccessPolicy(entry.AccessPolicy),
-			quota.EncodePricing(entry.Pricing),
+			quota.EncodePricing(entry.Pricing), int64(entry.Bonus.Requests), int64(entry.Bonus.Tokens),
 		); err != nil {
 			return err
 		}

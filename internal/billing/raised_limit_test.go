@@ -3,7 +3,9 @@ package billing
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
@@ -42,18 +44,17 @@ func boughtPack(t *testing.T, db *sql.DB, kind TargetKind, targetID string) {
 	}
 }
 
-// storedTotals reads the lifetime limits as an account and a key without one keep
-// them: money and requests in their columns, tokens in the policy.
-func storedTotals(t *testing.T, db *sql.DB, table, id string) string {
+// totalsInForce is what the gateway checks: the row's own limits or its
+// template's, and what was added.
+func totalsInForce(t *testing.T, db *sql.DB, table, id string) string {
 	t.Helper()
-	var spend float64
-	var requests int64
-	var raw string
-	if err := db.QueryRow(`SELECT COALESCE(spending_limit, 0), COALESCE(total_quota, 0), COALESCE(access_policy, '{}') FROM `+table+` WHERE id = ?`, id).Scan(&spend, &requests, &raw); err != nil {
+	query := map[string]string{"end_users": accountLifetimeSQL, "api_keys": keyLifetimeSQL}[table]
+	row, err := lifetimeRowOf(context.Background(), db, query, raisedLimitTenant, id)
+	if err != nil {
 		t.Fatal(err)
 	}
-	policy, _ := quota.DecodeAccessPolicy(raw)
-	return fmt.Sprintf("$%g %d requests %g tokens", spend, requests, policy.Limits.Tokens.Lifetime)
+	limits := row.limits()
+	return fmt.Sprintf("$%g %g requests %g tokens", limits.Cost.Lifetime, limits.Requests.Lifetime, limits.Tokens.Lifetime)
 }
 
 // A lifetime limit counts everything ever used. Buying more therefore raises a
@@ -66,7 +67,7 @@ func TestBuyingQuotaCountsWhatWasUsedBefore(t *testing.T) {
 		db := openBillingTestDB(t)
 		userID, _ := seedUserAndKey(t, db, raisedLimitTenant, "alice", "Alice", 0, "laptop", "sk-1")
 		boughtPack(t, db, TargetKindEndUser, userID)
-		if got := storedTotals(t, db, "end_users", userID); got != fromUsage {
+		if got := totalsInForce(t, db, "end_users", userID); got != fromUsage {
 			t.Fatalf("limits are %s, want %s", got, fromUsage)
 		}
 	})
@@ -75,7 +76,7 @@ func TestBuyingQuotaCountsWhatWasUsedBefore(t *testing.T) {
 		db := openBillingTestDB(t)
 		userID, _ := seedUserAndKey(t, db, raisedLimitTenant, "alice", "Alice", 200, "laptop", "sk-1")
 		boughtPack(t, db, TargetKindEndUser, userID)
-		if got, want := storedTotals(t, db, "end_users", userID), "$250 140 requests 10000 tokens"; got != want {
+		if got, want := totalsInForce(t, db, "end_users", userID), "$250 140 requests 10000 tokens"; got != want {
 			t.Fatalf("limits are %s, want %s", got, want)
 		}
 	})
@@ -85,14 +86,14 @@ func TestBuyingQuotaCountsWhatWasUsedBefore(t *testing.T) {
 		userID, _ := seedUserAndKey(t, db, raisedLimitTenant, "alice", "Alice", 0, "laptop", "sk-1")
 		bindTemplate(t, db, "end_users", userID)
 		boughtPack(t, db, TargetKindEndUser, userID)
-		// $125 of the template plus the $50 bought.
-		if got, want := storedTotals(t, db, "end_users", userID), "$50 140 requests 10000 tokens"; got != want {
+		// The template's $125, 5000 requests and 20000 tokens, plus what was bought.
+		if got, want := totalsInForce(t, db, "end_users", userID), "$175 5100 requests 21000 tokens"; got != want {
 			t.Fatalf("limits are %s, want %s", got, want)
 		}
 	})
 
 	t.Run("a key without an account", func(t *testing.T) {
-		for template, want := range map[bool]string{false: fromUsage, true: "$50 140 requests 10000 tokens"} {
+		for template, want := range map[bool]string{false: fromUsage, true: "$175 5100 requests 21000 tokens"} {
 			db := openBillingTestDB(t)
 			_, keyID := seedUserAndKey(t, db, raisedLimitTenant, "alice", "Alice", 0, "laptop", "sk-1")
 			if _, err := db.Exec(`UPDATE api_keys SET end_user_id = NULL WHERE id = ?`, keyID); err != nil {
@@ -102,7 +103,7 @@ func TestBuyingQuotaCountsWhatWasUsedBefore(t *testing.T) {
 				bindTemplate(t, db, "api_keys", keyID)
 			}
 			boughtPack(t, db, TargetKindAPIKey, keyID)
-			if got := storedTotals(t, db, "api_keys", keyID); got != want {
+			if got := totalsInForce(t, db, "api_keys", keyID); got != want {
 				t.Fatalf("with a template %v the limits are %s, want %s", template, got, want)
 			}
 			_ = db.Close()
@@ -122,18 +123,79 @@ func TestBuyingQuotaCountsWhatWasUsedBefore(t *testing.T) {
 			t.Fatalf("limits are %s, want %s", got, fromUsage)
 		}
 		// The account's own limit makes room for what was bought.
-		if got, want := storedTotals(t, db, "end_users", userID), "$250 0 requests 0 tokens"; got != want {
+		if got, want := totalsInForce(t, db, "end_users", userID), "$250 0 requests 0 tokens"; got != want {
 			t.Fatalf("the account's limits are %s, want %s", got, want)
+		}
+	})
+
+	// The limits of the template hold for the account and so for the key.
+	t.Run("a key of an account with a template", func(t *testing.T) {
+		db := openBillingTestDB(t)
+		userID, keyID := seedUserAndKey(t, db, raisedLimitTenant, "alice", "Alice", 0, "laptop", "sk-1")
+		bindTemplate(t, db, "end_users", userID)
+		boughtPack(t, db, TargetKindAPIKey, keyID)
+		if got, want := totalsInForce(t, db, "end_users", userID), "$175 5100 requests 21000 tokens"; got != want {
+			t.Fatalf("the account's limits are %s, want %s", got, want)
+		}
+	})
+
+	t.Run("a template without limits", func(t *testing.T) {
+		for table, kind := range map[string]TargetKind{"end_users": TargetKindEndUser, "api_keys": TargetKindAPIKey} {
+			db := openBillingTestDB(t)
+			userID, keyID := seedUserAndKey(t, db, raisedLimitTenant, "alice", "Alice", 0, "laptop", "sk-1")
+			if _, err := db.Exec(`UPDATE api_keys SET end_user_id = NULL WHERE id = ?`, keyID); err != nil {
+				t.Fatal(err)
+			}
+			id := map[string]string{"end_users": userID, "api_keys": keyID}[table]
+			bindTemplate(t, db, table, id)
+			if _, err := db.Exec(`UPDATE api_key_permission_profiles SET total_quota = 0, access_policy = '{}'`); err != nil {
+				t.Fatal(err)
+			}
+			boughtPack(t, db, kind, id)
+			if got := totalsInForce(t, db, table, id); got != fromUsage {
+				t.Fatalf("%s: limits are %s, want %s", table, got, fromUsage)
+			}
+			_ = db.Close()
 		}
 	})
 }
 
-// bindTemplate binds the target to a template with $125 in all.
+// Every grant adds to the last one, and a refused one changes nothing.
+func TestGrantsAddUp(t *testing.T) {
+	db := openBillingTestDB(t)
+	userID, _ := seedUserAndKey(t, db, raisedLimitTenant, "alice", "Alice", 0, "laptop", "sk-1")
+	bindTemplate(t, db, "end_users", userID)
+	svc := NewService(ServiceOptions{Store: NewStore(db)})
+	for range 3 {
+		if err := svc.GrantQuota(t.Context(), raisedLimitTenant, TargetKindEndUser, userID, QuotaGrant{CostUSD: 12.5, Requests: 10, Tokens: 7}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const want = "$162.5 5030 requests 20021 tokens"
+	if got := totalsInForce(t, db, "end_users", userID); got != want {
+		t.Fatalf("limits are %s, want %s", got, want)
+	}
+	for _, bad := range []QuotaGrant{{}, {CostUSD: -1}, {Requests: -1}, {Tokens: -1}, {CostUSD: MaxGrantUSD + 1}, {CostUSD: math.NaN()}} {
+		var invalid *FieldError
+		if err := svc.GrantQuota(t.Context(), raisedLimitTenant, TargetKindEndUser, userID, bad); !errors.As(err, &invalid) {
+			t.Fatalf("%+v: got %v", bad, err)
+		}
+	}
+	if err := svc.GrantQuota(t.Context(), raisedLimitTenant, TargetKindEndUser, "nobody", QuotaGrant{CostUSD: 1}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an account that does not exist: got %v", err)
+	}
+	if got := totalsInForce(t, db, "end_users", userID); got != want {
+		t.Fatalf("a refused grant left %s, want %s", got, want)
+	}
+}
+
+// bindTemplate binds the target to a template with $125, 5000 requests and 20000
+// tokens in all.
 func bindTemplate(t *testing.T, db *sql.DB, table, id string) {
 	t.Helper()
 	var policy quota.AccessPolicy
-	policy.Limits.Cost.Lifetime = 125
-	if _, err := db.Exec(`INSERT INTO api_key_permission_profiles (id, tenant_id, name, access_policy) VALUES ('gold', ?, 'Gold', ?)`, raisedLimitTenant, quota.EncodeAccessPolicy(policy)); err != nil {
+	policy.Limits.Cost.Lifetime, policy.Limits.Tokens.Lifetime = 125, 20000
+	if _, err := db.Exec(`INSERT INTO api_key_permission_profiles (id, tenant_id, name, total_quota, access_policy) VALUES ('gold', ?, 'Gold', 5000, ?)`, raisedLimitTenant, quota.EncodeAccessPolicy(policy)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`UPDATE `+table+` SET permission_profile_id = 'gold' WHERE id = ?`, id); err != nil {

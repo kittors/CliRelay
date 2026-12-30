@@ -69,6 +69,7 @@ func ApplyEffectiveQuota(u *User, effective usage.EndUserQuota) {
 	u.TotalQuota = effective.TotalQuota
 	u.SpendingLimit = effective.SpendingLimit
 	u.ProfileSpendingLimit = effective.ProfileSpendingLimit
+	u.Bonus = effective.Bonus
 	u.DailySpendingLimit = effective.DailySpendingLimit
 	u.PeriodSpendingLimits = effective.PeriodSpendingLimits
 	u.PeriodSpendingLimits.Day = effective.DailySpendingLimit
@@ -95,8 +96,10 @@ type accountQuotaRow struct {
 	Policy        quota.AccessPolicy
 	Pricing       quota.Pricing
 	AllowedModels []string
+	Bonus         quota.Bonus
 }
 
+// matrix 是账号行自己的上限，不含单独加的额度（Bonus）。
 func (r accountQuotaRow) matrix() quota.Matrix {
 	return quota.AccountColumnLayout.MatrixFromColumns(r.Columns, r.Policy.Limits)
 }
@@ -104,7 +107,8 @@ func (r accountQuotaRow) matrix() quota.Matrix {
 const accountQuotaSelect = `SELECT status, COALESCE(permission_profile_id,''),
 	COALESCE(five_hour_spending_limit,0), COALESCE(daily_spending_limit,0), COALESCE(weekly_spending_limit,0), COALESCE(monthly_spending_limit,0),
 	COALESCE(spending_limit,0), COALESCE(daily_limit,0), COALESCE(total_quota,0),
-	COALESCE(access_policy,'{}'), COALESCE(allowed_models,'[]'), COALESCE(pricing,'{}')
+	COALESCE(access_policy,'{}'), COALESCE(allowed_models,'[]'), COALESCE(pricing,'{}'),
+	COALESCE(bonus_requests,0), COALESCE(bonus_tokens,0)
 	FROM end_users WHERE id = ? AND tenant_id = ?`
 
 // loadAccountQuotaTx 读取账号行；lock 时加行锁（SQLite 不支持 FOR UPDATE，退回普通读，
@@ -118,6 +122,7 @@ func loadAccountQuotaTx(ctx context.Context, tx *sql.Tx, tenantID, endUserID str
 			&row.Columns.Period.FiveHour, &row.Columns.Period.Day, &row.Columns.Period.Week, &row.Columns.Period.Month,
 			&row.Columns.LifetimeCost, &row.Columns.DailyRequests, &row.Columns.TotalRequests,
 			&policyJSON, &modelsJSON, &pricingJSON,
+			&row.Bonus.Requests, &row.Bonus.Tokens,
 		)
 	}
 	var err error
@@ -156,6 +161,7 @@ func effectiveAccountTx(ctx context.Context, tx *sql.Tx, tenantID, endUserID str
 	}
 	out := effectiveAccount{Status: row.Status, Matrix: row.matrix(), AllowedModels: row.AllowedModels}
 	if row.ProfileID == "" {
+		out.Matrix = row.Bonus.AddTo(out.Matrix)
 		return out, nil
 	}
 	profile, err := sqlapikey.LoadPermissionProfileTx(ctx, tx, tenantID, row.ProfileID)
@@ -170,7 +176,7 @@ func effectiveAccountTx(ctx context.Context, tx *sql.Tx, tenantID, endUserID str
 	matrix := sqlapikey.ProfileQuotaMatrix(*profile)
 	// 总额度是模板给的加上账号自己的，见 usage.EndUserQuota.TotalSpendingLimit。
 	matrix.Cost.Lifetime += out.Matrix.Cost.Lifetime
-	out.Matrix = matrix
+	out.Matrix = row.Bonus.AddTo(matrix)
 	out.AllowedModels = append([]string(nil), profile.AllowedModels...)
 	return out, nil
 }
@@ -366,7 +372,7 @@ func capOwnedKeysToAccountTx(ctx context.Context, tx *sql.Tx, tenantID, endUserI
 		}
 		capped = append(capped, cells...)
 	}
-	return capped, sqlapikey.CapKeyTemplatesTx(tx, tenantID, endUserID, func(string, float64) (quota.Matrix, bool) {
+	return capped, sqlapikey.CapKeyTemplatesTx(tx, tenantID, endUserID, func(string, quota.Matrix) (quota.Matrix, bool) {
 		return account.Matrix, true
 	}, now)
 }
@@ -387,7 +393,7 @@ func (u User) AccountQuota() usage.EndUserQuota {
 		AllowedModels:        append([]string(nil), u.AllowedModels...),
 		AllowedChannels:      append([]string(nil), u.AllowedChannels...),
 		AllowedChannelGroups: append([]string(nil), u.AllowedChannelGroups...),
-		SystemPrompt:         u.SystemPrompt, AccessPolicy: policy.Clone(), Pricing: u.Pricing.Clone(),
+		SystemPrompt:         u.SystemPrompt, AccessPolicy: policy.Clone(), Pricing: u.Pricing.Clone(), Bonus: u.Bonus,
 	}
 }
 

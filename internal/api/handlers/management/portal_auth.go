@@ -211,7 +211,7 @@ func (h *Handler) GetPortalMe(c *gin.Context) {
 		// backend does not send it, and everything it has is on then.
 		"portal_features": features,
 		// How the tenant wants the portal to look (portal_appearance.go).
-		"portal_appearance": portalAppearance(c.Request.Context(), user.TenantID),
+		"portal_appearance": portalAppearance(c.Request.Context(), user.TenantID, false),
 	})
 }
 

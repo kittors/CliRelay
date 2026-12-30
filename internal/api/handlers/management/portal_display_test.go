@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -220,10 +221,10 @@ func TestDisplaySwitchesWithholdTheFigures(t *testing.T) {
 	}
 }
 
-// The closest setting decides: the key, its account, the account's profile, the
-// tenant. A key's own switch is about looking the key up, not about its owner's
-// portal.
-func TestOneAccountAndOneKeyHaveSwitchesOfTheirOwn(t *testing.T) {
+// The closest setting decides: for an account itself, its profile and the
+// tenant; for a key looked up the key itself and the tenant's decision for keys.
+// Neither portal follows the other.
+func TestTheTwoPortalsHaveSwitchesOfTheirOwn(t *testing.T) {
 	p := newPortalPages(t)
 	balance := func(token, key string) bool { return at(p.summary(token, key), "display", "balance") == true }
 	expect := func(step string, account, key, loose bool) {
@@ -235,9 +236,11 @@ func TestOneAccountAndOneKeyHaveSwitchesOfTheirOwn(t *testing.T) {
 	accountPath, keyPath := "/end-users/"+p.alice+"/portal-access", "/api-key-entries/"+p.owned.ID+"/portal-access"
 	expect("by default", true, true, true)
 	p.call(http.MethodPut, "/portal-access", `{"default":{"balance":false}}`, http.StatusOK)
-	expect("withheld from everyone", false, false, false)
+	expect("withheld from the users", false, true, true)
+	p.call(http.MethodPut, "/portal-access", `{"key_default":{"balance":false}}`, http.StatusOK)
+	expect("and from the keys", false, false, false)
 	p.call(http.MethodPut, "/portal-access", `{"profiles":{"gold":{"balance":true}}}`, http.StatusOK)
-	expect("given to gold", true, true, false)
+	expect("given to gold", true, false, false)
 	p.call(http.MethodPut, accountPath, `{"features":{"balance":false}}`, http.StatusOK)
 	expect("withheld from alice", false, false, false)
 	p.call(http.MethodPut, keyPath, `{"features":{"balance":true}}`, http.StatusOK)
@@ -265,11 +268,11 @@ func TestOneAccountAndOneKeyHaveSwitchesOfTheirOwn(t *testing.T) {
 		t.Fatalf("a switch alice has not set: %+v", got)
 	}
 	features, view = read(p.call(http.MethodGet, keyPath, "", http.StatusOK))
-	if got := features[portalaccess.Balance]; !got.Allowed || got.Source != portalaccess.FromKey || got.Inherited || got.InheritedFrom != portalaccess.FromAccount {
+	if got := features[portalaccess.Balance]; !got.Allowed || got.Source != portalaccess.FromKey || got.Inherited || got.InheritedFrom != portalaccess.FromKeys {
 		t.Fatalf("her key: %+v", got)
 	}
-	if view.AccountID != p.alice || view.ProfileID != "gold" || len(view.Features) != len(portalaccess.KeyFeatures()) {
-		t.Fatalf("her key belongs to alice and to gold through her: %+v", view)
+	if view.AccountID != p.alice || view.ProfileID != "" || len(view.Features) != len(portalaccess.KeyFeatures()) {
+		t.Fatalf("her key belongs to alice, and no profile decides about it: %+v", view)
 	}
 
 	// The tenant's page says how many a change there does not reach.
@@ -285,6 +288,9 @@ func TestOneAccountAndOneKeyHaveSwitchesOfTheirOwn(t *testing.T) {
 		if feature.Accounts != accounts || feature.Keys != keys {
 			t.Fatalf("%s: %d accounts and %d keys of their own", feature.ID, feature.Accounts, feature.Keys)
 		}
+		if offered := slices.Contains(portalaccess.KeyFeatures(), feature.ID); (feature.KeyDefault != nil) != offered {
+			t.Fatalf("%s: a switch for the keys: %v, want %v", feature.ID, feature.KeyDefault, offered)
+		}
 	}
 
 	// null follows what is above again; a save elsewhere keeps the rest.
@@ -293,6 +299,9 @@ func TestOneAccountAndOneKeyHaveSwitchesOfTheirOwn(t *testing.T) {
 	p.call(http.MethodPut, "/portal-access", `{"default":{"balance":true}}`, http.StatusOK)
 	p.call(http.MethodPut, "/api-key-entries/"+p.loose.ID+"/portal-access", `{"features":{"balance":false}}`, http.StatusOK)
 	expect("only the loose key without", true, true, false)
+	p.call(http.MethodPut, keyPath, `{"features":{"balance":null}}`, http.StatusOK)
+	expect("her key follows the keys again", true, false, false)
+	p.call(http.MethodPut, "/portal-access", `{"key_default":{"billing":true}}`, http.StatusBadRequest)
 
 	p.call(http.MethodPut, accountPath, `{"features":{"teleport":true}}`, http.StatusBadRequest)
 	// Buying a plan takes a session, so a key has no switch for it.
@@ -300,5 +309,49 @@ func TestOneAccountAndOneKeyHaveSwitchesOfTheirOwn(t *testing.T) {
 	for _, id := range []string{uuid.NewString(), "nope"} {
 		p.call(http.MethodGet, "/api-key-entries/"+id+"/portal-access", "", http.StatusNotFound)
 		p.call(http.MethodPut, "/api-key-entries/"+id+"/portal-access", `{"features":{}}`, http.StatusNotFound)
+	}
+}
+
+// Until 2026-12-31 a key showed what its account did. The switches start so that
+// nobody sees anything else for it, and part with the next save.
+func TestKeysKeepWhatTheyShowedBeforeTheirOwnSwitches(t *testing.T) {
+	p := newPortalPages(t)
+	features := func(key string) string {
+		shown := at(p.summary("", key), "features")
+		return fmt.Sprintf("balance=%v news=%v status=%v models=%v", at(shown, "balance"), at(shown, "quota-resets"), at(shown, "service-status"), at(shown, "models"))
+	}
+	before := portalaccess.Settings{
+		Default:  map[portalaccess.Feature]bool{portalaccess.QuotaResets: true, portalaccess.ServiceStatus: false, portalaccess.AccountPools: false},
+		Profiles: map[string]map[portalaccess.Feature]bool{"gold": {portalaccess.ServiceStatus: true, portalaccess.Balance: true}},
+		Accounts: map[string]map[portalaccess.Feature]bool{p.alice: {portalaccess.Balance: false}},
+	}
+	if err := usage.UpsertRuntimeSettingForTenant(p.tenant, portalaccess.SettingKey, before); err != nil {
+		t.Fatal(err)
+	}
+	const hers, loose = "balance=false news=true status=true models=true", "balance=true news=true status=false models=true"
+	check := func(step string) {
+		t.Helper()
+		if got := features(p.owned.Key); got != hers {
+			t.Fatalf("%s: alice's key shows %s, want %s", step, got, hers)
+		}
+		if got := features(p.loose.Key); got != loose {
+			t.Fatalf("%s: a loose key shows %s, want %s", step, got, loose)
+		}
+	}
+	check("right after the update")
+	// Whatever is saved first writes them down; the users' settings are the
+	// users' from then on.
+	p.call(http.MethodPut, "/portal-access", `{"default":{"quota-resets":false,"service-status":true,"models":false}}`, http.StatusOK)
+	p.call(http.MethodPut, "/end-users/"+p.alice+"/portal-access", `{"features":{"balance":null}}`, http.StatusOK)
+	check("after changing the users' portal")
+	if shown := at(p.page(http.MethodGet, "/portal/me", alicePortal, ""), "portal_features"); at(shown, "models") != false || at(shown, "quota-resets") != false || at(shown, "setup-guide") != true {
+		t.Fatalf("alice's portal: %v", shown)
+	}
+	if at(p.summary(alicePortal, ""), "features") != nil {
+		t.Fatal("an account reads its features from /auth/me")
+	}
+	p.call(http.MethodPut, "/portal-access", `{"key_default":{"models":false,"setup-guide":false}}`, http.StatusOK)
+	if shown := at(p.summary("", p.loose.Key), "features"); at(shown, "models") != false || at(shown, "setup-guide") != false || at(shown, "balance") != true {
+		t.Fatalf("a key's pages: %v", shown)
 	}
 }

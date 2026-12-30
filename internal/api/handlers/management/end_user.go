@@ -170,6 +170,7 @@ func (h *Handler) PatchEndUser(c *gin.Context) {
 		AllowedChannelGroups *[]string                        `json:"allowed-channel-groups"`
 		SystemPrompt         *string                          `json:"system-prompt"`
 		QuotaLimits          *quota.MatrixPatch               `json:"quota-limits"`
+		Bonus                *quota.BonusPatch                `json:"bonus-quota"`
 		ModelRules           *[]quota.ModelRule               `json:"model-rules"`
 		ModelRoutes          *[]quota.ModelRoute              `json:"model-routes"`
 		Pricing              *quota.Pricing                   `json:"pricing"`
@@ -202,6 +203,7 @@ func (h *Handler) PatchEndUser(c *gin.Context) {
 		AllowedChannelGroups: body.AllowedChannelGroups,
 		SystemPrompt:         body.SystemPrompt,
 		QuotaLimits:          body.QuotaLimits,
+		Bonus:                body.Bonus,
 		ModelRules:           body.ModelRules,
 		ModelRoutes:          body.ModelRoutes,
 		Pricing:              body.Pricing,
@@ -211,7 +213,7 @@ func (h *Handler) PatchEndUser(c *gin.Context) {
 		body.SpendingLimit != nil || periodPatch != nil || body.ConcurrencyLimit != nil ||
 		body.RPMLimit != nil || body.TPMLimit != nil || body.AllowedModels != nil ||
 		body.AllowedChannels != nil || body.AllowedChannelGroups != nil || body.SystemPrompt != nil ||
-		body.QuotaLimits != nil || body.ModelRules != nil || body.ModelRoutes != nil || body.Pricing != nil
+		body.QuotaLimits != nil || body.Bonus != nil || body.ModelRules != nil || body.ModelRoutes != nil || body.Pricing != nil
 	if !hasQuota {
 		quotaPatch = nil
 	}

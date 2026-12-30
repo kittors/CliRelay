@@ -113,19 +113,6 @@ func (p Pricing) RateFor(model string) float64 {
 	return DefaultBillingRate
 }
 
-// Uniform 报告是否所有模型都按原价计费，读取端据此省掉折算。
-func (p Pricing) Uniform() bool {
-	if p.Rate != nil && *p.Rate != DefaultBillingRate {
-		return false
-	}
-	for _, item := range p.ModelRates {
-		if item.Rate != DefaultBillingRate {
-			return false
-		}
-	}
-	return true
-}
-
 // RealSpending 是一个账号或一把 Key 按原价算的花费，只给管理端：额度进度上的「已用」
 // 是乘过倍率的，两者不同才需要单独给出。重置额度不影响它。
 type RealSpending struct {

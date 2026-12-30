@@ -11,8 +11,9 @@ import (
 // 事务：否则模板显示的数会比跟着它的 Key 实际执行的大。endUserID 为空时处理整个租户。
 //
 // ceilingOf 按账号绑定的权限模板和账号自己的总额度给出新的上限，false 表示这次没动它。
-func CapKeyTemplatesTx(tx *sql.Tx, tenantID, endUserID string, ceilingOf func(profileID string, ownTotal float64) (quota.Matrix, bool), now string) error {
-	query := `SELECT t.id, t.policy, COALESCE(e.permission_profile_id,''), COALESCE(e.spending_limit,0)
+func CapKeyTemplatesTx(tx *sql.Tx, tenantID, endUserID string, ceilingOf func(profileID string, own quota.Matrix) (quota.Matrix, bool), now string) error {
+	query := `SELECT t.id, t.policy, COALESCE(e.permission_profile_id,''), COALESCE(e.spending_limit,0),
+		COALESCE(e.bonus_requests,0), COALESCE(e.bonus_tokens,0)
 		FROM portal_key_templates t JOIN end_users e ON e.id = t.end_user_id AND e.tenant_id = t.tenant_id
 		WHERE t.tenant_id = ?`
 	args := []any{tenantID}
@@ -30,12 +31,12 @@ func CapKeyTemplatesTx(tx *sql.Tx, tenantID, endUserID string, ceilingOf func(pr
 	capped := map[string]quota.AccessPolicy{}
 	for rows.Next() {
 		var id, policyJSON, profileID string
-		var ownTotal float64
-		if err := rows.Scan(&id, &policyJSON, &profileID, &ownTotal); err != nil {
+		var own quota.Matrix
+		if err := rows.Scan(&id, &policyJSON, &profileID, &own.Cost.Lifetime, &own.Requests.Lifetime, &own.Tokens.Lifetime); err != nil {
 			_ = rows.Close()
 			return err
 		}
-		ceiling, ok := ceilingOf(strings.TrimSpace(profileID), ownTotal)
+		ceiling, ok := ceilingOf(strings.TrimSpace(profileID), own)
 		if !ok {
 			continue
 		}
@@ -59,4 +60,11 @@ func CapKeyTemplatesTx(tx *sql.Tx, tenantID, endUserID string, ceilingOf func(pr
 		}
 	}
 	return nil
+}
+
+// UnfollowKeyTemplateTx stops a key from following its owner's key template; the
+// limits it has now stay.
+func UnfollowKeyTemplateTx(tx *sql.Tx, keyID string) error {
+	_, err := tx.Exec(`DELETE FROM portal_key_template_keys WHERE key_id = ?`, keyID)
+	return err
 }
