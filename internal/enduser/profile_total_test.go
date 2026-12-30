@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
@@ -58,7 +59,7 @@ func exerciseProfileTotals(t *testing.T, db *sql.DB, tenantID string, actor iden
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := usage.EffectiveEndUserQuotaWithProfiles(bound.AccountQuota(), store.ListPermissionProfiles()).EffectivePricing(); got.RateFor("gpt-6.3-astra") != 0.3 || got.RateFor("other") != 0.6 {
+	if got := usage.EffectiveEndUserQuotaWithProfiles(bound.AccountQuota(), store.ListPermissionProfiles()).EffectivePricing(); got.RateAt(quota.BilledModel{Name: "gpt-6.3-astra"}, time.Time{}) != 0.3 || got.RateAt(quota.BilledModel{Name: "other"}, time.Time{}) != 0.6 {
 		t.Fatalf("bound pricing = %+v", got)
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -99,7 +100,7 @@ func exerciseProfileTotals(t *testing.T, db *sql.DB, tenantID string, actor iden
 	}
 	row, err := svc.GetUser(ctx, tenantID, userID)
 	if err != nil || row.SpendingLimit != 105 || row.QuotaLimits.Cost.Lifetime != 105 ||
-		row.Pricing.RateFor("gpt-6.3-astra") != 0.3 || row.Pricing.RateFor("other") != 0.6 {
+		row.Pricing.RateAt(quota.BilledModel{Name: "gpt-6.3-astra"}, time.Time{}) != 0.3 || row.Pricing.RateAt(quota.BilledModel{Name: "other"}, time.Time{}) != 0.6 {
 		t.Fatalf("after unbind: total %v, pricing %+v (%v)", row.SpendingLimit, row.Pricing, err)
 	}
 
@@ -108,7 +109,7 @@ func exerciseProfileTotals(t *testing.T, db *sql.DB, tenantID string, actor iden
 		t.Fatalf("delete profile: %v", err)
 	}
 	row, err = svc.GetUser(ctx, tenantID, other)
-	if err != nil || row.SpendingLimit != 80 || row.Pricing.RateFor("any") != 0.6 {
+	if err != nil || row.SpendingLimit != 80 || row.Pricing.RateAt(quota.BilledModel{Name: "any"}, time.Time{}) != 0.6 {
 		t.Fatalf("after deleting the profile: total %v, pricing %+v (%v), want 80 at 0.6", row.SpendingLimit, row.Pricing, err)
 	}
 
@@ -119,7 +120,7 @@ func exerciseProfileTotals(t *testing.T, db *sql.DB, tenantID string, actor iden
 		t.Fatalf("set rates: %v", err)
 	}
 	row, err = svc.GetUser(ctx, tenantID, userID)
-	if err != nil || row.Pricing.RateFor("gpt-6.3-astra") != 0.6 || row.Pricing.RateFor("other") != 0.8 {
+	if err != nil || row.Pricing.RateAt(quota.BilledModel{Name: "gpt-6.3-astra"}, time.Time{}) != 0.6 || row.Pricing.RateAt(quota.BilledModel{Name: "other"}, time.Time{}) != 0.8 {
 		t.Fatalf("stored pricing = %+v (%v)", row.Pricing, err)
 	}
 	var policyErr *quota.PolicyValidationError
@@ -141,7 +142,7 @@ func TestApplyEffectiveQuotaKeepsOwnTotalWritable(t *testing.T) {
 		if user.SpendingLimit != 25 || user.ProfileSpendingLimit != 100 || user.QuotaLimits.Cost.Lifetime != 25 {
 			t.Fatalf("user totals = own %v, profile %v, matrix %v", user.SpendingLimit, user.ProfileSpendingLimit, user.QuotaLimits.Cost.Lifetime)
 		}
-		if !user.Pricing.IsZero() || user.ProfilePricing.RateFor("any") != 0.6 {
+		if !user.Pricing.IsZero() || user.ProfilePricing.RateAt(quota.BilledModel{Name: "any"}, time.Time{}) != 0.6 {
 			t.Fatalf("pricing = own %+v, profile %+v", user.Pricing, user.ProfilePricing)
 		}
 	}

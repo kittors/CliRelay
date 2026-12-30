@@ -9,6 +9,7 @@ import (
 
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/grokclientver"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 )
 
@@ -78,8 +79,8 @@ func TestXAIChatHeadersSendAVersionWithoutAFingerprint(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, xaiauth.CLIChatProxyBaseURL+"/responses", nil)
 	applyXAIChatHeaders(req, cfg, auth, "xai-token", true)
 
-	if got := req.Header.Get("X-Grok-Client-Version"); got != config.DefaultXAIFingerprintClientVersion {
-		t.Fatalf("X-Grok-Client-Version = %q, want %q", got, config.DefaultXAIFingerprintClientVersion)
+	if got := req.Header.Get("X-Grok-Client-Version"); got != grokclientver.Current() {
+		t.Fatalf("X-Grok-Client-Version = %q, want %q", got, grokclientver.Current())
 	}
 	if got := req.Header.Get("X-Grok-Client-Mode"); got != "" {
 		t.Fatalf("X-Grok-Client-Mode = %q, want none without a learned bundle", got)

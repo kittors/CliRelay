@@ -31,7 +31,7 @@ Open a template and choose Quota on the left:
 
 The three rows count money, requests and tokens. Usually the first row is all you need.
 
-The last column, Total, is a **total allowance**: each user has one of their own, spent once, never refilled by itself. To give one person more, fill in Total on their account; it is **added to** what the template gives. $100 from the template and $20 of their own make $120.
+The last column, Total, is a **total allowance**: each user has one of their own, spent once, never refilled by itself. It counts everything spent so far, not what is left. To give one person more, fill in Total on their account; it is **added to** what the template gives. $100 from the template and $20 of their own make $120.
 
 The other entries on the left are there when you need them:
 
@@ -49,18 +49,43 @@ A request really cost $1. With a rate of 0.6, only $0.6 is taken off the person'
 
 1. **All models**: 0.6 is a discount to 60%, 1.5 adds half, 0 charges nothing. Empty means 1, the real cost.
 2. **Worked out for you**: what is taken off for a real cost of $1.
-3. **Per model**: a different rate for some models. A pattern such as `claude-opus-*` covers a family.
+3. **Per model**: a different rate for some models. Choose all models of one maker, such as All Claude models, or a kind of model (models that read images, image, video or audio models), or write a pattern such as `claude-opus-*`.
 
 </Shot>
+
+When a model matches several of them, a rate that names it, patterns such as `claude-opus-*` included, comes before one for a maker or a kind. Between two of the same sort, the one higher up counts. So "all Claude models 0.8, Opus 1" works in any order.
+
+#### By time: a different rate at different hours
+
+Press By time next to a rate to make nights cheaper, days dearer or weekends a bargain:
+
+<Shot name="template-rate-time" alt="A rate with two time windows, and a picture of the rate at every hour of the week">
+
+1. **One window**: which days, from when to when, at which rate. It may cross midnight, such as 22:00 to 08:00.
+2. **Another window**: windows cannot overlap.
+3. **The week at a glance**: coloured hours use that window, the others use the usual rate.
+
+</Shot>
+
+Hours follow the time zone of the server, which is written below the windows. A request is charged at the rate of the moment it started, even if it runs into the next window. Each rate under Per model can have windows of its own.
 
 Input, output and cached tokens are all included: the request is priced at the model's prices first, then multiplied by the rate.
 
 A rate can be set in three places, and the one closest to the request counts: **the key → the user → the quota template**. Set nowhere, it is 1.
 
+For one key: press the key icon in the user's row under Portal Users, Manage API Keys. The list has a Billing rate column with the rate each key is charged at now; click the figure to change it.
+
+<Shot name="portal-user-keys" alt="The keys of one user, with a Billing rate column in the middle">
+
+1. **Pale**: nothing set for this key, so it follows the user or the template.
+2. **Tinted**: this key has a rate of its own.
+
+</Shot>
+
 | Who is looking | What they see |
 | --- | --- |
 | You: dashboard, monitoring, request logs, spending and totals of AI accounts | the **real cost**, whatever the rate |
-| Portal users and people looking up a key | the amount after the rate, which is also what their quota is charged. They see neither the rate nor the original price |
+| Portal users and people looking up a key | the amount after the rate, which is also what their quota is charged. Available models shows the rate each model is charged at now, and when it changes next. To keep that from them, turn the page off in [Portal settings](/en/admin/portal-settings) |
 
 Open a request under Request Logs to see both: what it really cost, and how much was charged at which rate. Changing a rate affects later requests only.
 

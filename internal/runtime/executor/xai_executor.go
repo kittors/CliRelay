@@ -13,6 +13,7 @@ import (
 
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/xai"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/grokclientver"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/thinking"
 	internalusage "github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
@@ -102,13 +103,15 @@ func (e *XAIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req 
 		return resp, err
 	}
 	httpReq = withXAIHeaderOrder(httpReq)
-	sessionSeed := strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String())
-	applyXAIChatHeadersForRequest(httpReq, e.cfg, auth, token, true, execCtx.BaseModel, sessionSeed)
+	conversationID := strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String())
+	applyXAIChatHeadersForRequest(httpReq, e.cfg, auth, token, true, execCtx.BaseModel, conversationID)
 	recorder := execCtx.Recorder()
 	recorder.RecordRequest(endpoint, http.MethodPost, httpReq.Header.Clone(), body)
 
 	httpClient := execCtx.HTTPClient(0)
-	httpResp, err := httpClient.Do(httpReq) //nolint:bodyclose // body is closed by the defer below.
+	sentAt := time.Now()
+	httpResp, err := doXAIResponses(httpClient, httpReq, auth, body) //nolint:bodyclose // body is closed by the defer below.
+	waited := time.Since(sentAt)
 	if err != nil {
 		recorder.RecordResponseError(err)
 		reporter.publishFailureWithContentBytes(execCtx.Context, req.Payload, err.Error())
@@ -126,7 +129,7 @@ func (e *XAIExecutor) Execute(ctx context.Context, auth *cliproxyauth.Auth, req 
 		logWithRequestID(execCtx.Context).Debugf("request error, error status: %d, error message: %s", httpResp.StatusCode, summarizeErrorBody(httpResp.Header.Get("Content-Type"), b))
 		reporter.publishFailureWithContentBytes(execCtx.Context, req.Payload, string(b))
 		// Parse 402 balance-exhausted into weekly quota cooldown metadata.
-		err = newXAIStatusErr(httpResp.StatusCode, b, httpResp.Header)
+		err = newXAIResponsesErr(auth, httpResp.StatusCode, b, httpResp.Header, waited, len(body))
 		return resp, err
 	}
 	httpResp.Body = idle.Wrap(httpResp.Body)
@@ -213,13 +216,15 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 		return nil, err
 	}
 	httpReq = withXAIHeaderOrder(httpReq)
-	sessionSeed := strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String())
-	applyXAIChatHeadersForRequest(httpReq, e.cfg, auth, token, true, execCtx.BaseModel, sessionSeed)
+	conversationID := strings.TrimSpace(gjson.GetBytes(body, "prompt_cache_key").String())
+	applyXAIChatHeadersForRequest(httpReq, e.cfg, auth, token, true, execCtx.BaseModel, conversationID)
 	recorder := execCtx.Recorder()
 	recorder.RecordRequest(endpoint, http.MethodPost, httpReq.Header.Clone(), body)
 
 	httpClient := execCtx.HTTPClient(0)
-	httpResp, err := httpClient.Do(httpReq) //nolint:bodyclose // success body is consumed and closed by the stream goroutine below.
+	sentAt := time.Now()
+	httpResp, err := doXAIResponses(httpClient, httpReq, auth, body) //nolint:bodyclose // success body is consumed and closed by the stream goroutine below.
+	waited := time.Since(sentAt)
 	if err != nil {
 		recorder.RecordResponseError(err)
 		reporter.publishFailureWithContentBytes(execCtx.Context, req.Payload, err.Error())
@@ -235,7 +240,7 @@ func (e *XAIExecutor) ExecuteStream(ctx context.Context, auth *cliproxyauth.Auth
 		logWithRequestID(execCtx.Context).Debugf("request error, error status: %d, error message: %s", httpResp.StatusCode, summarizeErrorBody(httpResp.Header.Get("Content-Type"), data))
 		reporter.publishFailureWithContentBytes(execCtx.Context, req.Payload, string(data))
 		// Parse 402 balance-exhausted into weekly quota cooldown metadata.
-		err = newXAIStatusErr(httpResp.StatusCode, data, httpResp.Header)
+		err = newXAIResponsesErr(auth, httpResp.StatusCode, data, httpResp.Header, waited, len(body))
 		return nil, err
 	}
 
@@ -508,6 +513,7 @@ func (e *XAIExecutor) prepareResponsesRequest(ctx context.Context, auth *cliprox
 		"safety_identifier",
 		"stream_options",
 	})
+	body = withXAIConversationID(execCtx.Context, auth, opts, execCtx.OriginalPayload, body)
 	return execCtx, body, toolNames, nil
 }
 
@@ -637,7 +643,7 @@ func applyXAIChatHeaders(r *http.Request, cfg *config.Config, auth *cliproxyauth
 	applyXAIChatHeadersForRequest(r, cfg, auth, token, stream, "", "")
 }
 
-func applyXAIChatHeadersForRequest(r *http.Request, cfg *config.Config, auth *cliproxyauth.Auth, token string, stream bool, modelOverride, sessionSeed string) {
+func applyXAIChatHeadersForRequest(r *http.Request, cfg *config.Config, auth *cliproxyauth.Auth, token string, stream bool, modelOverride, conversationID string) {
 	applyXAIHeaders(r, cfg, auth, token, stream)
 	if xaiUsingAPI(auth) || !xaiIsBaseURL(xaiChatBaseURL(auth), xaiauth.CLIChatProxyBaseURL) {
 		return
@@ -649,9 +655,9 @@ func applyXAIChatHeadersForRequest(r *http.Request, cfg *config.Config, auth *cl
 	// learned grok-shell/1.0.77 User-Agent beside version 1.0.46 (2026-11-09).
 	// An outdated learned identity is kept out by ResolveXAI's floor instead.
 	if strings.TrimSpace(r.Header.Get("X-Grok-Client-Version")) == "" {
-		r.Header.Set("X-Grok-Client-Version", config.DefaultXAIFingerprintClientVersion)
+		r.Header.Set("X-Grok-Client-Version", grokclientver.Current())
 	}
-	applyXAICLIProtocolDefaults(r.Header, auth, modelOverride, sessionSeed)
+	applyXAICLIProtocolDefaults(r.Header, auth, modelOverride, conversationID)
 	if stream && isXAIResponsesRequestPath(r) {
 		applyXAICLIRepetitionGuardHeaders(r.Header, identityFingerprintHeadersFromContext(r.Context()))
 	}

@@ -19,6 +19,8 @@ const DEFAULTS: Record<string, boolean> = {
   "requests-left": true,
   balance: true,
   "request-costs": true,
+  models: true,
+  "setup-guide": true,
   "service-status": true,
   "account-pools": true,
   "reset-periods": false,
@@ -29,6 +31,19 @@ const DEFAULTS: Record<string, boolean> = {
   "privacy-masking": true,
   billing: true,
 };
+/** Key 查询页那一套：账号池和重置消息只给登录的人看。 */
+const KEY_DEFAULTS: Record<string, boolean> = {
+  models: true,
+  "setup-guide": true,
+  "today-usage": true,
+  "requests-left": true,
+  balance: true,
+  "request-costs": true,
+  "service-status": true,
+  "account-pools": false,
+  "reset-periods": false,
+  "quota-resets": false,
+};
 const switches = () =>
   Object.entries(DEFAULTS).map(([id, on]) => ({ id, default: on, requires: REQUIRES[id] }));
 
@@ -38,6 +53,7 @@ const EXCEPTIONS: Record<string, Record<string, boolean>> = { p3: { "manage-keys
 const portalAccess = () => ({
   features: switches().map((item) => ({
     ...item,
+    key_default: KEY_DEFAULTS[item.id],
     ready: item.id !== "billing",
     missing: item.id === "billing" ? "switch" : undefined,
     exceptions: Object.fromEntries(
@@ -74,6 +90,29 @@ const userAccess = () => ({
     }),
     { id: "sensitive-words", allowed: true, source: "tenant" },
   ],
+});
+
+/** 一把 Key 的门户设置：跟着 Key 查询页，只有余额单独藏起来。 */
+const keyAccess = () => ({
+  profile_id: "",
+  profile_name: "",
+  account_id: X.endUsers[0]!.id,
+  account_name: X.endUsers[0]!.display_name,
+  features: switches().flatMap(({ id, requires }) =>
+    id in KEY_DEFAULTS
+      ? [
+          {
+            id,
+            requires,
+            allowed: OWN[id] ?? KEY_DEFAULTS[id],
+            source: id in OWN ? "key" : "keys",
+            own: OWN[id],
+            inherited: KEY_DEFAULTS[id],
+            inherited_from: "keys",
+          },
+        ]
+      : [],
+  ),
 });
 
 // ── 公告 ──
@@ -326,11 +365,99 @@ const features = {
   "access-policy": true,
   "billing-rates": true,
   "portal-subjects": true,
+  "portal-appearance": true,
+  "quota-grants": true,
+  "rate-schedules": true,
+  "rate-utc-offset-minutes": 480,
 };
-/** 按倍率收费的那几处：客服模板打六折，贵的模型单独定。 */
+/** 加额度时看到的：总共给了多少、用了多少。用户给了 $1,500；叫 Codex 的那把 Key 另外封顶 $60。 */
+const standing = (kind: string, id: string) => {
+  const matrix = (cost: number, requests: number, tokens: number, day = 0) => ({
+    cost: { "5h": 0, day, week: 0, month: 0, lifetime: cost },
+    requests: { "5h": 0, day: 0, week: 0, month: 0, lifetime: requests },
+    tokens: { "5h": 0, day: 0, week: 0, month: 0, lifetime: tokens },
+  });
+  const user = X.endUsers.find((item) => item.id === id) ?? X.endUsers[0]!;
+  const spent = user["lifetime-spending-used"];
+  const account = { limits: matrix(Math.ceil((spent * 1.06) / 10) * 10, 0, 0), used: matrix(spent, 8420, 1_260_000_000) };
+  if (kind === "end-users") return account;
+  return {
+    limits: matrix(id === "k3" ? 60 : 0, 0, 0),
+    used: matrix(id === "k3" ? 52.05 : 98.4, 640, 82_000_000),
+    account: { id: user.id, name: user.display_name, ...account },
+  };
+};
+/** 一个用户的三把 Key：第二把单独打了折，其余跟着他用的倍率走。 */
+const userKeys = (owner: string) => {
+  const key = (id: string, name: string, masked: string, today: number, total: number, more: object = {}) => ({
+    id,
+    tenant_id: X.tenants[0]!.id,
+    end_user_id: owner,
+    name,
+    key_masked: masked,
+    disabled: false,
+    is_default: id === "k1",
+    created_at: iso(-40 * DAY),
+    "daily-spending-used": today,
+    "lifetime-spending-used": total,
+    "quota-limits": {},
+    "quota-usage": { total: { cost: { day: today, lifetime: total } }, rules: [] },
+    "model-rules": [],
+    ...more,
+  });
+  return [
+    key("k1", "MacBook", "sk-9fK2••••••a81f", 12.6, 262.8),
+    key("k2", "Server", "sk-Qe71••••••77c0", 4.31, 98.4, { pricing: { rate: 0.5 } }),
+    key("k3", "Codex", "sk-L0pd••••••e42b", 1.51, 12.05, { "quota-limits": { cost: { day: 5, month: 80 } } }),
+  ];
+};
+/** 门户的外观。改了的只在那一张图里算数，不记着，免得串到下一张。 */
+const LOOK = {
+  keys_view: "cards",
+  density: "comfortable",
+  text_size: "standard",
+  width: "standard",
+  key: { density: "comfortable", text_size: "large", width: "standard" },
+};
+/** 按倍率收费的那几处：研发模板打六折、夜里三折、工作日白天八折，Claude 和生图单独定。 */
 const PRICING: Record<string, unknown> = {
-  p1: { rate: 0.6, "model-rates": [{ id: "m1", models: ["claude-opus-*"], rate: 0.8 }] },
+  p1: {
+    rate: 0.6,
+    schedule: [
+      { days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00", rate: 0.8 },
+      { from: "23:00", to: "07:00", rate: 0.3 },
+    ],
+    "model-rates": [
+      { id: "m1", models: ["claude-opus-*"], rate: 1 },
+      { id: "m2", models: ["series:claude"], rate: 0.8 },
+      { id: "m3", models: ["tag:image"], rate: 1.5 },
+    ],
+  },
+  p2: { rate: 0.6, "model-rates": [{ id: "m1", models: ["series:claude"], rate: 0.8 }] },
 };
+
+// ── 使用教程：两篇自带的，一篇自己写的 ──
+export const tutorial = (lang: string) => {
+  const zh = lang === "zh";
+  return {
+    id: "3f1c8a52-7d0e-4a4b-9f63-2b8c1d5e7a90",
+    title: zh ? "新同事第一天" : "Your first day",
+    summary: zh ? "公司电脑上要装的东西，还有遇到问题找谁。" : "What to install on a company laptop, and who to ask.",
+    body: zh
+      ? "## 领一台电脑\n\n找 IT 领电脑，用工作邮箱登录。\n\n## 接上 Codex\n\n{{import:magpie}}\n\n```text 地址\n{{base_url}}\n```\n\n## 找谁帮忙\n\n在群里喊一声就行。"
+      : "## Get a laptop\n\nIT hands them out. Sign in with your work email.\n\n## Connect Codex\n\n{{import:magpie}}\n\n```text Address\n{{base_url}}\n```\n\n## Who to ask\n\nPost in the team channel.",
+    created_by: "admin",
+    created_at: iso(-9 * DAY),
+    updated_by: "admin",
+    updated_at: iso(-2 * DAY),
+    version: 3,
+  };
+};
+const tutorialLibrary = (lang: string) => ({
+  items: [tutorial(lang)],
+  selection: { account: ["builtin:magpie", "builtin:codex", tutorial(lang).id], key: ["builtin:magpie", "builtin:codex"] },
+  limits: { title: 60, summary: 200, body: 60000, tutorials: 50, selected: 10, image_bytes: 3 << 20 },
+});
 
 /** 认得的接口给出答案，其余返回 undefined 交给通用那份。 */
 export function answer(path: string, write: boolean, body: string | null, lang: string): unknown {
@@ -342,13 +469,23 @@ export function answer(path: string, write: boolean, body: string | null, lang: 
         "portal-features": true,
         "portal-access": true,
         "portal-subjects": true,
+        "portal-appearance": true,
+        "portal-keys": true,
         announcements: true,
+        tutorials: true,
       },
     };
   }
   if (path === "/portal-access") return portalAccess();
+  if (path === "/portal-appearance") {
+    const change = JSON.parse(body ?? "{}");
+    return { ...LOOK, ...change, key: { ...LOOK.key, ...change.key } };
+  }
   if (path === "/announcements") return announcements();
   if (path === "/announcements/audience") return recipients();
+  if (path === "/tutorials") return write ? { ...tutorial(lang), ...JSON.parse(body ?? "{}"), id: "t-new", version: 1 } : tutorialLibrary(lang);
+  if (path === "/tutorials/selection") return { ...tutorialLibrary(lang).selection, ...JSON.parse(body ?? "{}") };
+  if (/^\/tutorials\/[^/]+$/.test(path)) return { ...tutorial(lang), ...JSON.parse(body ?? "{}"), version: 4 };
   if (path === "/tenants") {
     if (!write) return { items: tenants() };
     return { ...X.tenants[1]!, id: "t-new", initial_password: "Sample-Password-1" };
@@ -380,9 +517,15 @@ export function answer(path: string, write: boolean, body: string | null, lang: 
   }
   if (path === "/end-users") {
     if (write) return created(lang);
-    return { items: X.endUsers, capabilities: { ...X.accessCaps, ...features } };
+    const items = X.endUsers.map((user) => ({ ...user, "profile-pricing": PRICING[user["permission-profile-id"]] ?? {} }));
+    return { items, capabilities: { ...X.accessCaps, ...features } };
   }
   if (/^\/end-users\/[^/]+\/portal-access$/.test(path)) return userAccess();
+  if (/^\/api-key-entries\/[^/]+\/portal-access$/.test(path)) return keyAccess();
+  const grant = /^\/(end-users|api-key-entries)\/([^/]+)\/quota-grants$/.exec(path);
+  if (grant) return standing(grant[1]!, grant[2]!);
+  const owner = /^\/end-users\/([^/]+)\/api-keys$/.exec(path)?.[1];
+  if (owner) return { items: userKeys(owner), capabilities: { ...X.accessCaps, ...features } };
   if (path === "/api-key-entries") {
     return {
       "api-key-entries": X.endUsers.slice(0, 6).map((user, i) => ({

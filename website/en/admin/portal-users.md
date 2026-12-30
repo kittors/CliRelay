@@ -63,8 +63,21 @@ Press <Icon name="more" /> at the end of the person's row. The usual things are 
 </Shot>
 
 - **To give them more for good**, do not keep resetting. Give them another [quota template](/en/admin/quota-templates), or set a quota on the account.
-- **To add an amount once**, fill in Total in the Spending row of their account. It is added to what the template gives.
-- **To give a discount or charge more**, set a [billing rate](/en/admin/quota-templates#billing-rate) on their account, or on one of their keys if it is only for that key.
+- **To add an amount once**, choose <Icon name="more" /> → Add quota in their row, or press the plus next to Quota usage. It works for people on a template too: what you add comes on top of the total the template gives.
+
+<Shot name="quota-grant" alt="Adding quota for a user, with $50 filled in">
+
+1. **Which kind**: spending, requests or tokens.
+2. **How much**: only what you give on top. The usual amounts are one press away.
+3. **What is left after that**: what is already used counts, so this shows what remains once you have added it.
+
+</Shot>
+
+This adds to the total. When somebody is stopped by a daily or weekly limit, adding to the total does not bring that back; the window says so, and Reset it does.
+
+For one key only, press the key icon, Manage API Keys, and Add quota on that key. If the key has a total of its own, the amount is added to the user it belongs to as well. Otherwise the user's total would still stop it.
+
+- **To give a discount or charge more**, set a [billing rate](/en/admin/quota-templates#billing-rate) on their account. For one key only, press the key icon, Manage API Keys, and click the figure in the Billing rate column of that key.
 - **Delete** cannot be undone, and their keys are disabled too. If you are not sure, disable them first.
 
 ## A key leaked

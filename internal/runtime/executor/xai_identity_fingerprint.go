@@ -52,6 +52,7 @@ var xaiCLIHeaderOrder = []string{
 	"x-userid",
 	"traceparent",
 	"user-agent",
+	"content-encoding",
 	"content-length",
 }
 
@@ -100,21 +101,22 @@ func applyXAIIdentityFingerprintHeaders(headers http.Header, fp config.XAIIdenti
 	}
 }
 
+// applyXAIPassthroughHeaders forwards what a Grok CLI caller says about its
+// conversation. Who the account is stays the account's: the caller's agent,
+// user and deployment ids belong to its own computer and login, and sent beside
+// this account's token they would name somebody else.
 func applyXAIPassthroughHeaders(headers, inbound http.Header) {
 	if headers == nil || inbound == nil {
 		return
 	}
 	for _, key := range []string{
-		"X-Grok-Agent-Id",
 		"X-Grok-Session-Id",
 		"X-Grok-Req-Id",
 		"X-Grok-Conv-Id",
 		"X-Grok-Conv-Group-Id",
 		"X-Grok-Model-Override",
-		"X-Grok-User-Id",
 		"X-Grok-Turn-Idx",
 		"X-Grok-Transient-Retry",
-		"X-Grok-Deployment-Id",
 		"Traceparent",
 	} {
 		if value := strings.TrimSpace(inbound.Get(key)); value != "" {
@@ -126,7 +128,8 @@ func applyXAIPassthroughHeaders(headers, inbound http.Header) {
 // applyXAICLIProtocolDefaults fills the standard xai-org/grok-build protocol
 // headers for cli-chat-proxy.grok.com when the caller is not a native Grok CLI
 // (e.g. an OpenAI/Anthropic SDK). Existing passthrough headers always win.
-func applyXAICLIProtocolDefaults(headers http.Header, auth *cliproxyauth.Auth, modelOverride, sessionSeed string) {
+// conversationID is the request's prompt_cache_key, see withXAIConversationID.
+func applyXAICLIProtocolDefaults(headers http.Header, auth *cliproxyauth.Auth, modelOverride, conversationID string) {
 	if headers == nil {
 		return
 	}
@@ -147,19 +150,21 @@ func applyXAICLIProtocolDefaults(headers http.Header, auth *cliproxyauth.Auth, m
 	}
 
 	sessionID := strings.TrimSpace(headers.Get("X-Grok-Session-Id"))
-	convID := strings.TrimSpace(headers.Get("X-Grok-Conv-Id"))
-	if sessionID == "" {
-		if convID != "" {
-			sessionID = convID
-		} else if seed := strings.TrimSpace(sessionSeed); seed != "" {
-			sessionID = uuid.NewSHA1(uuid.NameSpaceOID, []byte("xai:grok-build:session:"+seed)).String()
-		} else {
-			sessionID = uuid.NewString()
-		}
-		headers.Set("X-Grok-Session-Id", sessionID)
-	}
+	convID := strings.TrimSpace(headers.Get(xaiConversationHeader))
 	if convID == "" {
-		headers.Set("X-Grok-Conv-Id", sessionID)
+		switch conversationID = strings.TrimSpace(conversationID); {
+		case conversationID != "":
+			convID = conversationID
+		case sessionID != "":
+			convID = sessionID
+		default:
+			convID = uuid.NewString()
+		}
+		headers.Set(xaiConversationHeader, convID)
+	}
+	if sessionID == "" {
+		sessionID = convID
+		headers.Set("X-Grok-Session-Id", sessionID)
 	}
 	if strings.TrimSpace(headers.Get("X-Grok-Conv-Group-Id")) == "" {
 		headers.Set("X-Grok-Conv-Group-Id", deriveXAIConvGroupID(sessionID))

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/grokclientver"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/modeldiscovery"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/runtime/executor"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
@@ -49,7 +50,16 @@ func DiscoverCredentialModels(ctx context.Context, auth *coreauth.Auth, cfg *con
 	case "antigravity":
 		return executor.DiscoverAntigravityModels(ctx, auth, cfg)
 	case "xai":
-		return executor.DiscoverXAIModels(ctx, auth, cfg)
+		models, err := executor.DiscoverXAIModels(ctx, auth, cfg)
+		if err == nil {
+			// The account is reachable: bring what its requests depend on up to
+			// date as well. Not within the listing's own, short time limit.
+			go func(ctx context.Context) {
+				grokclientver.Refresh(ctx)
+				executor.RefreshXAIRequestEncodings(ctx, auth, cfg)
+			}(context.WithoutCancel(ctx))
+		}
+		return models, err
 	case "kimi":
 		return executor.DiscoverKimiModels(ctx, auth, cfg)
 	default:

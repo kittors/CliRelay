@@ -158,3 +158,83 @@ func TestSettingsApply(t *testing.T) {
 		t.Fatalf("an unknown feature: %v", err)
 	}
 }
+
+// Neither page follows the other, and a key's own switch comes before the one for
+// all keys.
+func TestTheKeyLookupHasSwitchesOfItsOwn(t *testing.T) {
+	s := Settings{
+		Default:    map[Feature]bool{Balance: false},
+		KeyDefault: map[Feature]bool{QuotaResets: true, RequestCosts: false},
+		Accounts:   map[string]map[Feature]bool{"ann": {TodayUsage: false}},
+		Keys:       map[string]map[Feature]bool{"k1": {RequestCosts: true, QuotaResets: false}},
+	}
+	for _, test := range []struct {
+		scope   Scope
+		feature Feature
+		want    bool
+		source  Source
+	}{
+		{Scope{}, Balance, false, FromTenant},
+		{KeyScope(""), Balance, true, FromKeys},
+		{KeyScope("k1"), Balance, true, FromKeys},
+		{Scope{}, QuotaResets, false, FromTenant},
+		{KeyScope("k2"), QuotaResets, true, FromKeys},
+		{KeyScope("k1"), QuotaResets, false, FromKey},
+		{KeyScope("k1"), RequestCosts, true, FromKey},
+		{Scope{AccountID: "ann"}, TodayUsage, false, FromAccount},
+	} {
+		if on, source := s.On(test.scope, test.feature); on != test.want || source != test.source {
+			t.Errorf("%+v %s: %v from %s, want %v from %s", test.scope, test.feature, on, source, test.want, test.source)
+		}
+	}
+	if !s.AllowsAnyone(QuotaResets) {
+		t.Error("whoever looks a key up gets the news")
+	}
+	next, err := s.Apply(Change{KeyDefault: map[Feature]bool{Balance: false}}, Keep{})
+	if err != nil || next.Allowed(KeyScope(""), Balance) || !s.Allowed(KeyScope(""), Balance) {
+		t.Fatalf("%+v %v", next, err)
+	}
+	var unknown UnknownFeatureError
+	if _, err := s.Apply(Change{KeyDefault: map[Feature]bool{Billing: true}}, Keep{}); !errors.As(err, &unknown) {
+		t.Fatalf("buying takes an account: %v", err)
+	}
+}
+
+func TestSplitKeysChangesNothingForAnybody(t *testing.T) {
+	s := Settings{
+		Default:  map[Feature]bool{ServiceStatus: true, Balance: false},
+		Profiles: map[string]map[Feature]bool{"gold": {Balance: true, ManageKeys: false}},
+		Accounts: map[string]map[Feature]bool{"ann": {ServiceStatus: false}},
+		Keys:     map[string]map[Feature]bool{"laptop": {Balance: false}},
+	}
+	owners := []KeyOwner{{KeyID: "laptop", AccountID: "ann", ProfileID: "gold"}, {KeyID: "phone", AccountID: "ann", ProfileID: "gold"}, {KeyID: "script", ProfileID: "gold"}, {KeyID: "spare"}}
+	split := s.SplitKeys(func() []KeyOwner { return owners })
+	for _, key := range owners {
+		for _, feature := range KeyFeatures() {
+			want, own := s.Keys[key.KeyID][feature]
+			if !own {
+				want, _ = s.On(Scope{AccountID: key.AccountID, ProfileID: key.ProfileID}, feature)
+			}
+			if got, _ := split.On(KeyScope(key.KeyID), feature); got != want {
+				t.Errorf("%s %s: %v after the split, %v before", key.KeyID, feature, got, want)
+			}
+		}
+	}
+	if len(split.Keys["spare"]) != 0 || len(split.Keys["script"]) != 1 || len(s.Keys) != 1 {
+		t.Fatalf("only what differs is written down: %+v, from %+v", split.Keys, s.Keys)
+	}
+
+	// It happens once, also for a tenant that never decided anything.
+	stored, err := json.Marshal(Settings{}.SplitKeys(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var again Settings
+	if err := json.Unmarshal(stored, &again); err != nil {
+		t.Fatal(err)
+	}
+	again.Default = map[Feature]bool{Balance: false}
+	if again = again.SplitKeys(nil); !again.Allowed(KeyScope(""), Balance) {
+		t.Fatalf("split twice: %s", stored)
+	}
+}

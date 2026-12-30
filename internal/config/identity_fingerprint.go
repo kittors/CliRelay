@@ -60,8 +60,10 @@ const (
 	// cli-chat-proxy.grok.com rejects x-grok-client-version below 1.0.13.
 	// 1.0.77 is the stable CLI published at https://x.ai/cli/stable
 	// (2026-11-09), the version real Grok CLIs reached this proxy with that day.
-	// It is also the floor below which a learned Grok identity is not replayed
-	// (identityfingerprint.ResolveXAI), so raise it as the stable CLI moves.
+	// Requests do not go out with it: they name the current stable CLI, see
+	// internal/grokclientver. It is the floor below which a learned Grok
+	// identity is not replayed (identityfingerprint.ResolveXAI). Raising it
+	// would drop identities accounts present today.
 	DefaultXAIFingerprintUserAgent        = "grok-shell/1.0.77 (macos; aarch64)"
 	DefaultXAIFingerprintClientIdentifier = "grok-shell"
 	DefaultXAIFingerprintClientVersion    = "1.0.77"

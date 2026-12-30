@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/configsync"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
@@ -33,14 +34,35 @@ func (s PortalAccessSettings) Load(ctx context.Context, tenantID string) (portal
 	}
 	// Whether the service status is published used to be part of the notice's
 	// row. It is read there until the tenant's own row says it.
-	if _, merged := settings.Default[portalaccess.AccountPools]; merged {
-		return settings, version, nil
+	if _, merged := settings.Default[portalaccess.AccountPools]; !merged {
+		published, _, err := ServiceStatusSettings{}.Load(ctx, tenantID)
+		if err != nil {
+			return portalaccess.Settings{}, 0, err
+		}
+		settings = settings.Merged(published.Enabled, published.ShowPools)
 	}
-	published, _, err := ServiceStatusSettings{}.Load(ctx, tenantID)
-	if err != nil {
-		return portalaccess.Settings{}, 0, err
+	// The next save writes the switches of the key lookup down.
+	return settings.SplitKeys(func() []portalaccess.KeyOwner { return keyOwners(tenantID) }), version, nil
+}
+
+// keyOwners is what decided about each key's lookup while it followed the portal
+// account it belongs to.
+func keyOwners(tenantID string) []portalaccess.KeyOwner {
+	var out []portalaccess.KeyOwner
+	profileOf := map[string]string{}
+	for _, key := range usage.ListAPIKeysForTenant(tenantID) {
+		owner := portalaccess.KeyOwner{KeyID: key.ID, AccountID: strings.TrimSpace(key.EndUserID), ProfileID: strings.TrimSpace(key.PermissionProfileID)}
+		if owner.AccountID != "" {
+			profile, known := profileOf[owner.AccountID]
+			if account := usage.GetEndUserQuota(owner.AccountID); !known && account != nil {
+				profile = strings.TrimSpace(account.PermissionProfileID)
+			}
+			profileOf[owner.AccountID] = profile
+			owner.ProfileID = profile
+		}
+		out = append(out, owner)
 	}
-	return settings.Merged(published.Enabled, published.ShowPools), version, nil
+	return out
 }
 
 func (PortalAccessSettings) loadRow(ctx context.Context, tenantID string) (portalaccess.Settings, int64, error) {
@@ -73,7 +95,7 @@ func (s PortalAccessSettings) Update(ctx context.Context, tenantID string, chang
 		if err != nil {
 			// Nobody can read the row, so this save replaces it. Naming both keeps
 			// the next Load from taking them over from the old place.
-			current = portalaccess.Settings{}.Merged(false, false)
+			current = portalaccess.Settings{}.Merged(false, false).SplitKeys(func() []portalaccess.KeyOwner { return nil })
 		}
 		next, err := change(current)
 		if err != nil {

@@ -341,9 +341,19 @@ type configCapabilities struct {
 	// /api-key-entries/:id/portal-access), and the switches include which of their
 	// own figures the users see.
 	PortalSubjects bool `json:"portal-subjects"`
+	// PortalAppearance: GET/PUT /portal-appearance, and the look in
+	// GET /v0/portal/auth/me and the public usage summary.
+	PortalAppearance bool `json:"portal-appearance"`
+	// PortalKeys: the lookup of an API key has switches and a look to itself
+	// (key_default in /portal-access, key in /portal-appearance, features in the
+	// public usage summary), and the models and setup-guide features exist.
+	PortalKeys bool `json:"portal-keys"`
 	// Announcements: /announcements and /v0/management/public/announcements. The
 	// notice of /service-status is read-only since.
 	Announcements bool `json:"announcements"`
+	// Tutorials: the /tutorials routes and /v0/management/public/tutorials. The
+	// setup-guide switch of /portal-access has a page behind it since.
+	Tutorials bool `json:"tutorials"`
 	// QuotaResets: GET /quota-resets and /v0/management/public/quota-resets.
 	QuotaResets bool `json:"quota-resets"`
 }
@@ -351,7 +361,7 @@ type configCapabilities struct {
 // currentCapabilities is what this build declares, in GET /config and in
 // GET /v0/auth/me.
 func currentCapabilities() configCapabilities {
-	return configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, PortalFeatures: true, PortalSubjects: true, Announcements: true, QuotaResets: true}
+	return configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, PortalFeatures: true, PortalSubjects: true, PortalAppearance: true, PortalKeys: true, Announcements: true, Tutorials: true, QuotaResets: true}
 }
 
 func newConfigResponse(cfg *config.Config, versions map[string]int64) configResponse {

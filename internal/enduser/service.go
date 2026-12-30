@@ -126,7 +126,8 @@ const userSelect = `SELECT id, tenant_id, username, display_name, status, must_c
 	COALESCE(five_hour_spending_limit, 0), COALESCE(weekly_spending_limit, 0), COALESCE(monthly_spending_limit, 0),
 	COALESCE(concurrency_limit, 0), COALESCE(rpm_limit, 0), COALESCE(tpm_limit, 0),
 	COALESCE(allowed_models, '[]'), COALESCE(allowed_channels, '[]'), COALESCE(allowed_channel_groups, '[]'),
-	COALESCE(system_prompt, ''), COALESCE(access_policy, '{}'), COALESCE(pricing, '{}')
+	COALESCE(system_prompt, ''), COALESCE(access_policy, '{}'), COALESCE(pricing, '{}'),
+	COALESCE(bonus_requests, 0), COALESCE(bonus_tokens, 0)
 	FROM end_users`
 
 func scanUser(scanner interface{ Scan(dest ...any) error }) (User, error) {
@@ -140,6 +141,7 @@ func scanUser(scanner interface{ Scan(dest ...any) error }) (User, error) {
 		&u.PermissionProfileID, &u.DailyLimit, &u.TotalQuota, &u.SpendingLimit, &u.DailySpendingLimit,
 		&u.PeriodSpendingLimits.FiveHour, &u.PeriodSpendingLimits.Week, &u.PeriodSpendingLimits.Month, &u.ConcurrencyLimit, &u.RPMLimit, &u.TPMLimit,
 		&modelsJSON, &channelsJSON, &groupsJSON, &u.SystemPrompt, &policyJSON, &pricingJSON,
+		&u.Bonus.Requests, &u.Bonus.Tokens,
 	)
 	if err != nil {
 		return u, err
@@ -156,7 +158,13 @@ func scanUser(scanner interface{ Scan(dest ...any) error }) (User, error) {
 	u.AllowedModels = decodeJSONStringList(modelsJSON)
 	u.AllowedChannels = decodeJSONStringList(channelsJSON)
 	u.AllowedChannelGroups = decodeJSONStringList(groupsJSON)
-	setUserAccessPolicy(&u, decodeAccountPolicy(u.ID, policyJSON))
+	policy := decodeAccountPolicy(u.ID, policyJSON)
+	if strings.TrimSpace(u.PermissionProfileID) == "" {
+		// 绑着模板的账号在叠加模板时才加上（usage.EffectiveEndUserQuotaWithProfiles）。
+		u.TotalQuota += int(u.Bonus.Requests)
+		policy.Limits.Tokens.Lifetime += u.Bonus.Tokens
+	}
+	setUserAccessPolicy(&u, policy)
 	u.Pricing = decodePricing("account", u.ID, pricingJSON)
 	return u, nil
 }

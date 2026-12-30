@@ -51,6 +51,8 @@ func newPortalProfilesFixture(t *testing.T) portalProfilesFixture {
 	})
 	router.GET("/portal-access", h.GetPortalAccess)
 	router.PUT("/portal-access", h.PutPortalAccess)
+	router.GET("/portal-appearance", h.GetPortalAppearance)
+	router.PUT("/portal-appearance", h.PutPortalAppearance)
 	router.GET("/profiles", h.GetAPIKeyPermissionProfiles)
 	router.PUT("/profiles", h.PutAPIKeyPermissionProfiles)
 	router.GET("/end-users/:id/portal-access", h.GetEndUserPortalAccess)
@@ -85,12 +87,12 @@ func TestProfilesCarryTheirPortalFeatures(t *testing.T) {
 				Features map[string]bool `json:"portal-features"`
 			} `json:"items"`
 			Switches     []portalFeatureSwitch `json:"portal-features"`
-			Capabilities map[string]bool       `json:"capabilities"`
+			Capabilities map[string]any        `json:"capabilities"`
 		}
 		if err := json.Unmarshal([]byte(f.call(http.MethodGet, "/profiles", "", http.StatusOK)), &body); err != nil {
 			t.Fatal(err)
 		}
-		if !body.Capabilities["portal-features"] || len(body.Switches) != len(portalaccess.Features()) {
+		if body.Capabilities["portal-features"] != true || len(body.Switches) != len(portalaccess.Features()) {
 			t.Fatalf("the profile editor cannot say what the default is: %+v", body)
 		}
 		out := map[string]map[string]bool{}

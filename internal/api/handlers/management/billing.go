@@ -47,6 +47,7 @@ func (h *Handler) billingService() *billing.Service {
 		Store:          store,
 		DailyReset:     h.billingDailyReset,
 		UsageLookup:    billingLifetimeUsageLookup,
+		LifetimeUsage:  billingLifetimeUsage,
 		OnQuotaChanged: h.refreshAPIKeyCache,
 	})
 	h.mu.Lock()
@@ -91,6 +92,16 @@ func (h *Handler) billingDailyReset(_ context.Context, tenantID string, kind bil
 		Kind:     actor.Kind,
 	})
 	return err
+}
+
+// billingLifetimeUsage reads the same numbers the gateway checks the limits with.
+func billingLifetimeUsage(tenantID string, kind billing.TargetKind, targetID string) (quota.Matrix, error) {
+	query := usage.QueryAPIKeyQuotaUsageSnapshot
+	if kind == billing.TargetKindEndUser {
+		query = usage.QueryEndUserQuotaUsageSnapshot
+	}
+	snapshot, err := query(tenantID, targetID)
+	return snapshot.Total, err
 }
 
 func billingLifetimeUsageLookup(_ string, kind billing.TargetKind, targetID string) float64 {

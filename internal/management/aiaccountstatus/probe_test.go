@@ -15,6 +15,7 @@ import (
 	antigravityauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/antigravity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/errclassify"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/grokclientver"
 	managementapitools "github.com/router-for-me/CLIProxyAPI/v6/internal/management/apitools"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	coreauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
@@ -334,11 +335,11 @@ func TestXAIProbeHeadersAdvertiseCurrentCLIVersion(t *testing.T) {
 	// endpoints too; the probe must follow the account's resolved chat identity
 	// instead of pinning a divergent hardcoded grok-pager User-Agent.
 	headers := xaiProbeHeaders(nil, nil)
-	if got := headers["x-grok-client-version"]; got != config.DefaultXAIFingerprintClientVersion {
-		t.Fatalf("x-grok-client-version = %q, want %q", got, config.DefaultXAIFingerprintClientVersion)
+	if got := headers["x-grok-client-version"]; got != grokclientver.Current() {
+		t.Fatalf("x-grok-client-version = %q, want %q", got, grokclientver.Current())
 	}
-	if got := headers["user-agent"]; got != config.DefaultXAIFingerprintUserAgent {
-		t.Fatalf("user-agent = %q, want %q", got, config.DefaultXAIFingerprintUserAgent)
+	if got := headers["user-agent"]; got != "grok-shell/"+grokclientver.Current()+" (macos; aarch64)" {
+		t.Fatalf("user-agent = %q, want %q", got, "grok-shell/"+grokclientver.Current()+" (macos; aarch64)")
 	}
 	if got := headers["x-authenticateresponse"]; got != "authenticate-response" {
 		t.Fatalf("x-authenticateresponse = %q, want authenticate-response", got)

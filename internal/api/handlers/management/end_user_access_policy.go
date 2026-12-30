@@ -50,9 +50,16 @@ func accessPolicyCapabilities() gin.H {
 		// 账号、模板与 Key 的 pricing（计费倍率）；模板的 quota-limits.cost.lifetime
 		// 是给每个账号的总额度，与账号自己的相加。
 		"billing-rates": true,
+		// 倍率可以写系列（series:claude）和能力标签（tag:image），可以分时段。时段按服务器
+		// 的钟点算，它和 UTC 差几分钟见 rate-utc-offset-minutes。
+		"rate-schedules":          true,
+		"rate-utc-offset-minutes": int(usage.BillingUTCOffset().Minutes()),
 		// PUT /end-users/:id/portal-access 与 /api-key-entries/:id/portal-access：
 		// 单个账号、单把 Key 各自的门户开关。
 		"portal-subjects": true,
+		// GET、POST /end-users/:id/quota-grants 与 /api-key-entries/:id/quota-grants：还剩多少、再加多少
+		// 总额度；账号的 bonus-quota 是加过的次数与 Token，绑着模板时可以单独改。
+		"quota-grants": true,
 	}
 }
 

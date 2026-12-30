@@ -35,22 +35,35 @@ func newPortalDisplay(settings portalaccess.Settings, scope portalaccess.Scope) 
 	}
 }
 
-// publicSubjectDisplay is the display of a public lookup. A key nobody has gets
-// empty figures whatever this says, so it is not worth a read.
+// publicSubjectDisplay is the display of a public lookup.
 func (h *Handler) publicSubjectDisplay(c *gin.Context, subject publicUsageSubject) (portalDisplay, error) {
+	display, _, err := h.publicSubjectShown(c, subject)
+	return display, err
+}
+
+// publicSubjectShown is that and, for the holder of a key, every feature the
+// lookup has. A key nobody has gets empty figures whatever this says, so it is
+// not worth a read.
+func (h *Handler) publicSubjectShown(c *gin.Context, subject publicUsageSubject) (portalDisplay, map[portalaccess.Feature]bool, error) {
 	if !subject.known() {
-		return portalDisplay{TodayUsage: true, RequestsLeft: true, Balance: true, RequestCosts: true}, nil
+		return portalDisplay{TodayUsage: true, RequestsLeft: true, Balance: true, RequestCosts: true}, nil, nil
 	}
 	settings, scope, err := h.publicSubjectAccess(c, subject)
 	if errors.Is(err, enduser.ErrNotFound) {
-		// The key's account is gone, and with it what its profile withheld. The
-		// requests are still the holder's to see.
-		return portalDisplay{}, nil
+		// The account is gone, and with it what its profile withheld.
+		return portalDisplay{}, nil, nil
 	}
 	if err != nil {
-		return portalDisplay{}, err
+		return portalDisplay{}, nil, err
 	}
-	return newPortalDisplay(settings, scope), nil
+	var features map[portalaccess.Feature]bool
+	if scope.ByKey {
+		features = make(map[portalaccess.Feature]bool)
+		for _, feature := range portalaccess.KeyFeatures() {
+			features[feature] = settings.Allowed(scope, feature)
+		}
+	}
+	return newPortalDisplay(settings, scope), features, nil
 }
 
 // accountPortalDisplay is the display of a portal account.

@@ -15,6 +15,7 @@ func portalUserView(user enduser.User, display portalDisplay) enduser.User {
 	user.SpendingLimit += user.ProfileSpendingLimit
 	user.QuotaLimits.Cost.Lifetime = user.SpendingLimit
 	user.ProfileSpendingLimit = 0
+	user.Bonus = quota.Bonus{}
 	user.Pricing, user.ProfilePricing = quota.Pricing{}, quota.Pricing{}
 	user.RealSpending = nil
 	return display.user(user)

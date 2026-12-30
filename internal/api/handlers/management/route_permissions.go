@@ -366,8 +366,9 @@ func permissionForManagementRequest(method, path string) string {
 	// permission: it makes the server call out to an address the caller chose.
 	case relative == "/alerts" || strings.HasPrefix(relative, "/alerts/"),
 		// What the tenant's portal users are shown, and which of them get what.
-		relative == "/service-status", relative == "/quota-resets", relative == "/portal-access",
-		relative == "/announcements" || strings.HasPrefix(relative, "/announcements/"):
+		relative == "/service-status", relative == "/quota-resets", relative == "/portal-access", relative == "/portal-appearance",
+		relative == "/announcements" || strings.HasPrefix(relative, "/announcements/"),
+		relative == "/tutorials" || strings.HasPrefix(relative, "/tutorials/"):
 		if write {
 			return "tenant_settings.write"
 		}

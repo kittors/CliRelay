@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	sdkrequestctx "github.com/router-for-me/CLIProxyAPI/v6/sdk/requestctx"
 	"github.com/tidwall/gjson"
 )
 
@@ -206,4 +207,13 @@ func markAPIResponseTimestamp(c *gin.Context) {
 		return
 	}
 	c.Set("API_RESPONSE_TIMESTAMP", time.Now())
+}
+
+// markFirstResponse records when the turn's first event goes to the client. A
+// socket bypasses the response writer that records it for HTTP, and all turns
+// share one gin context, so every turn starts by clearing it.
+func markFirstResponse(c *gin.Context, at time.Time) {
+	if c != nil {
+		c.Set(sdkrequestctx.GinKeyFirstResponseAt, at)
+	}
 }

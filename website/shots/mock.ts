@@ -61,7 +61,7 @@ export async function install(page: Page, mode: Mode, lang: Lang, options: Recor
       if (mode === "key") {
         localStorage.setItem(
           "apiKeyUsage.lastApiKey.v1",
-          JSON.stringify({ apiKey: "sk-sample", name: "MacBook" }),
+          JSON.stringify({ apiKey: `sk-9fK2${"X".repeat(16)}a81f`, name: "MacBook" }),
         );
       }
       localStorage.setItem("cli-proxy-language", JSON.stringify(lang));
@@ -79,7 +79,10 @@ export async function install(page: Page, mode: Mode, lang: Lang, options: Recor
   );
 
   if (mode === "portal" || mode === "key" || options.portal) {
-    const extra = mode === "key" ? undefined : portalExtra({ all: true, expiry: 12, ...options });
+    const portal = portalExtra({ all: true, expiry: 12, ...options });
+    // 只拿着一把 Key 的人：没有账号的那些接口，模型照样能查。
+    const extra: typeof portal =
+      mode === "key" ? (path, ...rest) => (path === "/v1/models" || path.endsWith("/public/tutorials") ? portal(path, ...rest) : undefined) : portal;
     await installPortal(page, { ...options, extra, localize: t });
     return;
   }

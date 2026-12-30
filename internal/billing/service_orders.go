@@ -463,33 +463,30 @@ func (s *Service) lookupTargetMeta(ctx context.Context, tenantID string, kind Ta
 	switch kind {
 	case TargetKindEndUser:
 		var username, displayName, status string
-		var spend float64
 		if err := db.QueryRowContext(ctx, `
-			SELECT username, display_name, status, COALESCE(spending_limit, 0)
+			SELECT username, display_name, status
 			  FROM end_users
 			 WHERE tenant_id = ? AND id = ?
-		`, tenantID, targetID).Scan(&username, &displayName, &status, &spend); err == nil {
+		`, tenantID, targetID).Scan(&username, &displayName, &status); err == nil {
 			meta.EndUserID = targetID
 			meta.Label = strings.TrimSpace(displayName)
 			if meta.Label == "" {
 				meta.Label = strings.TrimSpace(username)
 			}
 			meta.Subtitle = strings.TrimSpace(username)
-			profileTotal, _ := profileSpendingLimitTx(ctx, db, tenantID, targetID)
-			meta.LifetimeLimitUSD = spend + profileTotal
+			meta.LifetimeLimitUSD = lifetimeCostLimit(ctx, db, accountLifetimeSQL, tenantID, targetID)
 			meta.Active = strings.TrimSpace(status) == "active"
 		}
 	case TargetKindAPIKey:
 		var keySecret, name string
 		var disabled int
 		var endUserID sql.NullString
-		var spend float64
 		var policyJSON string
 		if err := db.QueryRowContext(ctx, `
-			SELECT key, name, disabled, end_user_id, COALESCE(spending_limit, 0), COALESCE(access_policy, '{}')
+			SELECT key, name, disabled, end_user_id, COALESCE(access_policy, '{}')
 			  FROM api_keys
 			 WHERE tenant_id = ? AND id = ?
-		`, tenantID, targetID).Scan(&keySecret, &name, &disabled, &endUserID, &spend, &policyJSON); err == nil {
+		`, tenantID, targetID).Scan(&keySecret, &name, &disabled, &endUserID, &policyJSON); err == nil {
 			meta.Label = strings.TrimSpace(name)
 			if meta.Label == "" {
 				meta.Label = maskKeyForDisplay(keySecret)
@@ -502,18 +499,14 @@ func (s *Service) lookupTargetMeta(ctx context.Context, tenantID string, kind Ta
 				policy, _ := quota.DecodeAccessPolicy(policyJSON)
 				meta.LifetimeLimitUSD = policy.Limits.Cost.Lifetime
 				if meta.LifetimeLimitUSD == 0 {
-					var acctSpend float64
-					if err := db.QueryRowContext(ctx, `SELECT COALESCE(spending_limit, 0) FROM end_users WHERE tenant_id = ? AND id = ?`, tenantID, meta.EndUserID).Scan(&acctSpend); err == nil {
-						profileTotal, _ := profileSpendingLimitTx(ctx, db, tenantID, meta.EndUserID)
-						meta.LifetimeLimitUSD = acctSpend + profileTotal
-					}
+					meta.LifetimeLimitUSD = lifetimeCostLimit(ctx, db, accountLifetimeSQL, tenantID, meta.EndUserID)
 				}
 				var ownerName string
 				if err := db.QueryRowContext(ctx, `SELECT display_name FROM end_users WHERE tenant_id = ? AND id = ?`, tenantID, meta.EndUserID).Scan(&ownerName); err == nil {
 					meta.Subtitle = strings.TrimSpace(ownerName)
 				}
 			} else {
-				meta.LifetimeLimitUSD = spend
+				meta.LifetimeLimitUSD = lifetimeCostLimit(ctx, db, keyLifetimeSQL, tenantID, targetID)
 			}
 			meta.Active = disabled == 0 && !strings.HasPrefix(keySecret, "sk-deleted-")
 		}

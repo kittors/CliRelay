@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	xaiauth "github.com/router-for-me/CLIProxyAPI/v6/internal/auth/xai"
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/grokclientver"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/util"
 	cliproxyauth "github.com/router-for-me/CLIProxyAPI/v6/sdk/cliproxy/auth"
 	sdkmodelcatalog "github.com/router-for-me/CLIProxyAPI/v6/sdk/modelcatalog"
@@ -161,8 +161,8 @@ func TestFetchXAIModelsUsesCLIChatProxyWhenUsingAPIFalse(t *testing.T) {
 	if got := rt.req.Header.Get(xaiTokenAuthHeader); got != xaiTokenAuthValue {
 		t.Fatalf("%s = %q, want %q", xaiTokenAuthHeader, got, xaiTokenAuthValue)
 	}
-	if got := rt.req.Header.Get("X-Grok-Client-Version"); got != config.DefaultXAIFingerprintClientVersion {
-		t.Fatalf("X-Grok-Client-Version = %q, want %q", got, config.DefaultXAIFingerprintClientVersion)
+	if got := rt.req.Header.Get("X-Grok-Client-Version"); got != grokclientver.Current() {
+		t.Fatalf("X-Grok-Client-Version = %q, want %q", got, grokclientver.Current())
 	}
 	if len(models) == 0 || models[0].ID != "grok-4.5" {
 		t.Fatalf("models = %+v, want grok-4.5", models)
