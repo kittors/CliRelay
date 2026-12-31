@@ -80,10 +80,16 @@ All keys share the quota of your account. Under Edit you can give one key a smal
 
 ### A rate for a key
 
-When somebody else uses one of your keys, you can decide what it is billed. Under Edit, open Billing rate:
+When somebody else uses one of your keys, you can decide what it is billed. Press Edit on the key and open Billing rate on the left:
 
-- **Same as the account**: nothing to do. The key is billed like your account.
-- **Its own**: counted from the list price. A request that costs $1 counts $0.8 at 0.8 and $1.2 at 1.2, whatever the rate of your account is. Some models or some hours can have another one.
+<Shot name="portal-key-rate" alt="The billing rate of one key">
+
+1. **Same as the account**: nothing to do. The key is billed like your account.
+2. **A rate of its own**: counted from the list price, whatever the rate of your account is.
+3. **The rate**: 0.8 is 20% off, 1.2 is 20% more. Below it, some models can have another one; By time, next to it, makes nights cheaper than days.
+4. **An example**: what the key records for a request that costs $1.
+
+</Shot>
 
 The rate decides two things: the amounts that whoever holds the key sees, and how fast the key's own limits are used up. Your account keeps paying at the rate your administrator gave you. When the two differ, the key also says what your account was charged.
 
@@ -95,9 +101,9 @@ When several keys need the same limits and rate, save them as a template. Change
 
 <Shot name="portal-key-templates" alt="Key templates below the keys">
 
-1. **New template**: give it a name and fill in the limits.
+1. **New template**: give it a name and fill in the limits, and a rate if you want one.
 2. **A template**: the keys that use it are listed below.
-3. **A key on a template**: the card says so. Choose the template under Limits when you create or edit a key.
+3. **A key on a template**: the card says so. Choose the template under Settings when you create or edit a key.
 
 </Shot>
 

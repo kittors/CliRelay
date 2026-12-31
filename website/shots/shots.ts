@@ -192,6 +192,27 @@ export const SHOTS: Record<string, Shot> = {
       [page.getByRole("navigation", { name: say("步骤", "Steps") }).getByRole("list"), "tl"],
     ],
   },
+  "portal-key-rate": {
+    path: "/portal",
+    mode: "portal",
+    size: [1080, 860],
+    prepare: async (page, say) => {
+      await portalTab(page, "keys");
+      await page.getByRole("listitem").filter({ hasText: "MacBook" }).getByRole("button", { name: say(/^编辑/, /^Edit/) }).click();
+      await pause(page);
+      await dialog(page).getByRole("tab", { name: say(/^计费倍率/, /^Billing rate/) }).click();
+      await dialog(page).getByRole("radio", { name: say(/^单独定/, /^A rate of its own/) }).click();
+      await field(page, say("所有模型的倍率", "Rate for all models")).fill("0.8");
+      await pause(page, 600);
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("radio", { name: say(/^跟账号一样/, /^Same as the account/) }), "tl"],
+      [dialog(page).getByRole("radio", { name: say(/^单独定/, /^A rate of its own/) }), "tr"],
+      [field(page, say("所有模型的倍率", "Rate for all models")), "b"],
+      [dialog(page).getByText(say("这把 Key 记", "This key records")).first(), "b"],
+    ],
+  },
   "portal-key-templates": {
     path: "/portal",
     mode: "portal",
