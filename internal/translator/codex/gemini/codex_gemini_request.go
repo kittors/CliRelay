@@ -169,7 +169,7 @@ func ConvertGeminiRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 					continue
 				}
 
-				// inline data (image / PDF)
+				// inline data (image / PDF / audio)
 				inlineData := p.Get("inlineData")
 				if !inlineData.Exists() {
 					inlineData = p.Get("inline_data")
@@ -183,6 +183,10 @@ func ConvertGeminiRequestToCodex(modelName string, inputRawJSON []byte, _ bool) 
 							part := `{"type":"input_file","file_data":""}`
 							part, _ = sjson.Set(part, "file_data", translatorcommon.FormatDataURL(mimeType, data))
 							appendMsgPart(part)
+						} else if strings.HasPrefix(baseMime, "audio/") {
+							if part, ok := translatorcommon.InlineAudio(baseMime, data).CodexInputAudioPart(); ok {
+								appendMsgPart(part)
+							}
 						} else if baseMime == "" || strings.HasPrefix(baseMime, "image/") {
 							if mimeType == "" {
 								mimeType = "application/octet-stream"

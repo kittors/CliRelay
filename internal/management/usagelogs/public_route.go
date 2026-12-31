@@ -216,7 +216,7 @@ func classifyPublicRouteReason(step routetrace.Step) string {
 		return "quota"
 	case "unauthorized", "token_refreshing", "reauth_required":
 		return "auth"
-	case routetrace.CauseRequestInvalid, "model_unavailable", "not_found":
+	case routetrace.CauseRequestInvalid, routetrace.CauseContentUnsupported, "model_unavailable", "not_found":
 		return "invalid_request"
 	case routetrace.CauseContentPolicy, routetrace.CauseUpstreamContentRefusal, "safety_block":
 		return "content_policy"

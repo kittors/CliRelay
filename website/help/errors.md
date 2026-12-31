@@ -55,6 +55,7 @@
 | 403 | `model_not_allowed_by_channel_group` | 渠道分组不提供这个模型 |
 | 403 | `provider_access_frozen` | 对这一家上游的使用被冻结 |
 | 404 | `model_not_found` | 这个模型被管理员停用了 |
+| 400 | `unsupported_content` | 请求里带了这个模型收不了的内容，比如把录音发给只看文字和图片的模型。请求没有发往上游，换个能收的模型，或去掉它再试 |
 
 ## 上游没有能用的账号
 

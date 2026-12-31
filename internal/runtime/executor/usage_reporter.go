@@ -314,6 +314,7 @@ func (r *usageReporter) trackFailure(ctx context.Context, errPtr *error) {
 		if shouldSuppressUsageFailure(*errPtr, "") {
 			return
 		}
+		r.detachAccountIfGatewayRefused(*errPtr)
 		r.contentMu.Lock()
 		if r.outputContent == "" && r.outputBuilder.Len() == 0 && r.outputFile == nil {
 			output := structuredUpstreamErrorJSON(*errPtr)
@@ -339,6 +340,10 @@ type upstreamBodyError interface {
 }
 
 func structuredUpstreamErrorJSON(err error) string {
+	if isGatewayRefusal(err) {
+		// The gateway wrote this body itself; no upstream had a say in it.
+		return err.Error()
+	}
 	msg := ""
 	if err != nil {
 		msg = strings.TrimSpace(err.Error())
