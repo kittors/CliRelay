@@ -118,6 +118,10 @@ func laterRuntimeMigrations() []Migration {
 		// Tutorials a tenant writes for its users, and their pictures. See
 		// tutorial_migrations.go.
 		{Version: "202612300006_tutorials", SQL: tutorialsSQL},
+		// The rates portal users set for their own keys, and what requests were
+		// billed at them. See owner_rate_migrations.go.
+		{Version: "202612310001_owner_rates", SQL: ownerRatesSQL},
+		{Version: "202612310002_owner_billed_usage", SQL: ownerBilledUsageSQL},
 	}
 }
 

@@ -628,6 +628,7 @@ func (h *Handler) PostPortalAPIKey(c *gin.Context) {
 		writeAPIKeyCacheRefreshError(c, err)
 		return
 	}
+	result.APIKey = portalKeyView(result.APIKey, portalDisplay{})
 	c.JSON(http.StatusCreated, result)
 }
 

@@ -106,8 +106,8 @@ func insertRequestLogRowTx(tx usageMetadataWriteTx, plan requestLogWritePlan) er
 	insertSQL := `INSERT INTO request_logs
 		(tenant_id, timestamp, api_key, api_key_id, auth_subject_id, api_key_name, model, thinking_level, upstream_model, upstream_response_model, vision_fallback_model, source, channel_name, auth_index,
 		 failed, streaming, latency_ms, first_token_ms, input_tokens, output_tokens, reasoning_tokens, cached_tokens, total_tokens, cost,
-		 cache_read_tokens, cache_write_tokens, prompt_tokens, session_id, guard_kind, client_name, client_version, user_agent, cache_write_1h_tokens, billing_rate)
-	 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		 cache_read_tokens, cache_write_tokens, prompt_tokens, session_id, guard_kind, client_name, client_version, user_agent, cache_write_1h_tokens, billing_rate, owner_rate)
+	 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	insertArgs := []any{
 		plan.tenantID, entry.Timestamp.UTC().Format(time.RFC3339Nano),
 		entry.APIKey, entry.APIKeyID, entry.AuthSubjectID, entry.APIKeyName, entry.Model, entry.ThinkingLevel,
@@ -116,7 +116,7 @@ func insertRequestLogRowTx(tx usageMetadataWriteTx, plan requestLogWritePlan) er
 		entry.Tokens.InputTokens, entry.Tokens.OutputTokens, entry.Tokens.ReasoningTokens,
 		entry.Tokens.CachedTokens, entry.Tokens.TotalTokens, plan.cost,
 		cacheRead, cacheWrite, promptTokens, plan.sessionID, entry.GuardKind,
-		entry.ClientName, entry.ClientVersion, entry.UserAgent, requestLogCacheWrite1h(entry.Tokens), plan.rate,
+		entry.ClientName, entry.ClientVersion, entry.UserAgent, requestLogCacheWrite1h(entry.Tokens), plan.rates.account, plan.rates.owner,
 	}
 
 	if !plan.storeContent {
@@ -192,7 +192,7 @@ func InsertRequestLog(entry RequestLogEntry) {
 	spool := activeUsageSpool()
 	if spool == nil && getDB() == nil {
 		usageWriteLease.RUnlock()
-		settleRequestLog(entry, false, 0)
+		settleRequestLog(entry, false, 0, 0)
 		return
 	}
 	// A spooled entry is written later, if at all; the reservation of its
@@ -219,7 +219,7 @@ func InsertRequestLog(entry RequestLogEntry) {
 	switch outcome {
 	case requestLogWriteCommitted:
 		usageDBHealth.markUp()
-		settleRequestLog(entry, !entry.Failed, result.cost)
+		settleRequestLog(entry, !entry.Failed, result.cost, result.keyCost)
 		if verifyCommit {
 			if spooled {
 				notifyTokenUsage(entry, "")
@@ -230,7 +230,7 @@ func InsertRequestLog(entry RequestLogEntry) {
 	case requestLogWriteTransient:
 		if spool == nil {
 			log.Errorf("usage: insert log after retries: %v", err)
-			settleRequestLog(entry, false, 0)
+			settleRequestLog(entry, false, 0, 0)
 			return
 		}
 		if spooled {
@@ -238,15 +238,16 @@ func InsertRequestLog(entry RequestLogEntry) {
 		}
 	default:
 		log.Errorf("usage: insert log: %v", err)
-		settleRequestLog(entry, false, 0)
+		settleRequestLog(entry, false, 0, 0)
 	}
 }
 
 // RequestLogSettledFunc is told when a gateway request's log has been
 // committed, which is when the budget checks start counting it, or was dropped
 // and never will be. billed marks a committed log of a successful request;
-// cost and tokens are what it was billed.
-type RequestLogSettledFunc func(requestID string, billed bool, cost float64, tokens int64)
+// cost and tokens are what it was billed, keyCost what the key's own limits
+// count (see billed_cost.go).
+type RequestLogSettledFunc func(requestID string, billed bool, cost, keyCost float64, tokens int64)
 
 var requestLogSettled atomic.Pointer[RequestLogSettledFunc]
 
@@ -259,9 +260,9 @@ func SetRequestLogSettledHook(fn RequestLogSettledFunc) {
 	requestLogSettled.Store(&fn)
 }
 
-func settleRequestLog(entry RequestLogEntry, billed bool, cost float64) {
+func settleRequestLog(entry RequestLogEntry, billed bool, cost, keyCost float64) {
 	if fn := requestLogSettled.Load(); fn != nil && entry.RequestID != "" {
-		(*fn)(entry.RequestID, billed, cost, entry.Tokens.TotalTokens)
+		(*fn)(entry.RequestID, billed, cost, keyCost, entry.Tokens.TotalTokens)
 	}
 }
 

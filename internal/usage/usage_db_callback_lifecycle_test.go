@@ -133,7 +133,7 @@ func TestCloseDBReleasesWriteLeaseBeforePublicationHooks(t *testing.T) {
 			if kind == "settled" {
 				previous := requestLogSettled.Load()
 				t.Cleanup(func() { requestLogSettled.Store(previous) })
-				SetRequestLogSettledHook(func(id string, _ bool, _ float64, _ int64) {
+				SetRequestLogSettledHook(func(id string, _ bool, _, _ float64, _ int64) {
 					if id == requestID {
 						hook()
 					}

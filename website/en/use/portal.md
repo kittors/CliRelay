@@ -78,9 +78,20 @@ Forgot to copy a key? Nobody can show it in full again. Create a new one and del
 
 All keys share the quota of your account. Under Edit you can give one key a smaller limit, so that it cannot use up everything. If you can only rename it, your administrator sets the limits.
 
+### A rate for a key
+
+When somebody else uses one of your keys, you can decide what it is billed. Under Edit, open Billing rate:
+
+- **Same as the account**: nothing to do. The key is billed like your account.
+- **Its own**: counted from the list price. A request that costs $1 counts $0.8 at 0.8 and $1.2 at 1.2, whatever the rate of your account is. Some models or some hours can have another one.
+
+The rate decides two things: the amounts that whoever holds the key sees, and how fast the key's own limits are used up. Your account keeps paying at the rate your administrator gave you. When the two differ, the key also says what your account was charged.
+
+A change only affects later requests. If the setting is missing, your administrator sets limits and rates.
+
 ### Key templates
 
-When several keys need the same limits, save them as a template. Change the template later, and all keys on it change.
+When several keys need the same limits and rate, save them as a template. Change the template later, and all keys on it change.
 
 <Shot name="portal-key-templates" alt="Key templates below the keys">
 
@@ -90,7 +101,7 @@ When several keys need the same limits, save them as a template. Change the temp
 
 </Shot>
 
-When you delete a template, its keys keep the limits they had. If there are no Key templates on the page, your administrator has not turned them on.
+When you delete a template, its keys keep the limits and the rate they had. If there are no Key templates on the page, your administrator has not turned them on.
 
 ## Every request
 

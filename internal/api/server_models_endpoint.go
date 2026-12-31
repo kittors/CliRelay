@@ -232,7 +232,7 @@ func (s *Server) resolveScopedModels(c *gin.Context, openaiHandler *openai.OpenA
 	// Attach tenant catalog metadata so public clients (apikey-lookup plaza)
 	// can show description + pricing without management credentials.
 	enrichOpenAIModelsWithCatalog(tenantID, resp.Data)
-	applyCallerBillingRates(usage.BillingPricingForKey(c.GetString("apiKey")), tenantID, resp.Data)
+	applyCallerBillingRates(s.callerBillingPricing(c), tenantID, resp.Data)
 	enrichOpenAIModelsWithStaticCapabilities(resp.Data)
 
 	return scopedModelResolution{
@@ -335,6 +335,19 @@ func enrichOpenAIModelsWithCatalog(tenantID string, models []map[string]interfac
 			}
 		}
 	}
+}
+
+// portalTokenHeader carries the session of a portal user next to their key.
+const portalTokenHeader = "X-Portal-Token"
+
+// callerBillingPricing is what the caller is billed: by the rate of the key they
+// hold, or, for the portal user the key belongs to, by the rate of the account.
+func (s *Server) callerBillingPricing(c *gin.Context) quota.Pricing {
+	apiKey := c.GetString("apiKey")
+	if token := c.GetHeader(portalTokenHeader); token != "" && s.mgmt.PortalOwnsKey(c.Request.Context(), token, apiKey) {
+		return usage.BillingPricingForKeyOwner(apiKey)
+	}
+	return usage.BillingPricingForKey(apiKey)
 }
 
 // applyCallerBillingRates turns catalog prices into what this caller is billed.

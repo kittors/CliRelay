@@ -72,7 +72,7 @@ func TestPolicyCountCannotMissConcurrentSettlement(t *testing.T) {
 				// The database selected this pre-commit snapshot. Settlement
 				// releases the old hold before the result reaches admission.
 				oldSnapshot := quota.UsageSnapshot{}
-				quotaLedger.Settle(first.requestID, true, 1, 100)
+				quotaLedger.Settle(first.requestID, true, 1, 1, 100)
 				return oldSnapshot, nil
 			}
 			if tc.scope == "account" {
@@ -104,7 +104,7 @@ func TestPeriodCostCannotMissConcurrentSettlement(t *testing.T) {
 				}
 				read := func(string, string) (quota.PeriodSpendingUsage, error) {
 					oldSnapshot := quota.PeriodSpendingUsage{}
-					quotaLedger.Settle(first.requestID, true, 1, 100)
+					quotaLedger.Settle(first.requestID, true, 1, 1, 100)
 					return oldSnapshot, nil
 				}
 				if scope == "key" {

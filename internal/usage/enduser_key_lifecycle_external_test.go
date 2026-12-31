@@ -183,7 +183,7 @@ func TestSoftDeletedOwnedKeyKeepsAccountHistory(t *testing.T) {
 	if stats.Total != 2 || stats.TotalCost != 3 {
 		t.Fatalf("account stats after soft delete = %+v, want total=2 cost=3", stats)
 	}
-	chart, err := usage.QueryPublicChartData(second.PlaintextKey, 7)
+	chart, err := usage.QueryPublicChartDataForEndUser(tenantID, userID, 7)
 	if err != nil {
 		t.Fatalf("QueryPublicChartData: %v", err)
 	}

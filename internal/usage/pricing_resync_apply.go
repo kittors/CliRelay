@@ -40,9 +40,14 @@ type pricingResyncApplied struct {
 	endUserID string
 }
 
-// billedDelta is the correction in the amount the budgets count, which is what
-// a reset baseline holds.
-func (a pricingResyncApplied) billedDelta() float64 { return a.delta * a.row.Rate }
+// chargedDelta is the correction in the amount the budgets of an account or a key
+// count, which is what a reset baseline holds.
+func (a pricingResyncApplied) chargedDelta(subject periodSubject) float64 {
+	if subject == periodSubjectAPIKey {
+		return a.delta * a.row.Rates.key()
+	}
+	return a.delta * a.row.Rates.account
+}
 
 var pricingResyncRollupKinds = []string{rollupBucketMinute, rollupBucketQuotaMinuteUTC, rollupBucketHour, rollupBucketDay, rollupBucketLifetime}
 
@@ -195,7 +200,7 @@ func applyRollupCostDeltasTx(tx usageMetadataWriteTx, applied []pricingResyncApp
 	if loc == nil {
 		loc = time.Local
 	}
-	type delta struct{ cost, billed float64 }
+	type delta struct{ cost, billed, owner float64 }
 	deltas := map[rollupCostDeltaKey]delta{}
 	for _, item := range applied {
 		starts := rollupBucketStarts(item.row.At, loc)
@@ -215,7 +220,8 @@ func applyRollupCostDeltasTx(tx usageMetadataWriteTx, applied []pricingResyncApp
 			}
 			sum := deltas[key]
 			sum.cost += item.delta
-			sum.billed += billedDelta(item.delta, item.row.Rate)
+			sum.billed += billedDelta(item.delta, item.row.Rates.account)
+			sum.owner += ownerDelta(item.delta, item.row.Rates)
 			deltas[key] = sum
 		}
 	}
@@ -240,8 +246,8 @@ func applyRollupCostDeltasTx(tx usageMetadataWriteTx, applied []pricingResyncApp
 		if _, err := tx.Exec(`
 			INSERT INTO usage_rollup_buckets (
 				tenant_id, bucket_kind, bucket_start, api_key_id, end_user_id, auth_subject_id,
-				model, source, channel_name, cost_total, billed_delta, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				model, source, channel_name, cost_total, billed_delta, owner_delta, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT(
 				tenant_id, bucket_kind, bucket_start,
 				api_key_id, end_user_id, auth_subject_id,
@@ -249,9 +255,10 @@ func applyRollupCostDeltasTx(tx usageMetadataWriteTx, applied []pricingResyncApp
 			) DO UPDATE SET
 				cost_total = usage_rollup_buckets.cost_total + excluded.cost_total,
 				billed_delta = usage_rollup_buckets.billed_delta + excluded.billed_delta,
+				owner_delta = usage_rollup_buckets.owner_delta + excluded.owner_delta,
 				updated_at = excluded.updated_at
 		`, key.tenant, key.kind, key.start, key.apiKey, key.endUser, key.subject,
-			key.model, key.source, key.channel, deltas[key].cost, deltas[key].billed, stamp); err != nil {
+			key.model, key.source, key.channel, deltas[key].cost, deltas[key].billed, deltas[key].owner, stamp); err != nil {
 			return fmt.Errorf("usage: pricing resync rollup %s: %w", key.kind, err)
 		}
 	}
@@ -355,12 +362,12 @@ func applyResetBaselineDeltasTx(tx usageMetadataWriteTx, applied []pricingResync
 	sort.Strings(tenants)
 	for _, tenant := range tenants {
 		items := byTenant[tenant]
-		if err := applyDailyResetDeltasTx(tx, tenant, items, now, "api_key_daily_spending_resets", "api_key_id", func(item pricingResyncApplied) string {
+		if err := applyDailyResetDeltasTx(tx, tenant, items, now, "api_key_daily_spending_resets", periodSubjectAPIKey, func(item pricingResyncApplied) string {
 			return strings.TrimSpace(item.row.APIKeyID)
 		}); err != nil {
 			return err
 		}
-		if err := applyDailyResetDeltasTx(tx, tenant, items, now, "end_user_daily_spending_resets", "end_user_id", func(item pricingResyncApplied) string {
+		if err := applyDailyResetDeltasTx(tx, tenant, items, now, "end_user_daily_spending_resets", periodSubjectEndUser, func(item pricingResyncApplied) string {
 			return strings.TrimSpace(item.endUserID)
 		}); err != nil {
 			return err
@@ -403,11 +410,12 @@ func distinctSubjects(items []pricingResyncApplied, subjectOf func(pricingResync
 
 // applyDailyResetDeltasTx raises today's reset baselines by the cost of the
 // requests that were made today before the reset.
-func applyDailyResetDeltasTx(tx usageMetadataWriteTx, tenant string, items []pricingResyncApplied, now time.Time, table, column string, subjectOf func(pricingResyncApplied) string) error {
+func applyDailyResetDeltasTx(tx usageMetadataWriteTx, tenant string, items []pricingResyncApplied, now time.Time, table string, subject periodSubject, subjectOf func(pricingResyncApplied) string) error {
 	ids, args := distinctSubjects(items, subjectOf)
 	if len(ids) == 0 {
 		return nil
 	}
+	column := string(subject)
 	loc := tx.usageMetadata().loc
 	today := localDayKeyAtLocation(now, loc)
 	query := `SELECT CAST(` + column + ` AS TEXT), day_key, reset_at FROM ` + table + `
@@ -442,7 +450,7 @@ func applyDailyResetDeltasTx(tx usageMetadataWriteTx, tenant string, items []pri
 		if !ok || localDayKeyAtLocation(item.row.At, loc) != r.dayKey || !item.row.At.Before(r.at) {
 			continue
 		}
-		deltas[id] += item.billedDelta()
+		deltas[id] += item.chargedDelta(subject)
 	}
 	for _, id := range ids {
 		delta, ok := deltas[id]
@@ -520,8 +528,9 @@ func applyPeriodResetDeltasTx(tx usageMetadataWriteTx, tenant string, items []pr
 			if subjectOf(item) != r.subjectID || !item.row.At.Before(r.at) || !rowInResetWindow(r.period, item.row.At, r.windowKey, loc) {
 				continue
 			}
-			costDelta += item.billedDelta()
-			modelDeltas[strings.TrimSpace(item.row.Model)] += item.billedDelta()
+			charged := item.chargedDelta(subject)
+			costDelta += charged
+			modelDeltas[strings.TrimSpace(item.row.Model)] += charged
 		}
 		if costDelta == 0 {
 			continue

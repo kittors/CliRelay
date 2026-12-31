@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS usage_rollup_buckets (
   total_tokens            INTEGER NOT NULL DEFAULT 0,
   cost_total              REAL NOT NULL DEFAULT 0,
   billed_delta            REAL NOT NULL DEFAULT 0,
+  owner_delta             REAL NOT NULL DEFAULT 0,
   latency_sum_ms          INTEGER NOT NULL DEFAULT 0,
   latency_count           INTEGER NOT NULL DEFAULT 0,
   first_token_sum_ms      INTEGER NOT NULL DEFAULT 0,
@@ -112,14 +113,17 @@ type rollupEvent struct {
 	// Rate is what the request was billed at; nil means 1. Cost stays the real
 	// cost, see billed_cost.go.
 	Rate *float64
-	At   time.Time
+	// OwnerRate is the key's own rate, nil when it has none.
+	OwnerRate *float64
+	At        time.Time
 }
 
-func (ev rollupEvent) billingRate() float64 {
-	if ev.Rate == nil {
-		return 1
+func (ev rollupEvent) billingRates() billingRates {
+	rates := billingRates{account: 1, owner: ev.OwnerRate}
+	if ev.Rate != nil {
+		rates.account = *ev.Rate
 	}
-	return *ev.Rate
+	return rates
 }
 
 func ensureUsageRollupTables(db *sql.DB) error {
@@ -296,7 +300,7 @@ func runUsageRollupBackfillAtInitDBLeased(db *sql.DB, loc *time.Location, finalM
 		       COALESCE(model,''), COALESCE(source,''), COALESCE(channel_name,''),
 		       failed, streaming, latency_ms, first_token_ms,
 		       input_tokens, output_tokens, reasoning_tokens, cached_tokens, total_tokens,
-		       cost, billing_rate, timestamp, COALESCE(api_key,''),
+		       cost, billing_rate, owner_rate, timestamp, COALESCE(api_key,''),
 		       cache_read_tokens, cache_write_tokens, prompt_tokens
 		FROM request_logs
 		ORDER BY timestamp ASC, id ASC
@@ -312,13 +316,14 @@ func runUsageRollupBackfillAtInitDBLeased(db *sql.DB, loc *time.Location, finalM
 			latencyMs, firstTokenMs                                               int64
 			inTok, outTok, reasonTok, cachedTok, totalTok                         int64
 			cost, rate                                                            float64
+			ownerRate                                                             *float64
 			cacheRead, cacheWrite, promptTok                                      sql.NullInt64
 		)
 		if err = rows.Scan(
 			&tenantID, &apiKeyID, &authSubjectID, &model, &source, &channel,
 			&failed, &streaming, &latencyMs, &firstTokenMs,
 			&inTok, &outTok, &reasonTok, &cachedTok, &totalTok,
-			&cost, &rate, &ts, &apiKey,
+			&cost, &rate, &ownerRate, &ts, &apiKey,
 			&cacheRead, &cacheWrite, &promptTok,
 		); err != nil {
 			_ = rows.Close()
@@ -356,10 +361,11 @@ func runUsageRollupBackfillAtInitDBLeased(db *sql.DB, loc *time.Location, finalM
 				InputTokens: inTok, OutputTokens: outTok, ReasoningTokens: reasonTok,
 				CachedTokens: cachedTok, TotalTokens: totalTok,
 			},
-			Cache: cacheTotalsFromStoredRow(cacheRead, cacheWrite, promptTok),
-			Cost:  cost,
-			Rate:  &rate,
-			At:    at,
+			Cache:     cacheTotalsFromStoredRow(cacheRead, cacheWrite, promptTok),
+			Cost:      cost,
+			Rate:      &rate,
+			OwnerRate: ownerRate,
+			At:        at,
 		}})
 	}
 	if err = rows.Err(); err != nil {
@@ -465,6 +471,7 @@ func projectUsageRollupTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 		loc = time.Local
 	}
 	starts := rollupBucketStarts(ev.At, loc)
+	rates := ev.billingRates()
 
 	const upsertSQL = `
 		INSERT INTO usage_rollup_buckets (
@@ -473,7 +480,7 @@ func projectUsageRollupTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 			model, source, channel_name,
 			request_count, success_count, failure_count, streaming_count,
 			input_tokens, output_tokens, reasoning_tokens, cached_tokens,
-			effective_input_tokens, total_tokens, cost_total, billed_delta,
+			effective_input_tokens, total_tokens, cost_total, billed_delta, owner_delta,
 			latency_sum_ms, latency_count, first_token_sum_ms, first_token_count,
 			cache_read_tokens, cache_write_tokens, cache_known_prompt_tokens,
 			generation_count, generation_output_tokens, generation_sum_ms, generation_speed_sum,
@@ -484,7 +491,7 @@ func projectUsageRollupTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 			?, ?, ?,
 			1, ?, ?, ?,
 			?, ?, ?, ?,
-			?, ?, ?, ?,
+			?, ?, ?, ?, ?,
 			?, ?, ?, ?,
 			?, ?, ?,
 			?, ?, ?, ?,
@@ -507,6 +514,7 @@ func projectUsageRollupTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 			total_tokens = usage_rollup_buckets.total_tokens + excluded.total_tokens,
 			cost_total = usage_rollup_buckets.cost_total + excluded.cost_total,
 			billed_delta = usage_rollup_buckets.billed_delta + excluded.billed_delta,
+			owner_delta = usage_rollup_buckets.owner_delta + excluded.owner_delta,
 			latency_sum_ms = usage_rollup_buckets.latency_sum_ms + excluded.latency_sum_ms,
 			latency_count = usage_rollup_buckets.latency_count + excluded.latency_count,
 			first_token_sum_ms = usage_rollup_buckets.first_token_sum_ms + excluded.first_token_sum_ms,
@@ -530,7 +538,7 @@ func projectUsageRollupTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 			ev.Model, ev.Source, ev.ChannelName,
 			successInc, failureInc, streamingInc,
 			ev.Tokens.InputTokens, ev.Tokens.OutputTokens, ev.Tokens.ReasoningTokens, ev.Tokens.CachedTokens,
-			effectiveInput, ev.Tokens.TotalTokens, ev.Cost, billedDelta(ev.Cost, ev.billingRate()),
+			effectiveInput, ev.Tokens.TotalTokens, ev.Cost, billedDelta(ev.Cost, rates.account), ownerDelta(ev.Cost, rates),
 			ev.LatencyMs, latencyCount, ev.FirstTokenMs, firstTokenCount,
 			ev.Cache.ReadTokens, ev.Cache.WriteTokens, ev.Cache.KnownPromptTokens,
 			generation.Count, generation.OutputTokens, generation.SumMs, generation.SpeedSum,
@@ -580,16 +588,20 @@ func projectLogWriteTx(tx usageMetadataWriteTx, ev rollupEvent) error {
 
 // touchFiveHourWindowAnchorsTx 为本次消费涉及的 Key 与账号各自开窗。只有真正
 // 扣到额度的请求才开窗：5h 是美元额度，让零成本或倍率为 0 的请求提前开窗会白白吃掉窗口。
+// 两边的倍率可以不同，所以各看各的。
 func touchFiveHourWindowAnchorsTx(tx usageWriteTx, ev rollupEvent) error {
-	if ev.Cost*ev.billingRate() <= 0 {
-		return nil
-	}
+	rates := ev.billingRates()
 	at := ev.At
 	if at.IsZero() {
 		at = time.Now()
 	}
-	if err := touchFiveHourWindowAnchorTx(tx, ev.TenantID, periodResetSubjectAPIKey, ev.APIKeyID, at); err != nil {
-		return err
+	if ev.Cost*rates.key() > 0 {
+		if err := touchFiveHourWindowAnchorTx(tx, ev.TenantID, periodResetSubjectAPIKey, ev.APIKeyID, at); err != nil {
+			return err
+		}
+	}
+	if ev.Cost*rates.account <= 0 {
+		return nil
 	}
 	return touchFiveHourWindowAnchorTx(tx, ev.TenantID, periodResetSubjectEndUser, ev.EndUserID, at)
 }

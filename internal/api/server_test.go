@@ -1104,6 +1104,9 @@ func TestCORSPreflightAdvertisesEveryAcceptedAuthHeader(t *testing.T) {
 			t.Errorf("auth header %q is accepted by the server but not advertised to browsers", header)
 		}
 	}
+	if !allowed[strings.ToLower(portalTokenHeader)] {
+		t.Errorf("the portal sends %s next to a key, and it is not advertised", portalTokenHeader)
+	}
 	// Mandatory / near-universal on the Anthropic wire format and the official SDKs.
 	for _, header := range []string{"anthropic-version", "anthropic-beta", "content-type"} {
 		if !allowed[header] {

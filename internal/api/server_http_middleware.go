@@ -24,7 +24,7 @@ import (
 // feature opt-ins; x-stainless-* is emitted automatically by the official OpenAI and
 // Anthropic SDKs, so browser callers cannot drop it.
 const corsAllowHeaders = "Authorization, Content-Type, Accept, Origin, " +
-	"X-Api-Key, X-Goog-Api-Key, " +
+	"X-Api-Key, X-Goog-Api-Key, X-Portal-Token, " +
 	"anthropic-version, anthropic-beta, " +
 	"x-stainless-arch, x-stainless-lang, x-stainless-os, x-stainless-package-version, " +
 	"x-stainless-retry-count, x-stainless-runtime, x-stainless-runtime-version, x-stainless-timeout"

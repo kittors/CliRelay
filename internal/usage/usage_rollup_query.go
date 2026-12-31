@@ -96,7 +96,7 @@ func queryRollupAgg(filter rollupFilter) (rollupAgg, error) {
 			COALESCE(SUM(reasoning_tokens), 0),
 			COALESCE(SUM(cached_tokens), 0),
 			COALESCE(SUM(total_tokens), 0),
-			COALESCE(SUM(` + rollupCostExpr(filter.Billed) + `), 0),
+			COALESCE(SUM(` + filter.costExpr() + `), 0),
 			COALESCE(SUM(latency_sum_ms), 0),
 			COALESCE(SUM(latency_count), 0),` + rollupCacheSumsSQL + `
 		FROM usage_rollup_buckets
@@ -311,9 +311,13 @@ func sumRollupCostForDay(tenantID, kind, dayKey, apiKeyID, endUserID, authSubjec
 	if db == nil {
 		return 0, nil
 	}
+	amount := rollupBilledCostSQL
+	if apiKeyID != "" {
+		amount = rollupKeyCostSQL
+	}
 	var b strings.Builder
 	args := []any{normalizeTenantID(tenantID), kind, dayKey}
-	b.WriteString(`SELECT COALESCE(SUM(` + rollupBilledCostSQL + `), 0) FROM usage_rollup_buckets
+	b.WriteString(`SELECT COALESCE(SUM(` + amount + `), 0) FROM usage_rollup_buckets
 		WHERE tenant_id = ? AND bucket_kind = ? AND bucket_start = ?`)
 	if apiKeyID != "" {
 		b.WriteString(` AND api_key_id = ?`)
@@ -429,7 +433,7 @@ func queryRollupDailySeries(filter rollupFilter) ([]rollupDayPoint, error) {
 			COALESCE(SUM(input_tokens), 0),
 			COALESCE(SUM(output_tokens), 0),
 			COALESCE(SUM(total_tokens), 0),
-			COALESCE(SUM(` + rollupCostExpr(filter.Billed) + `), 0),
+			COALESCE(SUM(` + filter.costExpr() + `), 0),
 			COALESCE(SUM(cached_tokens), 0),` + rollupCacheSumsSQL + `
 		FROM usage_rollup_buckets
 		WHERE tenant_id = ? AND bucket_kind = ?
@@ -486,7 +490,7 @@ func queryRollupModelDistribution(filter rollupFilter) ([]ModelDistributionPoint
 		SELECT model,
 			COALESCE(SUM(request_count), 0),
 			COALESCE(SUM(total_tokens), 0),
-			COALESCE(SUM(` + rollupCostExpr(filter.Billed) + `), 0)
+			COALESCE(SUM(` + filter.costExpr() + `), 0)
 		FROM usage_rollup_buckets
 		WHERE tenant_id = ? AND bucket_kind = ? AND model != ''
 	`)

@@ -82,6 +82,8 @@ For one key: press the key icon in the user's row under Portal Users, Manage API
 
 </Shot>
 
+Portal users can also set a rate on a key of their own, for example one they hand to somebody else. It counts from the list price as well and does not multiply with the three above. It only decides how fast that key's own limits are used up and what its holder sees; the user is still charged by the three places above. To keep it from them, turn off Set limits on their keys in [Portal settings](/en/admin/portal-settings).
+
 | Who is looking | What they see |
 | --- | --- |
 | You: dashboard, monitoring, request logs, spending and totals of AI accounts | the **real cost**, whatever the rate |

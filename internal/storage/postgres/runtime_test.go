@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 67 {
-		t.Fatalf("RuntimeMigrations len = %d, want 67", len(migrations))
+	if len(migrations) != 69 {
+		t.Fatalf("RuntimeMigrations len = %d, want 69", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -289,6 +289,19 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	if got := migrations[66]; got.Version != "202612300006_tutorials" ||
 		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS tutorials") || !strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS tutorial_images") {
 		t.Fatalf("migration 67 = %+v, want the tutorials", got.Version)
+	}
+	// Rates of portal users for their own keys. A missing owner_rate reads as the
+	// account's rate, so rows of the previous build need nothing.
+	if got := migrations[67]; got.Version != "202612310001_owner_rates" ||
+		!strings.Contains(got.SQL, "CREATE TABLE IF NOT EXISTS portal_key_rates") ||
+		!strings.Contains(got.SQL, "portal_key_templates ADD COLUMN IF NOT EXISTS pricing TEXT NOT NULL DEFAULT '{}'") {
+		t.Fatalf("owner rates migration = %q: %q", got.Version, got.SQL)
+	}
+	if got := migrations[68]; got.Version != "202612310002_owner_billed_usage" ||
+		!strings.Contains(got.SQL, "request_logs ADD COLUMN IF NOT EXISTS owner_rate DOUBLE PRECISION;") ||
+		!strings.Contains(got.SQL, "usage_rollup_buckets ADD COLUMN IF NOT EXISTS owner_delta DOUBLE PRECISION NOT NULL DEFAULT 0") ||
+		strings.Contains(got.SQL, "UPDATE") {
+		t.Fatalf("owner billed usage migration = %q: %q", got.Version, got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

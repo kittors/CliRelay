@@ -24,7 +24,7 @@ type settledCall struct {
 func captureSettled(t *testing.T) *[]settledCall {
 	t.Helper()
 	calls := &[]settledCall{}
-	SetRequestLogSettledHook(func(requestID string, billed bool, cost float64, tokens int64) {
+	SetRequestLogSettledHook(func(requestID string, billed bool, cost, _ float64, tokens int64) {
 		*calls = append(*calls, settledCall{requestID, billed, cost, tokens})
 	})
 	t.Cleanup(func() { SetRequestLogSettledHook(nil) })
