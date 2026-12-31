@@ -12,7 +12,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quota"
 )
 
-// 门户用户给自己的 Key 建的权限模板：一套子额度与按模型规则，几把 Key 共用。它和管理员的
+// 门户用户给自己的 Key 建的权限模板：一套子额度、按模型规则与倍率，几把 Key 共用。它和管理员的
 // 权限模板（api_key_permission_profiles）是两回事：那个决定账号能用多少，这个只在账号的
 // 额度之内分给各把 Key。
 //
@@ -31,6 +31,8 @@ type KeyTemplate struct {
 	Name        string            `json:"name"`
 	QuotaLimits quota.Matrix      `json:"quota-limits"`
 	ModelRules  []quota.ModelRule `json:"model-rules"`
+	// Pricing 是跟着它的 Key 的倍率（owner_rate.go），没有就是跟账号一样。
+	Pricing quota.Pricing `json:"pricing,omitzero"`
 	// KeyIDs 是跟着它的 Key。
 	KeyIDs    []string `json:"key_ids"`
 	Version   int64    `json:"version"`
@@ -43,18 +45,21 @@ type KeyTemplateInput struct {
 	Name        string
 	QuotaLimits *quota.MatrixPatch
 	ModelRules  []quota.ModelRule
+	// Pricing 为 nil 时保持原来的：不认识倍率的旧面板不会把它清掉。
+	Pricing *quota.Pricing
 }
 
-const keyTemplateColumns = `id, name, policy, version, created_at, updated_at`
+const keyTemplateColumns = `id, name, policy, pricing, version, created_at, updated_at`
 
 func scanKeyTemplate(scan func(...any) error) (KeyTemplate, error) {
 	var t KeyTemplate
-	var policyJSON string
-	if err := scan(&t.ID, &t.Name, &policyJSON, &t.Version, &t.CreatedAt, &t.UpdatedAt); err != nil {
+	var policyJSON, pricingJSON string
+	if err := scan(&t.ID, &t.Name, &policyJSON, &pricingJSON, &t.Version, &t.CreatedAt, &t.UpdatedAt); err != nil {
 		return t, err
 	}
 	policy := decodeAccountPolicy(t.ID, policyJSON)
 	t.QuotaLimits, t.ModelRules, t.KeyIDs = policy.Limits, nonNilRules(policy.ModelRules), []string{}
+	t.Pricing = decodePricing("key template", t.ID, pricingJSON)
 	return t, nil
 }
 
@@ -119,6 +124,26 @@ func (s *Service) followedTemplates(ctx context.Context, tenantID, endUserID str
 	return out, rows.Err()
 }
 
+// templateFollowersTx 是跟着一个模板的 Key 的 id。
+func templateFollowersTx(ctx context.Context, tx *sql.Tx, tenantID, endUserID, templateID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT k.id FROM portal_key_template_keys b
+		JOIN api_keys k ON k.id = b.key_id
+		WHERE b.template_id = ? AND k.tenant_id = ? AND k.end_user_id = ? AND k.key NOT LIKE 'sk-deleted-%'`, templateID, tenantID, endUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // CreateKeyTemplate 新建一个模板，还没有 Key 跟着它。
 func (s *Service) CreateKeyTemplate(ctx context.Context, tenantID, endUserID string, input KeyTemplateInput) (KeyTemplate, error) {
 	return s.saveKeyTemplate(ctx, tenantID, endUserID, "", 0, input)
@@ -172,8 +197,12 @@ func (s *Service) saveKeyTemplate(ctx context.Context, tenantID, endUserID, temp
 		}
 		templateID = uuid.NewString()
 		commit = tx.Commit // 还没有 Key 跟着它
-		if _, err := tx.ExecContext(ctx, `INSERT INTO portal_key_templates (id, tenant_id, end_user_id, name, policy, version, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, 1, ?, ?)`, templateID, tenantID, endUserID, name, stored, now, now); err != nil {
+		pricing, err := planOwnerPricing(quota.Pricing{}, input.Pricing)
+		if err != nil {
+			return KeyTemplate{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO portal_key_templates (id, tenant_id, end_user_id, name, policy, pricing, version, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`, templateID, tenantID, endUserID, name, stored, quota.EncodePricing(pricing), now, now); err != nil {
 			return KeyTemplate{}, err
 		}
 	} else {
@@ -184,8 +213,12 @@ func (s *Service) saveKeyTemplate(ctx context.Context, tenantID, endUserID, temp
 		if current.Version != version {
 			return KeyTemplate{}, ErrTemplateChanged
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE portal_key_templates SET name = ?, policy = ?, version = version + 1, updated_at = ? WHERE id = ?`,
-			name, stored, now, templateID); err != nil {
+		pricing, err := planOwnerPricing(current.Pricing, input.Pricing)
+		if err != nil {
+			return KeyTemplate{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE portal_key_templates SET name = ?, policy = ?, pricing = ?, version = version + 1, updated_at = ? WHERE id = ?`,
+			name, stored, quota.EncodePricing(pricing), now, templateID); err != nil {
 			return KeyTemplate{}, err
 		}
 		cols := quota.OwnedKeyColumnLayout.ColumnsFromMatrix(matrix)
@@ -195,6 +228,13 @@ func (s *Service) saveKeyTemplate(ctx context.Context, tenantID, endUserID, temp
 			  AND id IN (SELECT key_id FROM portal_key_template_keys WHERE template_id = ?)`,
 			cols.Period.Day, cols.Period.FiveHour, cols.Period.Week, cols.Period.Month, quota.EncodeAccessPolicy(policy), now,
 			tenantID, endUserID, templateID); err != nil {
+			return KeyTemplate{}, err
+		}
+		followers, err := templateFollowersTx(ctx, tx, tenantID, endUserID, templateID)
+		if err != nil {
+			return KeyTemplate{}, err
+		}
+		if err := setOwnerPricingTx(ctx, tx, endUserID, pricing, followers...); err != nil {
 			return KeyTemplate{}, err
 		}
 	}
@@ -253,7 +293,7 @@ func templateOfPatchTx(ctx context.Context, tx *sql.Tx, tenantID, endUserID stri
 		return KeyTemplate{}, nil
 	}
 	if patch.ChangesLimits() {
-		return KeyTemplate{}, fmt.Errorf("%w: template_id cannot be combined with limits or model rules", ErrValidation)
+		return KeyTemplate{}, fmt.Errorf("%w: template_id cannot be combined with limits, model rules or pricing", ErrValidation)
 	}
 	template, err := keyTemplateTx(ctx, tx, tenantID, endUserID, strings.TrimSpace(*patch.TemplateID))
 	if errors.Is(err, ErrNotFound) {
@@ -272,7 +312,7 @@ func followTemplateTx(ctx context.Context, tx *sql.Tx, keyID, templateID string)
 	return err
 }
 
-// ChangesLimits 报告补丁是否直接改了子额度或按模型规则。
+// ChangesLimits 报告补丁是否直接改了模板管的值：子额度、按模型规则或自己定的倍率。
 func (p KeyPatch) ChangesLimits() bool {
-	return p.Period != nil || p.QuotaLimits != nil || p.ModelRules != nil
+	return p.Period != nil || p.QuotaLimits != nil || p.ModelRules != nil || p.OwnerPricing != nil
 }

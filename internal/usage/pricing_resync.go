@@ -47,8 +47,8 @@ type pricingResyncRow struct {
 	ChannelName   string
 	At            time.Time
 	Cost          float64
-	// Rate is what the request was billed at. A corrected price keeps it.
-	Rate   float64
+	// Rates are what the request was billed at. A corrected price keeps them.
+	Rates  billingRates
 	Tokens TokenStats
 	// Exact is false when the row lacks an input its cost needs: cache writes
 	// whose one-hour share was not stored (rows logged before that column), or a
@@ -132,7 +132,7 @@ func loadPricingResyncRows(ctx context.Context, db *sql.DB, job PricingResyncJob
 	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(scope.models)), ", ")
 	query := `
 		SELECT id, tenant_id, COALESCE(api_key_id, ''), COALESCE(api_key, ''), COALESCE(auth_subject_id, ''),
-		       model, COALESCE(source, ''), COALESCE(channel_name, ''), timestamp, cost, billing_rate,
+		       model, COALESCE(source, ''), COALESCE(channel_name, ''), timestamp, cost, billing_rate, owner_rate,
 		       input_tokens, output_tokens, reasoning_tokens, cached_tokens, total_tokens,
 		       cache_read_tokens, cache_write_tokens, prompt_tokens, cache_write_1h_tokens
 		FROM request_logs
@@ -164,7 +164,7 @@ func loadPricingResyncRows(ctx context.Context, db *sql.DB, job PricingResyncJob
 			cacheRead, cacheWrite, prompt, write1h sql.NullInt64
 		)
 		if err := rows.Scan(&row.ID, &row.TenantID, &row.APIKeyID, &row.APIKey, &row.AuthSubjectID,
-			&row.Model, &row.Source, &row.ChannelName, &at, &row.Cost, &row.Rate,
+			&row.Model, &row.Source, &row.ChannelName, &at, &row.Cost, &row.Rates.account, &row.Rates.owner,
 			&row.Tokens.InputTokens, &row.Tokens.OutputTokens, &row.Tokens.ReasoningTokens,
 			&row.Tokens.CachedTokens, &row.Tokens.TotalTokens,
 			&cacheRead, &cacheWrite, &prompt, &write1h); err != nil {

@@ -81,18 +81,18 @@ func QueryConsumerDays(tenantID, fromDay string) ([]ConsumerDay, []ConsumerName,
 // empty, sent through each AI account per day since a local day. It is their
 // answer, so the cost is the billed amount (see billed_cost.go).
 func QuerySubjectDays(tenantID, endUserID, apiKeyID, fromDay string) ([]ConsumerDay, error) {
-	column, who := "end_user_id", strings.TrimSpace(endUserID)
+	subject, who := periodSubjectEndUser, strings.TrimSpace(endUserID)
 	if who == "" {
-		column, who = "api_key_id", strings.TrimSpace(apiKeyID)
+		subject, who = periodSubjectAPIKey, strings.TrimSpace(apiKeyID)
 	}
 	db := getReadDB()
 	if db == nil || who == "" {
 		return nil, nil
 	}
 	rows, err := db.Query(`
-		SELECT bucket_start, auth_subject_id, SUM(request_count), SUM(failure_count), SUM(total_tokens), COALESCE(SUM(`+rollupBilledCostSQL+`), 0)
+		SELECT bucket_start, auth_subject_id, SUM(request_count), SUM(failure_count), SUM(total_tokens), COALESCE(SUM(`+subject.chargedCostSQL()+`), 0)
 		FROM usage_rollup_buckets
-		WHERE tenant_id = ? AND bucket_kind = ? AND bucket_start >= ? AND `+column+` = ? AND auth_subject_id <> ''
+		WHERE tenant_id = ? AND bucket_kind = ? AND bucket_start >= ? AND `+string(subject)+` = ? AND auth_subject_id <> ''
 		GROUP BY bucket_start, auth_subject_id
 		ORDER BY bucket_start, auth_subject_id
 	`, tenantID, rollupBucketDay, fromDay, who)

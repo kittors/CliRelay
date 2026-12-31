@@ -274,6 +274,10 @@ type publicQuota struct {
 	period quota.PeriodSpendingLimits
 	limits quota.Matrix
 	usage  usage.QuotaUsageSnapshot
+	// perDollar turns a dollar left into one of whoever asks: a key can be billed at
+	// a rate of its own, and what its account has left is told by its holder's
+	// prices. 0 says that money left does not limit them.
+	perDollar float64
 }
 
 // publicQuotas are the limits a caller's requests have to pass.
@@ -294,7 +298,10 @@ func loadPublicQuotas(subject publicUsageSubject, row *usage.APIKeyRow) (publicQ
 			if err != nil {
 				return out, err
 			}
-			out.account = &publicQuota{period: effective.PeriodSpendingLimits, limits: effective.QuotaMatrix(), usage: snapshot}
+			out.account = &publicQuota{period: effective.PeriodSpendingLimits, limits: effective.QuotaMatrix(), usage: snapshot, perDollar: 1}
+			if subject.APIKey != "" {
+				out.account.perDollar = usage.KeyAmountPerAccountDollar(subject.APIKey)
+			}
 		}
 	}
 	// A portal session stands for the account, not for one of its keys.
@@ -306,7 +313,7 @@ func loadPublicQuotas(subject publicUsageSubject, row *usage.APIKeyRow) (publicQ
 			return out, err
 		}
 		limits := apikeysettings.KeyQuotaMatrix(usage.EffectiveAPIKeyRowForTenant(subject.TenantID, *row))
-		out.key = &publicQuota{period: period, limits: limits, usage: snapshot}
+		out.key = &publicQuota{period: period, limits: limits, usage: snapshot, perDollar: 1}
 	}
 	return out, nil
 }
@@ -353,6 +360,12 @@ func (q *publicQuota) left(metric quota.Metric, window quota.Period) *quotaLeftB
 		return nil
 	}
 	out := &quotaLeftBody{Metric: metric, Window: window, Left: max(0, q.limits.Value(metric, window)-q.usage.Total.Value(metric, window))}
+	if metric == quota.MetricCost && out.Left > 0 {
+		if q.perDollar <= 0 {
+			return nil
+		}
+		out.Left *= q.perDollar
+	}
 	if window == quota.PeriodFiveHour && !q.usage.FiveHourWindowStart.IsZero() {
 		resetsAt := q.usage.FiveHourWindowStart.UTC().Add(quota.FiveHourWindowDuration)
 		out.ResetsAt = &resetsAt

@@ -263,7 +263,7 @@ People who only use the gateway never need the control panel. CliRelay serves th
 - **How the account pool refills**, once you allow it: how much of the weekly quota went each day, when it was reset, and what comes back over the next seven days, per upstream. Shares only.
 - **Every request** with its tokens, time to first token, cost and retries.
 - **Your announcements** at the top of the page, important ones first.
-- **Keys they manage themselves**: create, limit, rotate and disable. Several keys can share a key template of the user's own and change with it. Many keys can be stacked on one ring and leafed through.
+- **Keys they manage themselves**: create, limit, set a billing rate, rotate and disable. Several keys can share a key template of the user's own and change with it. Many keys can be stacked on one ring and leafed through.
 - **A phone layout of its own**: the page keeps itself up to date and refreshes on a pull; accounts, language and theme sit in a side sheet behind the avatar.
 - **You decide what they see.** Today's usage, requests left, the balance, the cost of each request, the status board, quota resets, reset periods of the account pools, key management, limits on their keys, key templates, privacy masking and billing each have a switch. Set it for everybody, for one quota template, for one user or for one key; sensitive words are granted per user. Billing collects WeChat Pay and Alipay payments through XunhuPay.
 

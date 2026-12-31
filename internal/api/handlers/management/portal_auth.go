@@ -1,6 +1,7 @@
 package management
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/management/settings/store"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/portalaccess"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -151,6 +153,23 @@ func (h *Handler) authenticatePortal(c *gin.Context) (enduser.User, string, bool
 	c.Set(portalPrincipalKey, user)
 	c.Set(portalSessionKey, sessionID)
 	return user, sessionID, true
+}
+
+// PortalOwnsKey reports whether token is the session of the portal user apiKey
+// belongs to. The portal reads its price list with the key, like anybody who
+// holds it, and says so this way: its own user is shown what the account pays.
+func (h *Handler) PortalOwnsKey(ctx context.Context, token, apiKey string) bool {
+	token = strings.TrimSpace(token)
+	if h == nil || !strings.HasPrefix(token, "cpt_") {
+		return false
+	}
+	row := usage.GetAPIKey(strings.TrimSpace(apiKey))
+	svc := h.endUserService()
+	if svc == nil || row == nil || strings.TrimSpace(row.EndUserID) == "" {
+		return false
+	}
+	user, _, err := svc.Authenticate(ctx, token)
+	return err == nil && user.ID == strings.TrimSpace(row.EndUserID)
 }
 
 // portalKeyAccess requires an active portal session that is allowed to manage keys.

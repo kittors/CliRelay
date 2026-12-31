@@ -117,9 +117,12 @@ type KeyPatch struct {
 	// Pricing 非 nil 时整体替换这把 Key 的计费倍率，它优先于账号与模板的倍率。
 	// 只有管理员能改，门户接口不接受它。
 	Pricing *quota.Pricing
-	// TemplateID 让 Key 跟着账号自己的一个 Key 权限模板（KeyTemplate）：子额度与按模型规则
-	// 换成模板的，以后随模板变；不能与子额度、规则一起提交。空串表示不再跟随，保留现在
-	// 的值。没带它却改了子额度或规则的，也不再跟随。
+	// OwnerPricing 非 nil 时整体替换门户用户给自己这把 Key 定的倍率（owner_rate.go），零值
+	// 就是回到跟账号一样。只有门户接口会带它。
+	OwnerPricing *quota.Pricing
+	// TemplateID 让 Key 跟着账号自己的一个 Key 权限模板（KeyTemplate）：子额度、按模型规则
+	// 与自己定的倍率换成模板的，以后随模板变；不能与它们一起提交。空串表示不再跟随，保留
+	// 现在的值。没带它却改了其中一样的，也不再跟随。
 	TemplateID *string
 }
 
@@ -148,11 +151,15 @@ type APIKey struct {
 	// TemplateID 与 TemplateName 是它跟着的 Key 权限模板，没有跟随时为空。
 	TemplateID   string `json:"template_id,omitempty"`
 	TemplateName string `json:"template_name,omitempty"`
-	// Pricing 是这把 Key 自己的计费倍率，没设时跟随账号；只给管理端。
-	Pricing quota.Pricing `json:"pricing,omitzero"`
+	// Pricing 是管理员给这把 Key 设的计费倍率，没设时跟随账号；只给管理端。OwnerPricing 是
+	// 门户用户自己定的（owner_rate.go），门户里它以 pricing 的名字出现。
+	Pricing      quota.Pricing `json:"pricing,omitzero"`
+	OwnerPricing quota.Pricing `json:"owner-pricing,omitzero"`
 	// RealSpending 是倍率之前的真实花费，全按原价计费时没有；只给管理端。
 	RealSpending *quota.RealSpending `json:"real-spending,omitempty"`
-	ExpiresAt    *time.Time          `json:"expires_at,omitempty"`
+	// AccountSpending 是这把 Key 从账号额度里扣了多少，只在和它自己的用量不同时才有。
+	AccountSpending *quota.RealSpending `json:"account-spending,omitempty"`
+	ExpiresAt       *time.Time          `json:"expires_at,omitempty"`
 }
 
 type LoginResult struct {

@@ -78,7 +78,7 @@ func exerciseBilledCosts(t *testing.T) {
 		return row
 	}
 	var settled float64
-	SetRequestLogSettledHook(func(_ string, billed bool, cost float64, _ int64) {
+	SetRequestLogSettledHook(func(_ string, billed bool, cost, _ float64, _ int64) {
 		if billed {
 			settled += cost
 		}

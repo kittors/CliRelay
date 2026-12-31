@@ -52,12 +52,10 @@ type PublicChartData struct {
 	Stats              LogStats
 }
 
-// QueryPublicChartData aggregates the public API-key lookup charts in one indexed pass.
+// QueryPublicChartData aggregates the public API-key lookup charts in one indexed
+// pass. Like the rest of that lookup it is about the presented key alone: its
+// account's other keys, and what the account pays, are not its holder's business.
 func QueryPublicChartData(apiKey string, days int) (PublicChartData, error) {
-	row := GetAPIKey(apiKey)
-	if row != nil && strings.TrimSpace(row.EndUserID) != "" {
-		return QueryPublicChartDataForEndUser(row.TenantID, row.EndUserID, days)
-	}
 	return queryPublicChartData(LogQueryParams{
 		TenantID: ResolveAPIKeyTenant(apiKey),
 		APIKeys:  ExpandPublicLookupAPIKeys(apiKey),

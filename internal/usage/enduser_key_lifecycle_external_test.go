@@ -183,7 +183,7 @@ func TestSoftDeletedOwnedKeyKeepsAccountHistory(t *testing.T) {
 	if stats.Total != 2 || stats.TotalCost != 3 {
 		t.Fatalf("account stats after soft delete = %+v, want total=2 cost=3", stats)
 	}
-	chart, err := usage.QueryPublicChartData(second.PlaintextKey, 7)
+	chart, err := usage.QueryPublicChartDataForEndUser(tenantID, userID, 7)
 	if err != nil {
 		t.Fatalf("QueryPublicChartData: %v", err)
 	}
@@ -225,9 +225,12 @@ func TestRotateBackfillsLegacyRequestLogIdentity(t *testing.T) {
 	if logs.Total != 1 {
 		t.Fatalf("account logs after rotate = %d, want 1", logs.Total)
 	}
-	chart, err := usage.QueryPublicChartData(rotated.PlaintextKey, 7)
+	if logs, err = usage.QueryLogs(usage.LogQueryParams{TenantID: tenantID, APIKeys: []string{rotated.PlaintextKey}, Page: 1, Size: 20, Days: 1}); err != nil || logs.Total != 1 {
+		t.Fatalf("logs of the rotated key = %d (%v), want its history", logs.Total, err)
+	}
+	chart, err := usage.QueryPublicChartDataForEndUser(tenantID, userID, 7)
 	if err != nil {
-		t.Fatalf("QueryPublicChartData after rotate: %v", err)
+		t.Fatalf("QueryPublicChartDataForEndUser after rotate: %v", err)
 	}
 	if chart.Stats.Total != 1 || chart.Stats.TotalCost != 4 {
 		t.Fatalf("public chart after rotate = %+v, want total=1 cost=4", chart.Stats)

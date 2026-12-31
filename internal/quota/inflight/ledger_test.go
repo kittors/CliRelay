@@ -29,7 +29,7 @@ func bill(t *testing.T, l *Ledger, owner Owner, cost float64, tokens int64) {
 	t.Helper()
 	r := l.Reserve("bill", owner)
 	l.Published("bill")
-	l.Settle("bill", true, cost, tokens)
+	l.Settle("bill", true, cost, cost, tokens)
 	r.Finish()
 	if held := l.Held(owner.Key); !held.IsZero() {
 		t.Fatalf("billed request still held: %+v", held)
@@ -106,7 +106,7 @@ func TestARequestIsHeldUntilItsLastRecordIsCommitted(t *testing.T) {
 	r := l.Reserve("r1", ownedKey)
 	// The first attempt fails and is retried on another account.
 	l.Published("r1")
-	l.Settle("r1", false, 0, 0)
+	l.Settle("r1", false, 0, 0, 0)
 	if held := l.Held(keyA); held.Requests != 1 {
 		t.Fatalf("a failed attempt released the running request: held %+v", held)
 	}
@@ -115,7 +115,7 @@ func TestARequestIsHeldUntilItsLastRecordIsCommitted(t *testing.T) {
 	if held := l.Held(keyA); held.Requests != 1 {
 		t.Fatalf("released before the retry's usage was committed: held %+v", held)
 	}
-	l.Settle("r1", true, 0.3, 300)
+	l.Settle("r1", true, 0.3, 0.3, 300)
 	if held := l.Held(keyA); !held.IsZero() {
 		t.Fatalf("still held after every record was committed: %+v", held)
 	}
@@ -128,7 +128,7 @@ func TestUsageCommittedWhileTheRequestRunsReleasesItWhenItEnds(t *testing.T) {
 	l := NewLedger(time.Hour)
 	r := l.Reserve("r1", ownedKey)
 	l.Published("r1")
-	l.Settle("r1", true, 0.3, 300)
+	l.Settle("r1", true, 0.3, 0.3, 300)
 	if held := l.Held(keyA); held.Requests != 1 {
 		t.Fatalf("usage released a request that is still streaming: held %+v", held)
 	}
@@ -159,7 +159,7 @@ func TestARecordThatIsNeverCommittedHoldsItsRequestForTheSettleBoundOnly(t *test
 			t.Fatalf("empty names left behind: %v", names)
 		}
 		// The record arriving late finds nothing to release.
-		l.Settle("r1", true, 1, 1)
+		l.Settle("r1", true, 1, 1, 1)
 	})
 }
 
@@ -169,7 +169,7 @@ func TestUsageCommittedAfterTheRequestEndsStopsTheSettleTimer(t *testing.T) {
 		r := l.Reserve("r1", ownedKey)
 		l.Published("r1")
 		r.Finish()
-		l.Settle("r1", true, 0.2, 200)
+		l.Settle("r1", true, 0.2, 0.2, 200)
 		if held := l.Held(keyA); !held.IsZero() {
 			t.Fatalf("still held after its usage was committed: %+v", held)
 		}
@@ -188,7 +188,7 @@ func TestCancelReleasesARefusedRequest(t *testing.T) {
 	}
 	// Nothing holds the id any more: its usage changes nothing.
 	l.Published("r1")
-	l.Settle("r1", true, 5, 5)
+	l.Settle("r1", true, 5, 5, 5)
 	if got := estimate(l, ownedKey); got.Cost != 0 {
 		t.Fatalf("usage of a refused request taught the average: %+v", got)
 	}
@@ -203,14 +203,14 @@ func TestTurnsSharingARequestIDAreSettledInOrder(t *testing.T) {
 	l.Published("conn")
 
 	// The first turn's record is committed first, while the second streams.
-	l.Settle("conn", true, 0.1, 10)
+	l.Settle("conn", true, 0.1, 0.1, 10)
 	if held := l.Held(keyA); held.Requests != 1 {
 		t.Fatalf("held = %+v, want only the second turn", held)
 	}
 	if got := second.Before(ScopeKey); !got.IsZero() {
 		t.Fatalf("second turn still sees %+v before it", got)
 	}
-	l.Settle("conn", true, 0.1, 10)
+	l.Settle("conn", true, 0.1, 0.1, 10)
 	if held := l.Held(keyA); held.Requests != 1 {
 		t.Fatalf("a running turn was released by its own usage: held %+v", held)
 	}
@@ -227,11 +227,11 @@ func TestARecordPublishedAfterItsRequestEndedIsWaitedFor(t *testing.T) {
 	first.Finish()
 	// The stream winds down after the turn ended and reports once more.
 	l.Published("conn")
-	l.Settle("conn", true, 0.1, 10)
+	l.Settle("conn", true, 0.1, 0.1, 10)
 	if held := l.Held(keyA); held.Requests != 1 {
 		t.Fatalf("released with a record still on its way: held %+v", held)
 	}
-	l.Settle("conn", false, 0, 0)
+	l.Settle("conn", false, 0, 0, 0)
 	if held := l.Held(keyA); !held.IsZero() {
 		t.Fatalf("still held after both records: %+v", held)
 	}
@@ -290,5 +290,29 @@ func TestNilReservationSeesNothing(t *testing.T) {
 		t.Fatal("nil ledger must hold nothing")
 	}
 	l.Published("r")
-	l.Settle("r", true, 1, 1)
+	l.Settle("r", true, 1, 1, 1)
+}
+
+// A key billed at a rate of its own holds that of its own limits, and what the
+// account is billed of the account's.
+func TestAKeyAndItsAccountHoldTheirOwnCosts(t *testing.T) {
+	l := NewLedger(time.Minute)
+	r := l.Reserve("bill", ownedKey)
+	l.Published("bill")
+	l.Settle("bill", true, 0.6, 0.8, 1000)
+	r.Finish()
+
+	l.Reserve("r1", ownedKey).SetModel("m")
+	next := l.Reserve("r2", ownedKey)
+	if key, account := next.Before(ScopeKey), next.Before(ScopeAccount); key.Cost != 0.8 || account.Cost != 0.6 || key.Tokens != account.Tokens {
+		t.Fatalf("held before it: key %+v, account %+v", key, account)
+	}
+	if key, account := l.Held(keyA), l.Held(accountA); key.Cost != 1.6 || account.Cost != 1.2 {
+		t.Fatalf("held in all: key %+v, account %+v", key, account)
+	}
+	models, release := next.BeginModelAdmission()
+	defer release()
+	if key, account := models.Matching(ScopeKey, []string{"m"}), models.Matching(ScopeAccount, []string{"m"}); key.Cost != 0.8 || account.Cost != 0.6 {
+		t.Fatalf("held of the model: key %+v, account %+v", key, account)
+	}
 }

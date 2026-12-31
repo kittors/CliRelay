@@ -18,6 +18,9 @@ import (
 // 只有 Key 用户和门户用户看到的金额、以及他们的额度按倍率算；后台统计与 AI 账号的
 // 花费始终是原价。
 //
+// 门户用户还可以给自己的 Key 另定一个倍率（NormalizeOwnerPricing），同样从原价算起。它只管
+// 这把 Key 自己的额度和拿着这把 Key 的人看到的金额；账号被扣多少仍由上面三处决定。
+//
 // 每一处可以给所有模型一个倍率，再给个别模型、一家的模型或有某种能力的模型
 // （model_groups.go）另设；每个倍率都能按钟点变（rate_schedule.go）。
 //
@@ -217,6 +220,20 @@ func NormalizePricing(pricing Pricing) (Pricing, error) {
 		out.ModelRates = append(out.ModelRates, ModelRate{ID: id, Models: models, Rate: rate, Schedule: schedule})
 	}
 	out.ModelRates = namesFirst(out.ModelRates)
+	return out, nil
+}
+
+// NormalizeOwnerPricing 校验门户用户给自己一把 Key 或一个 Key 模板定的倍率。它从原价算起，
+// 不叠在账号的倍率上，所以只写了个别模型时，其余模型的 1 要写明；零值表示没有另定。
+func NormalizeOwnerPricing(pricing Pricing) (Pricing, error) {
+	out, err := NormalizePricing(pricing)
+	if err != nil {
+		return Pricing{}, err
+	}
+	if out.Rate == nil && len(out.ModelRates) > 0 {
+		rate := DefaultBillingRate
+		out.Rate = &rate
+	}
 	return out, nil
 }
 

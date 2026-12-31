@@ -155,8 +155,13 @@ func (s *Service) ListKeys(ctx context.Context, tenantID, endUserID string) ([]A
 	if err != nil {
 		return nil, err
 	}
+	ownerRates, err := s.ownerPricings(ctx, endUserID)
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
 		out[i].TemplateID, out[i].TemplateName = followed[out[i].ID].ID, followed[out[i].ID].Name
+		out[i].OwnerPricing = ownerRates[out[i].ID]
 	}
 	if usage.RuntimeDB() == nil {
 		return out, nil
@@ -173,6 +178,10 @@ func (s *Service) ListKeys(ctx context.Context, tenantID, endUserID string) ([]A
 	if err != nil {
 		return nil, err
 	}
+	accountSpending, err := usage.QueryAccountSpendingByAPIKeyIDsForTenant(tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
 	for i := range out {
 		snapshot := snapshots[out[i].ID]
 		used := snapshot.PeriodSpending()
@@ -180,6 +189,9 @@ func (s *Service) ListKeys(ctx context.Context, tenantID, endUserID string) ([]A
 		out[i].LifetimeSpendingUsed = used.Lifetime
 		if real, ok := realSpending[out[i].ID]; ok {
 			out[i].RealSpending = &real
+		}
+		if charged, ok := accountSpending[out[i].ID]; ok {
+			out[i].AccountSpending = &charged
 		}
 		out[i].PeriodSpending = quota.BuildPeriodSpending(out[i].PeriodSpendingLimits, used)
 		view := keyUsageView(out[i].ID, snapshot, out[i].ModelRules)

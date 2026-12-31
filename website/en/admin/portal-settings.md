@@ -70,8 +70,8 @@ When one of these is off, the numbers never reach the person's browser; they are
 | Feature | What people see | At first |
 | --- | --- | --- |
 | Manage their own keys | They create, change, rotate and delete their keys. When off, they can only look | on |
-| Set limits on their keys | They give each key limits and per-model rules, within the account's own. When off, they can only rename a key and the limits are yours to set. Needs Manage their own keys | on |
-| Key templates | They save a set of limits as a template that several keys share. Needs Set limits on their keys | off |
+| Set limits on their keys | They give each key limits within the account's own, per-model rules and [a rate](/en/use/portal#a-rate-for-a-key). When off, they can only rename a key and the limits are yours to set. Needs Manage their own keys | on |
+| Key templates | They save a set of limits and a rate as a template that several keys share. Needs Set limits on their keys | off |
 
 **Pages of their own**
 

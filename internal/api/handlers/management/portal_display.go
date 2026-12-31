@@ -164,6 +164,7 @@ func (d portalDisplay) key(key enduser.APIKey) enduser.APIKey {
 	if !d.Balance {
 		key.PeriodSpending = []quota.PeriodSpending{}
 		key.LifetimeSpendingUsed = 0
+		key.AccountSpending = nil
 	}
 	if !d.Balance && !d.TodayUsage {
 		key.DailySpendingUsed = 0
