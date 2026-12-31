@@ -209,7 +209,7 @@ func normalizeAttachmentFamily(format string) string {
 		return "openai"
 	case "openai-response", "openai-responses":
 		return "openai-response"
-	case "codex":
+	case "codex", AttachmentTargetXAI:
 		return "codex"
 	case "claude":
 		return "claude"
@@ -255,16 +255,22 @@ func ValidateRequestAttachments(from, to string, rawJSON []byte) error {
 	}
 }
 
+// notSentErr words a refusal so that whoever reads it knows the gateway made it
+// and the upstream never saw the request.
+func notSentErr(what, target string) error {
+	return fmt.Errorf("unsupported content part %s: the gateway did not send this request, because the model's upstream (%s) cannot receive it", what, target)
+}
+
 func unsupportedPartErr(partDesc string, msgNum int, target string) error {
-	return fmt.Errorf("unsupported content part %s in message %d for target format %q", partDesc, msgNum, target)
+	return notSentErr(fmt.Sprintf("%s in message %d", partDesc, msgNum), target)
 }
 
 func unsupportedRolePartErr(partDesc, role string, msgNum int, target string) error {
-	return fmt.Errorf("unsupported content part %s in %s message %d for target format %q", partDesc, role, msgNum, target)
+	return notSentErr(fmt.Sprintf("%s in %s message %d", partDesc, role, msgNum), target)
 }
 
 func unsupportedSystemPartErr(partDesc, target string) error {
-	return fmt.Errorf("unsupported content part %s in system prompt for target format %q", partDesc, target)
+	return notSentErr(partDesc+" in system prompt", target)
 }
 
 func isValidImageSourceURL(raw string) bool {
@@ -353,23 +359,12 @@ func validateOpenAIChatAttachments(root gjson.Result, dst, target string) error 
 					retErr = unsupportedRolePartErr(`"input_audio"`, role, msgNum, target)
 					return false
 				}
-				if role == "assistant" && dst == "gemini" {
+				if role == "assistant" && (dst == "gemini" || dst == "codex") {
 					retErr = unsupportedRolePartErr(`"input_audio"`, role, msgNum, target)
 					return false
 				}
-				if dst != "gemini" {
-					retErr = unsupportedPartErr(`"input_audio"`, msgNum, target)
-					return false
-				}
-				audio := part.Get("input_audio")
-				data := strings.TrimSpace(audio.Get("data").String())
-				format := strings.TrimSpace(audio.Get("format").String())
-				if data == "" {
-					retErr = unsupportedPartErr(`"input_audio" (empty data)`, msgNum, target)
-					return false
-				}
-				if _, ok := AudioMimeFromFormat(format); !ok {
-					retErr = unsupportedPartErr(fmt.Sprintf(`"input_audio" (unsupported format %q)`, format), msgNum, target)
+				if problem := inputAudioProblem(part, dst, target); problem != "" {
+					retErr = unsupportedPartErr(problem, msgNum, target)
 					return false
 				}
 			case "document", "container_upload", "input_file", "audio":
@@ -461,26 +456,8 @@ func validateOpenAIResponsesAttachments(root gjson.Result, dst, target string) e
 				retErr = unsupportedPartErr(`"input_file" (missing file_data)`, msgNum, target)
 				return false
 			case "input_audio":
-				audio := part.Get("input_audio")
-				data := strings.TrimSpace(audio.Get("data").String())
-				format := strings.TrimSpace(audio.Get("format").String())
-				switch dst {
-				case "openai":
-					if data == "" || format == "" {
-						retErr = unsupportedPartErr(`"input_audio" (missing data or format)`, msgNum, target)
-						return false
-					}
-				case "gemini":
-					if data == "" {
-						retErr = unsupportedPartErr(`"input_audio" (empty data)`, msgNum, target)
-						return false
-					}
-					if _, ok := AudioMimeFromFormat(format); !ok {
-						retErr = unsupportedPartErr(fmt.Sprintf(`"input_audio" (unsupported format %q)`, format), msgNum, target)
-						return false
-					}
-				default:
-					retErr = unsupportedPartErr(`"input_audio"`, msgNum, target)
+				if problem := inputAudioProblem(part, dst, target); problem != "" {
+					retErr = unsupportedPartErr(problem, msgNum, target)
 					return false
 				}
 			case "container_upload", "document", "audio":
@@ -643,6 +620,10 @@ func validateGeminiAttachments(root gjson.Result, dst, target string) error {
 						if _, ok := OpenAIAudioFormatFromMime(lowerMime); ok {
 							return true
 						}
+					}
+					// Codex hears a recording in a user turn only.
+					if dst == "codex" && content.Get("role").String() != "model" && targetTakesAudio(target) && audioFormatFromMime(lowerMime) != "" {
+						return true
 					}
 					retErr = unsupportedPartErr(fmt.Sprintf(`%q (%s)`, partName, lowerMime), msgNum, target)
 					return false

@@ -144,3 +144,12 @@ type RequestFaultError interface {
 	error
 	IsRequestFault() bool
 }
+
+// UnsupportedContentError marks a RequestFaultError the gateway raised itself,
+// before contacting upstream, because the request carries content (a recording,
+// a file) that the model's upstream cannot receive. It is told apart so that the
+// refusal is not reported as the upstream's.
+type UnsupportedContentError interface {
+	RequestFaultError
+	IsUnsupportedContent() bool
+}

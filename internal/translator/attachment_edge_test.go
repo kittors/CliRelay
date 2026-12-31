@@ -291,11 +291,10 @@ func TestAttachmentAuditEdgeValidation(t *testing.T) {
 			wantErr: []string{"inlineData", "audio/ogg", "message 1"},
 		},
 		{
-			name:    "gemini-cli->codex/audio_ogg_wrapped_request",
+			name:    "gemini-cli->codex/audio_ogg_wrapped_request_allowed",
 			from:    "gemini-cli",
 			to:      "codex",
 			payload: `{"model":"m","request":{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"audio/ogg","data":"` + testAttAudioB64 + `"}}]}]}}`,
-			wantErr: []string{"inlineData", "audio/ogg", "message 1"},
 		},
 		{
 			name:    "gemini-cli->openai/audio_ogg_wrapped_request",
@@ -411,11 +410,10 @@ func TestAttachmentAuditEdgeValidation(t *testing.T) {
 			wantErr: []string{"inline_data", "audio/ogg", "message 1"},
 		},
 		{
-			name:    "gemini->codex/inline_data_snake_outer_camel_inner_audio_ogg",
+			name:    "gemini->codex/inline_data_snake_outer_camel_inner_audio_ogg_allowed",
 			from:    "gemini",
 			to:      "codex",
 			payload: `{"contents":[{"role":"user","parts":[{"inline_data":{"mimeType":"audio/ogg","data":"` + testAttAudioB64 + `"}}]}]}`,
-			wantErr: []string{"inline_data", "audio/ogg", "message 1"},
 		},
 		{
 			name:    "gemini->openai/inline_data_snake_outer_camel_inner_audio_ogg",

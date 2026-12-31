@@ -102,6 +102,8 @@ func failureCause(err error) string {
 	// upstream failure rather than a malformed client request.
 	case isServerStatusRequestFault(err):
 		return CooldownReasonUpstreamError
+	case isUnsupportedContent(err):
+		return routetrace.CauseContentUnsupported
 	case isRequestInvalidError(err):
 		return routetrace.CauseRequestInvalid
 	case isContentPolicyViolation(err):
@@ -124,6 +126,13 @@ func failureCause(err error) string {
 		return routetrace.CauseNetwork
 	}
 	return ""
+}
+
+// isUnsupportedContent reports whether err is the gateway refusing the request
+// itself over content the upstream cannot receive.
+func isUnsupportedContent(err error) bool {
+	unsupported, ok := errors.AsType[cliproxyexecutor.UnsupportedContentError](err)
+	return ok && unsupported != nil && unsupported.IsUnsupportedContent()
 }
 
 func isServerStatusRequestFault(err error) bool {
@@ -156,7 +165,7 @@ func (m *Manager) accountBlockAfter(authID, model, errorCause string) (string, t
 	}
 	m.mu.RUnlock()
 	switch errorCause {
-	case routetrace.CauseRequestInvalid, routetrace.CauseContentPolicy, routetrace.CauseUpstreamContentRefusal, CooldownReasonSafetyBlock, routetrace.CauseFirstTokenTimeout, routetrace.CauseStreamIncomplete:
+	case routetrace.CauseRequestInvalid, routetrace.CauseContentUnsupported, routetrace.CauseContentPolicy, routetrace.CauseUpstreamContentRefusal, CooldownReasonSafetyBlock, routetrace.CauseFirstTokenTimeout, routetrace.CauseStreamIncomplete:
 		return blocked, until, errorCause
 	}
 	if blocked != "" && blockCause != "" {

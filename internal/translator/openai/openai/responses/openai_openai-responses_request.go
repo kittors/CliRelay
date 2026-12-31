@@ -152,13 +152,10 @@ func ConvertOpenAIResponsesRequestToOpenAIChatCompletions(modelName string, inpu
 								message, _ = sjson.SetRaw(message, "content.-1", contentPart)
 							}
 						case "input_audio":
-							audio := contentItem.Get("input_audio")
-							data := strings.TrimSpace(audio.Get("data").String())
-							format := strings.TrimSpace(audio.Get("format").String())
-							if data != "" && format != "" {
+							if audio := common.ParseInputAudio(contentItem); audio.Data != "" && audio.Format != "" {
 								contentPart := `{"type":"input_audio","input_audio":{"data":"","format":""}}`
-								contentPart, _ = sjson.Set(contentPart, "input_audio.data", data)
-								contentPart, _ = sjson.Set(contentPart, "input_audio.format", format)
+								contentPart, _ = sjson.Set(contentPart, "input_audio.data", audio.Data)
+								contentPart, _ = sjson.Set(contentPart, "input_audio.format", audio.Format)
 								message, _ = sjson.SetRaw(message, "content.-1", contentPart)
 							}
 						}

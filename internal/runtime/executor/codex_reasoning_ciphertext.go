@@ -171,6 +171,7 @@ func prepareCodexResponsesBody(body, clientPayload []byte, source sdktranslator.
 // destination. API-key accounts must not get the OAuth ciphertext filter, but a
 // real OpenAI endpoint still rejects replayed, visible reasoning.content.
 func prepareCodexResponsesForUpstream(body, clientPayload []byte, source sdktranslator.Format, auth *cliproxyauth.Auth, baseURL string, edits ...*codexBodyEdits) []byte {
+	body = normalizeCodexInputAudio(body)
 	chatGPTBackend := isCodexChatGPTBackendBaseURL(auth, baseURL)
 	body = prepareCodexResponsesBody(body, clientPayload, source, chatGPTBackend, edits...)
 	if !chatGPTBackend {

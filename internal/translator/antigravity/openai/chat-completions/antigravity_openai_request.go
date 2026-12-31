@@ -215,9 +215,7 @@ func ConvertOpenAIRequestToAntigravity(modelName string, inputRawJSON []byte, _ 
 								p++
 							}
 						case "input_audio":
-							audio := item.Get("input_audio")
-							data := strings.TrimSpace(audio.Get("data").String())
-							if mimeType, ok := translatorcommon.AudioMimeFromFormat(audio.Get("format").String()); ok && data != "" {
+							if mimeType, data, ok := translatorcommon.ParseInputAudio(item).GeminiInline(); ok {
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.mimeType", mimeType)
 								node, _ = sjson.SetBytes(node, "parts."+itoa(p)+".inlineData.data", data)
 								p++

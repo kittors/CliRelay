@@ -17,7 +17,10 @@ import (
 // ExecutionOptions captures executor-pipeline choices that should stay stable
 // across provider implementations, such as target schema and translation mode.
 type ExecutionOptions struct {
-	TargetFormat        sdktranslator.Format
+	TargetFormat sdktranslator.Format
+	// AttachmentTarget names the upstream to ValidateRequestAttachments when it
+	// takes less than TargetFormat can carry; empty means TargetFormat.
+	AttachmentTarget    string
 	TranslateAsStream   bool
 	PayloadConfigRoot   string
 	PayloadConfigFormat string
@@ -255,7 +258,10 @@ func (ec *ExecutionContext) TranslateRequestPairChecked(payload []byte) ([]byte,
 		payload = ec.Request.Payload
 	}
 	from := ec.SourceFormat.String()
-	to := ec.Execution.TargetFormat.String()
+	to := ec.Execution.AttachmentTarget
+	if to == "" {
+		to = ec.Execution.TargetFormat.String()
+	}
 	if err := validateRequestAttachments(from, to, payload); err != nil {
 		return nil, nil, err
 	}

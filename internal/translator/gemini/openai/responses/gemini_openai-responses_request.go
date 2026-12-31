@@ -280,9 +280,7 @@ func ConvertOpenAIResponsesRequestToGemini(modelName string, inputRawJSON []byte
 								partJSON, _ = sjson.Set(partJSON, "inline_data.data", data)
 							}
 						case "input_audio":
-							audio := contentItem.Get("input_audio")
-							data := strings.TrimSpace(audio.Get("data").String())
-							if mimeType, ok := translatorcommon.AudioMimeFromFormat(audio.Get("format").String()); ok && data != "" {
+							if mimeType, data, ok := translatorcommon.ParseInputAudio(contentItem).GeminiInline(); ok {
 								partJSON = `{"inline_data":{"mime_type":"","data":""}}`
 								partJSON, _ = sjson.Set(partJSON, "inline_data.mime_type", mimeType)
 								partJSON, _ = sjson.Set(partJSON, "inline_data.data", data)

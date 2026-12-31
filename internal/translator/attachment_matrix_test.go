@@ -569,11 +569,10 @@ func TestAttachmentValidationMatrix(t *testing.T) {
 			wantErr: []string{"input_audio", "message 1"},
 		},
 		{
-			name:    "openai->codex/input_audio_latest",
+			name:    "openai->codex/input_audio_latest_allowed",
 			from:    "openai",
 			to:      "codex",
 			payload: `{"model":"m","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"ok"},{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"` + testAttAudioB64 + `","format":"mp3"}}]}]}`,
-			wantErr: []string{"input_audio", "message 3"},
 		},
 		{
 			name:    "openai->gemini/input_audio_unsupported_format",
@@ -711,11 +710,10 @@ func TestAttachmentValidationMatrix(t *testing.T) {
 			wantErr: []string{"inline_data", "audio/wav", "message 1"},
 		},
 		{
-			name:    "gemini->codex/inline_audio_wav",
+			name:    "gemini->codex/inline_audio_wav_allowed",
 			from:    "gemini",
 			to:      "codex",
 			payload: `{"contents":[{"role":"user","parts":[{"inlineData":{"mimeType":"audio/wav","data":"` + testAttAudioB64 + `"}}]}]}`,
-			wantErr: []string{"inlineData", "audio/wav", "message 1"},
 		},
 		{
 			name:    "gemini->openai/inline_audio_ogg",
