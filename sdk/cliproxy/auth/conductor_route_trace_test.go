@@ -594,6 +594,11 @@ func TestRouteTraceDescribesATokenCountFailureFromItsError(t *testing.T) {
 	}
 }
 
+// unsupportedContentErr is the gateway refusing content an upstream cannot take.
+type unsupportedContentErr struct{ requestFaultStatusErr }
+
+func (unsupportedContentErr) IsUnsupportedContent() bool { return true }
+
 func TestFailureCauseNamesWhatWentWrong(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err  error
@@ -601,6 +606,7 @@ func TestFailureCauseNamesWhatWentWrong(t *testing.T) {
 	}{
 		"malformed request":             {&Error{HTTPStatus: http.StatusBadRequest, Message: "invalid_request_error: bad"}, routetrace.CauseRequestInvalid},
 		"local request fault 400":       {requestFaultStatusErr{status: http.StatusBadRequest, msg: "bad attachment"}, routetrace.CauseRequestInvalid},
+		"unsupported content":           {unsupportedContentErr{requestFaultStatusErr{status: http.StatusBadRequest, msg: "no audio"}}, routetrace.CauseContentUnsupported},
 		"local request fault no status": {requestFaultStatusErr{status: 0, msg: "bad attachment"}, routetrace.CauseRequestInvalid},
 		"local request fault 500":       {requestFaultStatusErr{status: http.StatusInternalServerError, msg: `{"error":{"code":"server_error","message":"Internal error during token generation","type":"upstream_error"}}`}, CooldownReasonUpstreamError},
 		"local request fault 502":       {requestFaultStatusErr{status: http.StatusBadGateway, msg: `{"error":{"code":"server_error","message":"Internal error during token generation","type":"upstream_error"}}`}, CooldownReasonUpstreamError},

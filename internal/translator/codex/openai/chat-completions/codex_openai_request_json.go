@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/translator/common"
 	"github.com/tidwall/gjson"
 )
 
@@ -87,6 +88,26 @@ func writeStringMember(buf *bytes.Buffer, name, value string) {
 	buf.WriteString(name)
 	buf.WriteString(`":`)
 	writeSJSONString(buf, value)
+}
+
+// writeAudioPart writes a recording as Codex's own input_audio part, which names
+// it in audio_url or file_id and not in Chat's {"data","format"}. A recording
+// may be tens of megabytes of base64, so it goes into the buffer without being
+// joined to its data: prefix first. One Codex could not read never gets here:
+// ValidateRequestAttachments refuses the request.
+func writeAudioPart(buf *bytes.Buffer, first *bool, audio common.InputAudio) {
+	prefix, inline := audio.CodexAudioURLPrefix()
+	if !inline || sjsonMustMarshal(audio.Data) {
+		if part, ok := audio.CodexInputAudioPart(); ok {
+			appendArrayElement(buf, first, part)
+		}
+		return
+	}
+	startPart(buf, first, "input_audio")
+	buf.WriteString(`,"audio_url":"`)
+	buf.WriteString(prefix)
+	buf.WriteString(audio.Data)
+	buf.WriteString(`"}`)
 }
 
 // writeTextPart writes a text part: input_text, or output_text for what the

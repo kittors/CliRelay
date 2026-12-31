@@ -66,6 +66,9 @@ const (
 	// CauseRequestInvalid is a request the upstream refused as malformed. It is
 	// not the account's fault, so the request is not tried on another.
 	CauseRequestInvalid = "request_invalid"
+	// CauseContentUnsupported is a request the gateway refused before sending it:
+	// it carries content the model's upstream cannot receive.
+	CauseContentUnsupported = "content_unsupported"
 	// CauseContentPolicy is a request refused by the content moderation policy.
 	CauseContentPolicy = "content_policy"
 	// CauseUpstreamContentRefusal is a request an upstream's safety classifier

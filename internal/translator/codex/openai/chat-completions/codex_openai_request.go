@@ -1,6 +1,6 @@
 // Package openai provides utilities to translate OpenAI Chat Completions
 // request JSON into OpenAI Responses API request JSON using gjson/sjson.
-// It supports tools, multimodal text/image inputs, and Structured Outputs.
+// It supports tools, multimodal text/image/audio inputs, and Structured Outputs.
 // The package handles the conversion of OpenAI API requests into the format
 // expected by the OpenAI Responses API, including proper mapping of messages,
 // tools, and generation parameters.
@@ -202,6 +202,10 @@ func ConvertOpenAIRequestToCodex(modelName string, inputRawJSON []byte, stream b
 									}
 									inputBuf.WriteByte('}')
 								}
+							}
+						case "input_audio":
+							if role == "user" {
+								writeAudioPart(&inputBuf, &partsFirst, common.ParseInputAudio(it))
 							}
 						}
 						return true

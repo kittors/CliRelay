@@ -55,6 +55,7 @@ When a message says `still in flight`, running requests hold part of the quota a
 | 403 | `model_not_allowed_by_channel_group` | The channel group does not serve the model |
 | 403 | `provider_access_frozen` | Your use of this upstream has been stopped |
 | 404 | `model_not_found` | An administrator switched the model off |
+| 400 | `unsupported_content` | The request carries something the model cannot receive, such as a recording sent to a model that reads only text and images. It was not sent upstream: use a model that accepts it, or remove it |
 
 ## No upstream account available
 
