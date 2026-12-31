@@ -129,7 +129,7 @@ func TestModelFallbackKeepsCapturedHoldsAfterSettlement(t *testing.T) {
 				// Opus is exhausted. Sonnet commits after this read selected its
 				// old snapshot, before the fallback rule reuses that snapshot.
 				old := quota.UsageSnapshot{Models: map[string]quota.Matrix{"claude-opus-4-7": matrixWith(quota.MetricRequests, quota.PeriodWeek, 1)}}
-				quotaLedger.Settle("settling-sonnet", true, 1, 1)
+				quotaLedger.Settle("settling-sonnet", true, 1, 1, 1)
 				return old, nil
 			}
 			if scope == "key" {
@@ -180,7 +180,7 @@ func TestModelStageRefreshesSnapshotAfterTotalAdmission(t *testing.T) {
 		c.Next()
 	})
 	router.Use(QuotaMiddleware())
-	router.Use(func(c *gin.Context) { committed = true; quotaLedger.Settle("between-stages", true, 1, 1); c.Next() })
+	router.Use(func(c *gin.Context) { committed = true; quotaLedger.Settle("between-stages", true, 1, 1, 1); c.Next() })
 	router.Use(ModelPolicyMiddleware())
 	router.POST("/v1/chat/completions", func(c *gin.Context) { c.Status(http.StatusNoContent) })
 	rec := postModel(router, "/v1/chat/completions", "claude-opus-4-7")
@@ -228,7 +228,7 @@ func TestModelSettlementRefusalUsesFrozenInFlightNote(t *testing.T) {
 	quotaLedger.Published("note-settle")
 	first.Finish()
 	queryKeySnapshotFunc = func(string, string) (quota.UsageSnapshot, error) {
-		quotaLedger.Settle("note-settle", true, 1, 1)
+		quotaLedger.Settle("note-settle", true, 1, 1, 1)
 		return quota.UsageSnapshot{}, nil
 	}
 	rec := newBurst(t, map[string]map[string]string{policyTestKey: policyKeyMetadata}).send(policyTestKey, "gpt-5")

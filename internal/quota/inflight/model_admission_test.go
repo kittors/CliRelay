@@ -102,7 +102,7 @@ func TestModelAdmissionSnapshotSurvivesSettlementAndCancellation(t *testing.T) {
 	// Settlement and cancellation must finish even while the decision gate is held.
 	done := make(chan struct{})
 	go func() {
-		l.Settle("settling", true, 1, 100)
+		l.Settle("settling", true, 1, 1, 100)
 		canceling.Cancel()
 		close(done)
 	}()

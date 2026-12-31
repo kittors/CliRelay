@@ -115,7 +115,7 @@ func (h *heldRequest) finish(t *testing.T) {
 func teach(owner inflight.Owner, cost float64, tokens int64) {
 	r := quotaLedger.Reserve("teach", owner)
 	quotaLedger.Published("teach")
-	quotaLedger.Settle("teach", true, cost, tokens)
+	quotaLedger.Settle("teach", true, cost, cost, tokens)
 	r.Finish()
 }
 
@@ -294,7 +294,7 @@ func TestARequestIsHeldUntilItsUsageIsCommitted(t *testing.T) {
 	first := b.hold(contractKey, "gpt-5", true)
 	first.finish(t)
 	assertRefused(t, b.send(contractKey, "gpt-5"), "10.5", "This includes about $1.00 reserved by 1 request still in flight.")
-	quotaLedger.Settle(first.requestID, true, 0.4, 400)
+	quotaLedger.Settle(first.requestID, true, 0.4, 0.4, 400)
 	assertAdmitted(t, b.send(contractKey, "gpt-5"))
 }
 
@@ -352,7 +352,7 @@ func TestWebsocketTurnsSeeRequestsInFlightOnOtherConnections(t *testing.T) {
 	if _, rejection = gateB(); rejection == nil {
 		t.Fatal("turn admitted while the other connection's usage was not committed yet")
 	}
-	quotaLedger.Settle(connA, true, 0.1, 10)
+	quotaLedger.Settle(connA, true, 0.1, 0.1, 10)
 	releaseB, rejection := gateB()
 	if rejection != nil {
 		t.Fatalf("turn refused after the other connection's turn was billed: %s", rejection.Body)

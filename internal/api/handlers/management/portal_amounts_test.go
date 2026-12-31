@@ -140,6 +140,10 @@ func TestPortalAmountsAreBilledAndNeverNameTheRate(t *testing.T) {
 		near("used of the total", *body.Limits.SpendingUsed, 0.6)
 	}
 
-	// The rate is the operator's to set.
-	call(http.MethodPatch, "/portal/keys/"+key.ID, token, `{"pricing":{"rate":0}}`, http.StatusForbidden)
+	// The account's rate is the operator's to set: what a portal user sets is another
+	// one, for the key alone (TestPortalUserBillsAKeyAtARateOfTheirOwn).
+	call(http.MethodPatch, "/portal/keys/"+key.ID, token, `{"pricing":{"rate":0}}`, http.StatusOK)
+	if rate := usage.BillingPricingForKeyOwner(key.Key).RateAt(quota.BilledModel{Name: "billed"}, time.Time{}); rate != 0.6 {
+		t.Fatalf("the account is billed at %v after its user set a rate for a key", rate)
+	}
 }

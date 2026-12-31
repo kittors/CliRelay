@@ -159,9 +159,16 @@ func TestEndUserAccountUsageAggregatesBusinessTenantKeysAndSurvivesRotate(t *tes
 	if stats.Total != 3 || stats.TotalCost != 6 {
 		t.Fatalf("account stats = %+v, want total=3 cost=6", stats)
 	}
-	chart, err := QueryPublicChartData("sk-business-a", 7)
+	single, err := QueryPublicChartData("sk-business-a", 7)
 	if err != nil {
 		t.Fatalf("QueryPublicChartData: %v", err)
+	}
+	if single.Stats.Total != 1 || single.Stats.TotalCost != 1 || len(single.APIKeyDistribution) != 0 {
+		t.Fatalf("chart of one key = %+v %+v, want its own request and nothing about its siblings", single.Stats, single.APIKeyDistribution)
+	}
+	chart, err := QueryPublicChartDataForEndUser(tenantID, endUserID, 7)
+	if err != nil {
+		t.Fatalf("QueryPublicChartDataForEndUser: %v", err)
 	}
 	if chart.Stats.Total != 3 || chart.Stats.TotalCost != 6 {
 		t.Fatalf("public chart stats = %+v, want total=3 cost=6", chart.Stats)
@@ -228,7 +235,10 @@ func TestEndUserAccountUsageAggregatesBusinessTenantKeysAndSurvivesRotate(t *tes
 	if rotatedResult.Total != 3 {
 		t.Fatalf("account logs after rotate = %d, want 3", rotatedResult.Total)
 	}
-	rotatedChart, err := QueryPublicChartData("sk-business-a-rotated", 7)
+	if single, err := QueryPublicChartData("sk-business-a-rotated", 7); err != nil || single.Stats.Total != 1 {
+		t.Fatalf("chart of the rotated key = %+v (%v), want its history", single.Stats, err)
+	}
+	rotatedChart, err := QueryPublicChartDataForEndUser(tenantID, endUserID, 7)
 	if err != nil {
 		t.Fatalf("QueryPublicChartData after rotate: %v", err)
 	}

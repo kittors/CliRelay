@@ -54,6 +54,9 @@ func accessPolicyCapabilities() gin.H {
 		// 的钟点算，它和 UTC 差几分钟见 rate-utc-offset-minutes。
 		"rate-schedules":          true,
 		"rate-utc-offset-minutes": int(usage.BillingUTCOffset().Minutes()),
+		// 门户用户能给自己的 Key 和 Key 模板定倍率（门户接口的 pricing）；管理端的 Key 列表用
+		// owner-pricing 写出来。GET /v1/models 认 X-Portal-Token，见 PortalOwnsKey。
+		"owned-key-rates": true,
 		// PUT /end-users/:id/portal-access 与 /api-key-entries/:id/portal-access：
 		// 单个账号、单把 Key 各自的门户开关。
 		"portal-subjects": true,

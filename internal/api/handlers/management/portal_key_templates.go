@@ -17,12 +17,13 @@ type keyTemplateBody struct {
 	Name        string             `json:"name"`
 	QuotaLimits *quota.MatrixPatch `json:"quota-limits"`
 	ModelRules  []quota.ModelRule  `json:"model-rules"`
+	Pricing     *quota.Pricing     `json:"pricing"`
 	// Version is the one the change was made from; a new template has none.
 	Version int64 `json:"version"`
 }
 
 func (b keyTemplateBody) input() enduser.KeyTemplateInput {
-	return enduser.KeyTemplateInput{Name: b.Name, QuotaLimits: b.QuotaLimits, ModelRules: b.ModelRules}
+	return enduser.KeyTemplateInput{Name: b.Name, QuotaLimits: b.QuotaLimits, ModelRules: b.ModelRules, Pricing: b.Pricing}
 }
 
 func keyTemplateError(c *gin.Context, err error) {

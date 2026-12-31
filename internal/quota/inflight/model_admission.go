@@ -109,7 +109,7 @@ func (l *Ledger) modelsLocked(self *Reservation, name string) map[string]Amounts
 		if models == nil {
 			models = make(map[string]Amounts)
 		}
-		models[other.model] = models[other.model].add(other.amounts)
+		models[other.model] = models[other.model].add(other.heldOf(name))
 	}
 	return models
 }

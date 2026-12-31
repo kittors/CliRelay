@@ -61,6 +61,10 @@ func (s *Service) CreateKeyWithPatch(ctx context.Context, tenantID, endUserID st
 	if err != nil {
 		return result, err
 	}
+	ownerPricing, err := planOwnerPricing(template.Pricing, patch.OwnerPricing)
+	if err != nil {
+		return result, err
+	}
 	var count int
 	_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM api_keys WHERE tenant_id = ? AND end_user_id = ? AND disabled = 0`, tenantID, endUserID).Scan(&count)
 	isDefault := count == 0
@@ -84,6 +88,9 @@ func (s *Service) CreateKeyWithPatch(ctx context.Context, tenantID, endUserID st
 		cols.Period.Day, cols.Period.FiveHour, cols.Period.Week, cols.Period.Month, quota.EncodeAccessPolicy(policy), quota.EncodePricing(pricing)); err != nil {
 		return result, err
 	}
+	if err = setOwnerPricingTx(ctx, tx, endUserID, ownerPricing, id); err != nil {
+		return result, err
+	}
 	if template.ID != "" {
 		if err = followTemplateTx(ctx, tx, id, template.ID); err != nil {
 			return result, err
@@ -96,7 +103,7 @@ func (s *Service) CreateKeyWithPatch(ctx context.Context, tenantID, endUserID st
 		ID: id, TenantID: tenantID, EndUserID: endUserID, Name: name, IsDefault: isDefault,
 		KeyMasked: MaskAPIKey(plain), CreatedAt: now, UpdatedAt: now,
 		DailySpendingLimit: cols.Period.Day, PeriodSpendingLimits: cols.Period,
-		QuotaLimits: matrix, ModelRules: nonNilRules(policy.ModelRules), Pricing: pricing,
+		QuotaLimits: matrix, ModelRules: nonNilRules(policy.ModelRules), Pricing: pricing, OwnerPricing: ownerPricing,
 		TemplateID: template.ID, TemplateName: template.Name,
 	}
 	result.PlaintextKey = plain
@@ -147,16 +154,29 @@ func (s *Service) UpdateKeyWithPatch(ctx context.Context, tenantID, endUserID, k
 	if err != nil {
 		return err
 	}
-	matrix, policy := currentMatrix, currentPolicy
+	currentOwner, err := ownerPricingTx(ctx, tx, endUserID, keyID)
+	if err != nil {
+		return err
+	}
+	matrix, policy, ownerPricing := currentMatrix, currentPolicy, currentOwner
 	if template.ID != "" {
-		matrix, policy = template.QuotaLimits, quota.AccessPolicy{ModelRules: template.ModelRules}
+		matrix, policy, ownerPricing = template.QuotaLimits, quota.AccessPolicy{ModelRules: template.ModelRules}, template.Pricing
+	}
+	if ownerPricing, err = planOwnerPricing(ownerPricing, patch.OwnerPricing); err != nil {
+		return err
+	}
+	ownerRateChanged := quota.EncodePricing(ownerPricing) != quota.EncodePricing(currentOwner)
+	if ownerRateChanged {
+		if err := setOwnerPricingTx(ctx, tx, endUserID, ownerPricing, keyID); err != nil {
+			return err
+		}
 	}
 	matrix, policy, err = planKeyQuota(matrix, policy, patch, account)
 	if err != nil {
 		return err
 	}
 	// 改了模板管的值却没说跟哪个模板，就不再跟随，否则下次改模板会把这次的改动盖掉。
-	if patch.TemplateID != nil || matrix != currentMatrix || quota.EncodeAccessPolicy(policy) != quota.EncodeAccessPolicy(currentPolicy) {
+	if patch.TemplateID != nil || ownerRateChanged || matrix != currentMatrix || quota.EncodeAccessPolicy(policy) != quota.EncodeAccessPolicy(currentPolicy) {
 		if err := followTemplateTx(ctx, tx, keyID, template.ID); err != nil {
 			return err
 		}

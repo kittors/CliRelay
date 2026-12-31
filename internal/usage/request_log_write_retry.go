@@ -117,8 +117,8 @@ type requestLogWriteResult struct {
 	endUserID string
 	// duplicate is set when the idempotency key was already claimed.
 	duplicate bool
-	// cost is what the entry was billed.
-	cost float64
+	// cost is what the entry was billed, keyCost what its key's own limits count.
+	cost, keyCost float64
 	// commitUncertainAt is when an attempt last lost its COMMIT reply; zero
 	// when none did. A duplicate close after it may be that very commit, still
 	// exposed to a failover discarding it (see requestLogCommitSettleWindow).
@@ -186,8 +186,8 @@ type requestLogWritePlan struct {
 	tenantID  string
 	endUserID string
 	cost      float64
-	// rate is what the request is billed at; budgets are charged cost*rate.
-	rate         float64
+	// rates are what the request is billed at; budgets are charged cost*rate.
+	rates        billingRates
 	storeContent bool
 	// sessionID is the client session the request belongs to, read from its
 	// detail. It is stored on request_logs, whether or not the content row is
@@ -252,7 +252,7 @@ func planRequestLogWrite(db *sql.DB, entry RequestLogEntry, timeout time.Duratio
 	if tenantID == "" {
 		tenantID = identity.tenantID
 	}
-	plan := requestLogWritePlan{entry: entry, tenantID: normalizeTenantID(tenantID), rate: 1}
+	plan := requestLogWritePlan{entry: entry, tenantID: normalizeTenantID(tenantID), rates: billingRates{account: 1}}
 	maskSharedAccountRow(&plan.entry, plan.tenantID)
 	if identity.found {
 		if plan.entry.APIKeyID == "" {
@@ -264,7 +264,7 @@ func planRequestLogWrite(db *sql.DB, entry RequestLogEntry, timeout time.Duratio
 			plan.entry.APIKeyName = identity.name
 		}
 		plan.endUserID = identity.endUserID
-		if plan.rate, err = lookupBillingRate(db, plan.tenantID, entry.APIKey, plan.entry.Model, plan.entry.Timestamp, timeout); err != nil {
+		if plan.rates, err = lookupBillingRates(db, plan.tenantID, entry.APIKey, plan.entry.Model, plan.entry.Timestamp, timeout); err != nil {
 			return requestLogWritePlan{}, fmt.Errorf("resolve billing rate: %w", err)
 		}
 	}
@@ -302,7 +302,7 @@ func writeRequestLogAttempt(entry RequestLogEntry, timeout time.Duration) (reque
 	if err != nil {
 		return requestLogWriteResult{}, err
 	}
-	result := requestLogWriteResult{endUserID: plan.endUserID, cost: plan.cost * plan.rate}
+	result := requestLogWriteResult{endUserID: plan.endUserID, cost: plan.cost * plan.rates.account, keyCost: plan.cost * plan.rates.key()}
 
 	// Shared projection lock before opening a DB tx so exclusive rebuilds never
 	// leave writers holding connections while waiting on the mutex (pool deadlock).
@@ -364,7 +364,8 @@ func (p requestLogWritePlan) rollupEvent() rollupEvent {
 		Tokens:        p.entry.Tokens,
 		Cache:         requestCacheTotals(p.entry.Tokens),
 		Cost:          p.cost,
-		Rate:          &p.rate,
+		Rate:          &p.rates.account,
+		OwnerRate:     p.rates.owner,
 		At:            p.entry.Timestamp,
 	}
 }

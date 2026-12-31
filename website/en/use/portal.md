@@ -78,19 +78,36 @@ Forgot to copy a key? Nobody can show it in full again. Create a new one and del
 
 All keys share the quota of your account. Under Edit you can give one key a smaller limit, so that it cannot use up everything. If you can only rename it, your administrator sets the limits.
 
-### Key templates
+### A rate for a key
 
-When several keys need the same limits, save them as a template. Change the template later, and all keys on it change.
+When somebody else uses one of your keys, you can decide what it is billed. Press Edit on the key and open Billing rate on the left:
 
-<Shot name="portal-key-templates" alt="Key templates below the keys">
+<Shot name="portal-key-rate" alt="The billing rate of one key">
 
-1. **New template**: give it a name and fill in the limits.
-2. **A template**: the keys that use it are listed below.
-3. **A key on a template**: the card says so. Choose the template under Limits when you create or edit a key.
+1. **Same as the account**: nothing to do. The key is billed like your account.
+2. **A rate of its own**: counted from the list price, whatever the rate of your account is.
+3. **The rate**: 0.8 is 20% off, 1.2 is 20% more. Below it, some models can have another one; By time, next to it, makes nights cheaper than days.
+4. **An example**: what the key records for a request that costs $1.
 
 </Shot>
 
-When you delete a template, its keys keep the limits they had. If there are no Key templates on the page, your administrator has not turned them on.
+The rate decides two things: the amounts that whoever holds the key sees, and how fast the key's own limits are used up. Your account keeps paying at the rate your administrator gave you. When the two differ, the key also says what your account was charged.
+
+A change only affects later requests. If the setting is missing, your administrator sets limits and rates.
+
+### Key templates
+
+When several keys need the same limits and rate, save them as a template. Change the template later, and all keys on it change.
+
+<Shot name="portal-key-templates" alt="Key templates below the keys">
+
+1. **New template**: give it a name and fill in the limits, and a rate if you want one.
+2. **A template**: the keys that use it are listed below.
+3. **A key on a template**: the card says so. Choose the template under Settings when you create or edit a key.
+
+</Shot>
+
+When you delete a template, its keys keep the limits and the rate they had. If there are no Key templates on the page, your administrator has not turned them on.
 
 ## Every request
 

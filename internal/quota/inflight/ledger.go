@@ -133,7 +133,10 @@ type Reservation struct {
 	seq       uint64
 	requestID string
 	owner     Owner
-	amounts   Amounts
+	// amounts are what it holds of the account's budgets. The key's are the same
+	// but for keyCost: a key can be billed at a rate of its own.
+	amounts Amounts
+	keyCost float64
 
 	// The fields below are guarded by the ledger's mutex.
 	model string
@@ -144,7 +147,7 @@ type Reservation struct {
 	timer   *time.Timer
 }
 
-// Amounts returns what the reservation holds.
+// Amounts returns what the reservation holds of the account's budgets.
 func (r *Reservation) Amounts() Amounts {
 	if r == nil {
 		return Amounts{}
@@ -152,17 +155,27 @@ func (r *Reservation) Amounts() Amounts {
 	return r.amounts
 }
 
-type average struct {
-	cost, tokens float64
-	seen         bool
+// heldOf is what it holds of the budgets under name.
+func (r *Reservation) heldOf(name string) Amounts {
+	held := r.amounts
+	if name == r.owner.Key {
+		held.Cost = r.keyCost
+	}
+	return held
 }
 
-func (a *average) observe(cost, tokens float64) {
+type average struct {
+	cost, keyCost, tokens float64
+	seen                  bool
+}
+
+func (a *average) observe(cost, keyCost, tokens float64) {
 	if !a.seen {
-		a.cost, a.tokens, a.seen = cost, tokens, true
+		a.cost, a.keyCost, a.tokens, a.seen = cost, keyCost, tokens, true
 		return
 	}
 	a.cost += averageWeight * (cost - a.cost)
+	a.keyCost += averageWeight * (keyCost - a.keyCost)
 	a.tokens += averageWeight * (tokens - a.tokens)
 }
 
@@ -213,12 +226,14 @@ func (l *Ledger) Reserve(requestID string, owner Owner) *Reservation {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.seq++
+	estimate := l.estimateLocked(owner)
 	r := &Reservation{
 		ledger:    l,
 		seq:       l.seq,
 		requestID: strings.TrimSpace(requestID),
 		owner:     owner,
-		amounts:   l.estimateLocked(owner),
+		amounts:   Amounts{Requests: 1, Tokens: estimate.tokens, Cost: estimate.cost},
+		keyCost:   estimate.keyCost,
 	}
 	for _, name := range []string{owner.Key, owner.Account} {
 		if name == "" {
@@ -237,18 +252,13 @@ func (l *Ledger) Reserve(requestID string, owner Owner) *Reservation {
 	return r
 }
 
-func (l *Ledger) estimateLocked(owner Owner) Amounts {
-	estimate := Amounts{Requests: 1}
+func (l *Ledger) estimateLocked(owner Owner) average {
 	for _, name := range []string{owner.Key, owner.Account} {
 		if avg := l.averages[name]; name != "" && avg != nil {
-			estimate.Cost, estimate.Tokens = avg.cost, avg.tokens
-			return estimate
+			return *avg
 		}
 	}
-	if l.overall.seen {
-		estimate.Cost, estimate.Tokens = l.overall.cost, l.overall.tokens
-	}
-	return estimate
+	return l.overall
 }
 
 // Before sums what the requests admitted before r still hold in scope. A nil
@@ -271,7 +281,7 @@ func (r *Reservation) Before(scope Scope) Amounts {
 		if seq >= r.seq {
 			continue
 		}
-		sum = sum.add(other.amounts)
+		sum = sum.add(other.heldOf(name))
 	}
 	return sum
 }
@@ -348,10 +358,11 @@ func (l *Ledger) Published(requestID string) {
 }
 
 // Settle takes a usage record of requestID that was committed, or dropped for
-// good. billed marks a committed record of a successful request: its cost and
+// good. billed marks a committed record of a successful request: its costs, to
+// the account's budgets and to the key's (see usage.RequestLogSettledFunc), and
 // tokens feed the running averages. A failed attempt (answered with an error,
 // usually costing nothing, and possibly retried) or a dropped record does not.
-func (l *Ledger) Settle(requestID string, billed bool, cost float64, tokens int64) {
+func (l *Ledger) Settle(requestID string, billed bool, cost, keyCost float64, tokens int64) {
 	requestID = strings.TrimSpace(requestID)
 	if l == nil || requestID == "" {
 		return
@@ -372,7 +383,7 @@ func (l *Ledger) Settle(requestID string, billed bool, cost float64, tokens int6
 		}
 	}
 	if billed {
-		l.observeLocked(target.owner, max(cost, 0), float64(max(tokens, 0)))
+		l.observeLocked(target.owner, max(cost, 0), max(keyCost, 0), float64(max(tokens, 0)))
 	}
 	if target.pending == 0 {
 		return
@@ -383,7 +394,7 @@ func (l *Ledger) Settle(requestID string, billed bool, cost float64, tokens int6
 	}
 }
 
-func (l *Ledger) observeLocked(owner Owner, cost, tokens float64) {
+func (l *Ledger) observeLocked(owner Owner, cost, keyCost, tokens float64) {
 	for _, name := range []string{owner.Key, owner.Account} {
 		if name == "" {
 			continue
@@ -393,9 +404,9 @@ func (l *Ledger) observeLocked(owner Owner, cost, tokens float64) {
 			avg = &average{}
 			l.averages[name] = avg
 		}
-		avg.observe(cost, tokens)
+		avg.observe(cost, keyCost, tokens)
 	}
-	l.overall.observe(cost, tokens)
+	l.overall.observe(cost, keyCost, tokens)
 }
 
 func (l *Ledger) releaseLocked(r *Reservation) {
@@ -441,8 +452,9 @@ func (l *Ledger) Held(name string) Amounts {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var sum Amounts
-	for _, r := range l.byName[strings.TrimSpace(name)] {
-		sum = sum.add(r.amounts)
+	name = strings.TrimSpace(name)
+	for _, r := range l.byName[name] {
+		sum = sum.add(r.heldOf(name))
 	}
 	return sum
 }

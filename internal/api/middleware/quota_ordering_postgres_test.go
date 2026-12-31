@@ -136,11 +136,11 @@ func initOrderingPostgres(t *testing.T) (tenant, keyID, key, model string) {
 func orderingPostgresCommit(t *testing.T, tenant, keyID, key, model, requestID string) func() {
 	t.Helper()
 	var settled atomic.Int64
-	usage.SetRequestLogSettledHook(func(id string, billed bool, cost float64, tokens int64) {
+	usage.SetRequestLogSettledHook(func(id string, billed bool, cost, keyCost float64, tokens int64) {
 		if id != requestID || !billed || cost != 1 || tokens != 100 {
 			t.Errorf("settled = (%q, %v, %v, %d), want (%q, true, 1, 100)", id, billed, cost, tokens, requestID)
 		}
-		quotaLedger.Settle(id, billed, cost, tokens)
+		quotaLedger.Settle(id, billed, cost, keyCost, tokens)
 		settled.Add(1)
 	})
 	t.Cleanup(func() { usage.SetRequestLogSettledHook(nil) })
