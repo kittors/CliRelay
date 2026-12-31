@@ -77,6 +77,7 @@ func TestValidateVirtualModelsRejects(t *testing.T) {
 			m[0].Members = append(m[0].Members, VirtualModelMember{Group: "TEAM", Model: "GPT-5"})
 			return m
 		}, "twice"},
+		{"negative minimum output", func(m []VirtualModel) []VirtualModel { m[0].Members[0].MinOutputTokens = -1; return m }, "min-output-tokens"},
 		{"negative weight", func(m []VirtualModel) []VirtualModel { m[0].Members[0].Weight = -1; return m }, "weight"},
 		{"weight too large", func(m []VirtualModel) []VirtualModel {
 			m[0].Members[0].Weight = MaxVirtualModelMemberWeight + 1

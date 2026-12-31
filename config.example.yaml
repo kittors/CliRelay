@@ -349,6 +349,9 @@ routing:
   #         # Skip this member for streaming, token counts, tools, media,
   #         # or request controls outside the supported text-only subset.
   #         text-only: true
+  #         # Optional. Skip this member if an explicit positive output limit
+  #         # is smaller. Requests without an output limit remain eligible.
+  #         min-output-tokens: 1024
   #       - group: "general-backend"
   #         model: "general-model"
   # path-routes:
