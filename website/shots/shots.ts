@@ -539,9 +539,8 @@ export const SHOTS: Record<string, Shot> = {
     path: "/access/registration",
     size: [1240, 1130],
     marks: (page, say) => [
-      [page.getByRole("tablist").first(), "r"],
+      [button(page, say("复制注册链接", "Copy sign-up link")), "r"],
       [page.getByRole("switch", { name: say("开放注册", "Open sign-up") }), "r"],
-      [page.getByRole("switch", { name: say("邀请码", "Invite codes"), exact: true }), "r"],
       [page.getByLabel(say("自带额度", "Starting credit")), "r"],
       [page.getByTestId("signup-preview").locator("form"), "tr"],
     ],
@@ -558,20 +557,29 @@ export const SHOTS: Record<string, Shot> = {
       [page.getByTestId("mail-preview"), "tr"],
     ],
   },
+  "signup-rules": {
+    path: "/access/registration?tab=rules",
+    size: [1240, 1250],
+    marks: (page, say) => [
+      [page.getByRole("switch", { name: say("邀请码", "Invite codes"), exact: true }), "r"],
+      [page.getByRole("radio", { checked: true }), "tl"],
+      [page.getByLabel(say(/给邀请人.*送多少额度/, /To the inviter.*credit/i)), "tr"],
+      [page.getByTestId("invite-preview"), "tl"],
+    ],
+  },
   "signup-invite-new": {
     path: "/access/registration?tab=invites",
     size: TALL,
     prepare: async (page, say) => {
       await button(page, say("新建邀请码", "New invite code")).first().click();
       await pause(page);
-      await dialog(page).getByLabel(say("奖励额度", "Reward")).fill("20");
       await dialog(page).getByLabel(say("备注", "Note")).fill(say("给林一", "For Alice"));
     },
     crop: (page) => [dialog(page)],
     marks: (page, say) => [
       [dialog(page).getByRole("radio", { name: say("自己起一个", "Your own") }), "tr"],
-      [dialog(page).getByLabel(say("奖励额度", "Reward")), "l"],
       [dialog(page).getByLabel(say("每个码能用几次", "Uses per code")), "r"],
+      [dialog(page).getByLabel(say("送什么", "What it gives")), "l"],
       [dialog(page).getByRole("radiogroup", { name: say("到期时间", "Expires") }), "tr"],
     ],
   },
@@ -579,24 +587,28 @@ export const SHOTS: Record<string, Shot> = {
     path: "/access/registration?tab=invites",
     size: [1320, 620],
     marks: (page, say) => [
-      [button(page, say("新建邀请码", "New invite code")), "tr"],
+      [page.getByRole("radiogroup", { name: say("谁的邀请码", "Whose codes") }), "tl"],
       [rows(page).nth(0).getByRole("link"), "tr"],
       [button(page, say("复制邀请链接", "Copy invite link")).first(), "tl"],
     ],
   },
   "signup-portal": {
-    path: "/portal?signup=1",
+    path: "/portal?tenant=acme",
     mode: "signed-out",
     options: { portal: true, signup: true },
     size: PORTAL,
+    prepare: async (page) => {
+      await page.getByTestId("portal-entry-switch").click();
+      await pause(page);
+    },
     marks: (page, say) => [
       [page.getByRole("textbox", { name: say("邮箱", "Email") }), "tr"],
       [page.getByTestId("portal-entry-submit"), "tr"],
-      [page.getByTestId("portal-entry-switch"), "tr"],
+      [page.getByTestId("portal-entry-switch"), "r"],
     ],
   },
   "signup-portal-details": {
-    path: "/portal?invite=FRIENDS",
+    path: "/portal?tenant=acme&invite=FRIENDS",
     mode: "signed-out",
     options: { portal: true, signup: true },
     size: PORTAL,
@@ -613,6 +625,18 @@ export const SHOTS: Record<string, Shot> = {
       [page.locator("[autocomplete=new-password]"), "tr"],
       [page.getByRole("textbox", { name: say("邀请码", "Invite code") }), "tr"],
       [page.getByTestId("portal-entry-submit"), "tr"],
+    ],
+  },
+  "signup-portal-invites": {
+    path: "/portal",
+    mode: "portal",
+    options: { invites: true },
+    size: [1280, 900],
+    prepare: (page) => portalTab(page, "invites"),
+    marks: (page) => [
+      [page.getByTestId("invite-ticket"), "tl"],
+      [page.locator(".dk-inv-terms"), "l"],
+      [page.getByTestId("invited-list"), "tl"],
     ],
   },
 
@@ -921,8 +945,8 @@ export const SHOTS: Record<string, Shot> = {
     path: "/runtime/system",
     size: [1100, 860],
     marks: (page, say) => [
-      [page.getByText("v0.7.11", { exact: true }).first().locator("xpath=ancestor::section[1]"), "tr"],
-      [page.getByText("v0.8.17", { exact: true }).first().locator("xpath=ancestor::section[1]"), "tr"],
+      [page.getByText(say("版本", "Version"), { exact: true }).first().locator("xpath=ancestor::section[1]"), "tr"],
+      [page.getByText(say("UI 版本", "UI Version"), { exact: true }).first().locator("xpath=ancestor::section[1]"), "tr"],
       [button(page, say("检查 Docker 更新", "Check Docker Update")), "l"],
     ],
   },

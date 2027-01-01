@@ -247,6 +247,8 @@ func (s *Server) configureManagementHandler(
 	// Reads the page that announces Codex quota resets, once a tenant lets its
 	// portal users see that.
 	s.mgmt.StartQuotaResetWatcher()
+	// Rewards of invites that wait for the new user to spend or pay something.
+	s.mgmt.StartInviteRewards()
 }
 
 func (s *Server) registerBuiltinModules(cfg *config.Config, accessManager *sdkaccess.Manager) {

@@ -61,6 +61,12 @@ func (s *Service) Register(ctx context.Context, tenantID string, req Request) (R
 		return Result{}, err
 	}
 
+	// Read before the transaction: a SQLite store has a single connection.
+	personalTerms, err := s.selectedTerms(ctx, tenantID, settings)
+	if err != nil {
+		return Result{}, err
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Result{}, err
@@ -75,19 +81,20 @@ func (s *Service) Register(ctx context.Context, tenantID string, req Request) (R
 		ID: uuid.NewString(), TenantID: tenantID, Email: address.Email,
 		EmailVerified: settings.EmailVerification, InitialCreditUSD: settings.InitialCreditUSD, CreatedAt: s.clock(),
 	}
+	inviterID, terms := "", Terms{}
 	if inviteKey != "" {
-		invite, err := s.redeemTx(ctx, tx, tenantID, inviteKey)
+		invite, err := s.redeemTx(ctx, tx, tenantID, inviteKey, settings)
 		if err != nil {
 			return Result{}, err
 		}
-		record.InviteCodeID, record.InviteCode = invite.ID, invite.Code
-		if status.RewardApplies {
-			record.RewardUSD = invite.RewardUSD
+		record.InviteCodeID, record.InviteCode, terms = invite.ID, invite.Code, invite.Terms
+		if invite.Owner != nil {
+			inviterID, terms = invite.Owner.ID, personalTerms
 		}
 	}
 	userID, taken, err := s.users.CreateSelfSignupTx(ctx, tx, enduser.SelfSignup{
 		TenantID: tenantID, Email: address.Email, EmailKey: address.Key, EmailVerified: settings.EmailVerification,
-		PasswordHash: passwordHash, ProfileID: settings.PermissionProfileID, CreditUSD: record.InitialCreditUSD + record.RewardUSD,
+		PasswordHash: passwordHash, ProfileID: settings.PermissionProfileID, CreditUSD: record.InitialCreditUSD,
 	})
 	if err != nil {
 		return Result{}, err
@@ -102,6 +109,13 @@ func (s *Service) Register(ctx context.Context, tenantID string, req Request) (R
 	if err := s.checkDailyLimitTx(ctx, tx, tenantID, settings.DailyLimit, record.CreatedAt); err != nil {
 		return Result{}, err
 	}
+	rewardUSD, err := s.promiseTx(ctx, tx, record, inviterID, terms)
+	if err != nil {
+		return Result{}, err
+	}
+	if _, err := s.newOwnInviteTx(ctx, tx, tenantID, userID); err != nil {
+		return Result{}, err
+	}
 	if err := billing.BindNewAccountTx(ctx, tx, tenantID, userID, settings.PlanIDs); err != nil {
 		return Result{}, err
 	}
@@ -113,14 +127,14 @@ func (s *Service) Register(ctx context.Context, tenantID string, req Request) (R
 	if err := configsync.BumpAndCommit(ctx, tx, configsync.DomainAPIKeys, tenantID, configsync.Event(configsync.DomainEndUsers, tenantID)); err != nil {
 		return Result{}, err
 	}
-	if s.onCreated != nil {
-		s.onCreated()
+	if s.onChanged != nil {
+		s.onChanged()
 	}
 	session, err := s.users.FinishSession(ctx, pending)
 	if err != nil {
 		return Result{}, fmt.Errorf("the account was created, but reading it back failed: %w", err)
 	}
-	return Result{Session: session, InitialCreditUSD: record.InitialCreditUSD, RewardUSD: record.RewardUSD}, nil
+	return Result{Session: session, InitialCreditUSD: record.InitialCreditUSD, RewardUSD: rewardUSD}, nil
 }
 
 // checkDailyLimitTx counts after the new record is written. Transactions side by

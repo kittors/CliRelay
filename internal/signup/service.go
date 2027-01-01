@@ -3,9 +3,11 @@ package signup
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"time"
 
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/billing"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/mailer"
@@ -16,6 +18,11 @@ import (
 // SendFunc delivers one mail through a tenant's channel.
 type SendFunc func(ctx context.Context, tenantID string, settings mailer.Settings, msg mailer.Message) error
 
+// PaymentSettings reads whether a tenant takes payments.
+type PaymentSettings interface {
+	GetSettings(ctx context.Context, tenantID string) (billing.Settings, bool, error)
+}
+
 // Options are what a Service works with; only DB is required.
 type Options struct {
 	DB *sql.DB
@@ -24,9 +31,11 @@ type Options struct {
 	// Send replaces real delivery in tests.
 	Send SendFunc
 	Now  func() time.Time
-	// OnAccountCreated runs after an account is committed, for this node to
-	// accept its API key at once.
-	OnAccountCreated func()
+	// OnAccountChanged runs after an account was opened or its limit raised, for
+	// this node to know at once.
+	OnAccountChanged func()
+	// Catalog replaces the standard kinds of invite rules in tests.
+	Catalog *Catalog
 }
 
 // Service opens portal accounts for the people they belong to.
@@ -36,14 +45,20 @@ type Service struct {
 	mail      *mailer.Store
 	send      SendFunc
 	now       func() time.Time
-	onCreated func()
+	onChanged func()
+	catalog   *Catalog
+	payments  PaymentSettings
 }
 
 // NewService returns a service on opts.
 func NewService(opts Options) *Service {
 	s := &Service{
 		db: opts.DB, users: opts.Users, mail: mailer.NewStore(opts.DB),
-		send: opts.Send, now: opts.Now, onCreated: opts.OnAccountCreated,
+		send: opts.Send, now: opts.Now, onChanged: opts.OnAccountChanged,
+		catalog: opts.Catalog, payments: billing.NewStore(opts.DB),
+	}
+	if s.catalog == nil {
+		s.catalog = StandardCatalog(opts.DB)
 	}
 	if s.users == nil {
 		s.users = enduser.NewService(opts.DB)
@@ -148,19 +163,47 @@ func (s *Service) open(ctx context.Context, tenantID string) (Status, error) {
 	return status, nil
 }
 
-// Tenant resolves the tenant a sign-up page belongs to: the one named by slug,
-// or the home of the portal's plain address.
-func (s *Service) Tenant(ctx context.Context, slug string) (string, error) {
-	if !s.usable() {
-		return "", ErrClosed
-	}
+// Tenant is who a sign-up page opens accounts with.
+type Tenant struct {
+	ID   string
+	Slug string
+	Name string
+}
+
+// Tenant resolves the tenant named by the slug in the address, the only thing
+// that says whose account somebody opens. The portal's plain address names none:
+// every tenant's users sign in there, so it signs nobody up, not even with the
+// system tenant. One that is unknown, suspended or expired is closed like any
+// other, which does not tell whether it exists.
+func (s *Service) Tenant(ctx context.Context, slug string) (Tenant, error) {
 	slug = strings.ToLower(strings.TrimSpace(slug))
-	if slug == "" {
-		home, err := s.Home(ctx)
-		return home.ID, err
+	if !s.usable() || slug == "" {
+		return Tenant{}, ErrClosed
 	}
-	tenant, err := s.activeTenant(ctx, "slug", slug)
-	return tenant.ID, err
+	var found Tenant
+	var kind, status string
+	var expires sql.NullTime
+	err := s.db.QueryRowContext(ctx, `SELECT id, slug, name, type, status, expires_at FROM tenants WHERE slug = ?`, slug).Scan(&found.ID, &found.Slug, &found.Name, &kind, &status, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Tenant{}, ErrClosed
+	}
+	if err != nil {
+		return Tenant{}, err
+	}
+	if status != "active" || (kind != "system" && expires.Valid && !expires.Time.After(s.clock())) {
+		return Tenant{}, ErrClosed
+	}
+	return found, nil
+}
+
+// TenantByID reads what the links of a tenant are made of.
+func (s *Service) TenantByID(ctx context.Context, tenantID string) (Tenant, error) {
+	out := Tenant{ID: tenantID}
+	if !s.usable() {
+		return out, ErrUnavailable
+	}
+	err := s.db.QueryRowContext(ctx, `SELECT slug, name FROM tenants WHERE id = ?`, tenantID).Scan(&out.Slug, &out.Name)
+	return out, err
 }
 
 // checkEmail normalizes an address and holds it against the domain rule.

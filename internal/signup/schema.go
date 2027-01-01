@@ -5,9 +5,8 @@ import (
 	"strings"
 )
 
-// sqliteTablesSQL mirrors signupSQL in
-// internal/storage/postgres/signup_migrations.go for databases the Postgres
-// migrations do not run on.
+// sqliteTablesSQL mirrors signupSQL and inviteRulesSQL in
+// internal/storage/postgres for databases the Postgres migrations do not run on.
 const sqliteTablesSQL = `
 CREATE TABLE IF NOT EXISTS signup_email_codes (
   tenant_id         TEXT NOT NULL,
@@ -29,8 +28,9 @@ CREATE TABLE IF NOT EXISTS signup_invite_codes (
   tenant_id   TEXT NOT NULL,
   code        TEXT NOT NULL,
   code_key    TEXT NOT NULL,
+  owner_id    TEXT NOT NULL DEFAULT '',
+  terms       TEXT NOT NULL DEFAULT '{}',
   note        TEXT NOT NULL DEFAULT '',
-  reward_usd  REAL NOT NULL DEFAULT 0 CHECK (reward_usd >= 0),
   max_uses    INTEGER NOT NULL DEFAULT 1 CHECK (max_uses >= 0),
   used_count  INTEGER NOT NULL DEFAULT 0 CHECK (used_count >= 0),
   expires_at  TIMESTAMP,
@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS signup_invite_codes (
   updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_signup_invite_codes_key ON signup_invite_codes(tenant_id, code_key);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_signup_invite_codes_owner ON signup_invite_codes(tenant_id, owner_id) WHERE owner_id <> '';
 
 CREATE TABLE IF NOT EXISTS signup_records (
   id                 TEXT PRIMARY KEY,
@@ -51,12 +52,33 @@ CREATE TABLE IF NOT EXISTS signup_records (
   invite_code_id     TEXT NOT NULL DEFAULT '',
   invite_code        TEXT NOT NULL DEFAULT '',
   initial_credit_usd REAL NOT NULL DEFAULT 0,
-  reward_usd         REAL NOT NULL DEFAULT 0,
   created_at         TIMESTAMP NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_signup_records_tenant_created ON signup_records(tenant_id, created_at DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_signup_records_invite_email
   ON signup_records(tenant_id, invite_code_id, email_key) WHERE invite_code_id <> '';
+
+CREATE TABLE IF NOT EXISTS signup_rewards (
+  id         TEXT PRIMARY KEY,
+  tenant_id  TEXT NOT NULL,
+  record_id  TEXT NOT NULL,
+  rule_index INTEGER NOT NULL,
+  recipient  TEXT NOT NULL,
+  user_id    TEXT NOT NULL,
+  invitee_id TEXT NOT NULL,
+  rule       TEXT NOT NULL,
+  max_people INTEGER NOT NULL DEFAULT 0,
+  max_usd    REAL NOT NULL DEFAULT 0,
+  amount_usd REAL NOT NULL DEFAULT 0,
+  status     TEXT NOT NULL,
+  reason     TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMP NOT NULL,
+  checked_at TIMESTAMP NOT NULL,
+  settled_at TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_signup_rewards_rule ON signup_rewards(record_id, rule_index);
+CREATE INDEX IF NOT EXISTS idx_signup_rewards_user ON signup_rewards(tenant_id, user_id, recipient, status);
+CREATE INDEX IF NOT EXISTS idx_signup_rewards_pending ON signup_rewards(checked_at, id) WHERE status = 'pending';
 `
 
 // InitSQLiteTables creates the sign-up tables on a SQLite database, and the

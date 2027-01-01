@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/mailer"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/signup"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
@@ -22,8 +23,9 @@ import (
 //	POST /v0/portal/registration/invite        what an invite code is worth
 //	POST /v0/portal/registration               open the account and sign in
 //
-// Every one names the tenant by its slug; without one it is the home of the
-// portal's plain address (signup.HomeKey).
+// Every one names the tenant by its slug, which comes with the link somebody was
+// given. Without one they refuse, whatever the system tenant allows: the
+// portal's plain address is where the users of every tenant sign in.
 // Each refuses on its own while registration is closed: that the page hides its
 // link keeps nobody from calling.
 
@@ -45,9 +47,9 @@ func (h *Handler) signupService() *signup.Service {
 		// Closed for everybody. Not kept: the database may still be starting.
 		return nil
 	}
-	h.signupSvc = signup.NewService(signup.Options{DB: db, Users: h.endUserService(), OnAccountCreated: func() {
+	h.signupSvc = signup.NewService(signup.Options{DB: db, Users: h.endUserService(), OnAccountChanged: func() {
 		if err := h.refreshAPIKeyCache(); err != nil {
-			log.WithError(err).Warn("registration: the new account's key is not live on this node yet")
+			log.WithError(err).Warn("registration: a new account or a raised limit is not live on this node yet")
 		}
 	}})
 	return h.signupSvc
@@ -77,6 +79,10 @@ var registrationErrors = []struct {
 	{signup.ErrInviteRepeated, http.StatusConflict, "invite_repeated", "这个邮箱已经用过这个邀请码"},
 	{signup.ErrInviteTaken, http.StatusConflict, "invite_taken", "已经有这个邀请码了"},
 	{signup.ErrRewardMeaningless, http.StatusBadRequest, "invite_reward_without_limit", "新账号没有总额度上限，奖励无处可加"},
+	{signup.ErrInvitePersonal, http.StatusConflict, "invite_personal", "这是用户自己的邀请码，只能改备注、停用或启用"},
+	{signup.ErrInvitesClosed, http.StatusForbidden, "invites_closed", "当前没有开放邀请"},
+	{signup.ErrTemplateInUse, http.StatusConflict, "invite_rules_in_use", "这个规则模板正在使用，换一个再删除"},
+	{signup.ErrTemplateNotFound, http.StatusNotFound, "not_found", "规则模板不存在，可能已被删除"},
 	{signup.ErrNotFound, http.StatusNotFound, "not_found", "邀请码不存在，可能已被删除"},
 	{signup.ErrUnavailable, http.StatusServiceUnavailable, "registration_not_persistent", "没有可用的数据库，注册无法使用"},
 	{signup.ErrNotPersistent, http.StatusServiceUnavailable, "registration_not_persistent", "没有可用的数据库，注册设置无法保存"},
@@ -122,12 +128,12 @@ func (h *Handler) registrationTenant(c *gin.Context, slug string) (*signup.Servi
 		respondRegistrationError(c, signup.ErrClosed)
 		return nil, "", false
 	}
-	tenantID, err := svc.Tenant(c.Request.Context(), slug)
+	tenant, err := svc.Tenant(c.Request.Context(), slug)
 	if err != nil {
 		respondRegistrationError(c, err)
 		return nil, "", false
 	}
-	return svc, tenantID, true
+	return svc, tenant.ID, true
 }
 
 // signupAllowed turns away a client that got too much wrong lately.
@@ -162,14 +168,14 @@ func (h *Handler) GetPortalRegistration(c *gin.Context) {
 		c.JSON(http.StatusOK, closed)
 		return
 	}
-	tenantID, err := svc.Tenant(c.Request.Context(), c.Query("tenant"))
+	tenant, err := svc.Tenant(c.Request.Context(), c.Query("tenant"))
 	if errors.Is(err, signup.ErrClosed) {
 		c.JSON(http.StatusOK, closed)
 		return
 	}
 	var status signup.Status
 	if err == nil {
-		status, err = svc.Status(c.Request.Context(), tenantID)
+		status, err = svc.Status(c.Request.Context(), tenant.ID)
 	}
 	if err != nil {
 		respondRegistrationError(c, err)
@@ -186,8 +192,15 @@ func (h *Handler) GetPortalRegistration(c *gin.Context) {
 	if settings.DomainMode == signup.DomainsAllow {
 		domains = settings.Domains
 	}
+	// The system tenant is the gateway itself. Its name is a label for the console
+	// and would tell a visitor nothing.
+	name := tenant.Name
+	if tenant.ID == identity.SystemTenantID {
+		name = ""
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"open":               true,
+		"tenant_name":        name,
 		"email_verification": settings.EmailVerification,
 		"invite_codes":       settings.InviteField(),
 		"invite_required":    settings.InviteNeeded(),
@@ -280,13 +293,13 @@ func (h *Handler) PostPortalRegistrationInvite(c *gin.Context) {
 	if !ok {
 		return
 	}
-	reward, err := svc.PreviewInvite(c.Request.Context(), tenantID, body.Code)
+	preview, err := svc.PreviewInvite(c.Request.Context(), tenantID, body.Code)
 	if err != nil {
 		h.signupMistake(c, key, err)
 		respondRegistrationError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"reward_usd": reward})
+	c.JSON(http.StatusOK, preview)
 }
 
 func (h *Handler) PostPortalRegistration(c *gin.Context) {

@@ -87,7 +87,7 @@ Except for the first line, look for the words **in the message**; `code` may onl
 
 | Status | Code | Meaning |
 | --- | --- | --- |
-| 403 | `registration_closed` | Sign-up is off, or email or a limit still has to be set up |
+| 403 | `registration_closed` | No tenant was named, its sign-up is off, or email or a limit still has to be set up |
 | 403 | `registration_daily_limit` | Today's sign-ups are full |
 | 400 | `email_domain_not_allowed` | This kind of email is not accepted |
 | 409 | `email_taken` | The address already has an account; sign in |
@@ -95,6 +95,10 @@ Except for the first line, look for the words **in the message**; `code` may onl
 | 429 | `email_code_wait`, `email_code_daily_limit` | Too soon after the last code, or 10 codes today already |
 | 400 | `invite_required`, `invite_invalid`, `invite_disabled`, `invite_expired`, `invite_used_up` | No invite code, or one that does not work |
 | 409 | `invite_repeated` | The address has used this code before |
+| 403 | `invites_closed` | Sign-up is closed, or users may not invite others |
+| 400 | `invite_reward_without_limit` | New accounts have no total budget to add credit to; set a starting credit first |
+| 409 | `invite_personal` | A user's own code: only its note can change, and it can be turned off or on |
+| 409 | `invite_rules_in_use` | This set of invite rules is in use; choose another before deleting it |
 | 424 | `mail_send_failed` | The code could not be sent; the reason is under Sign-up & Invites → Email |
 
 How to set it up: [Sign-up and invites](/en/admin/registration).

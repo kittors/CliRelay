@@ -8,7 +8,6 @@ import (
 func registerManagementRegistrationRoutes(group *gin.RouterGroup, h *managementhandlers.Handler) {
 	group.GET("/registration", h.GetRegistration)
 	group.PUT("/registration/settings", h.PutRegistrationSettings)
-	group.PUT("/registration/home", h.PutRegistrationHome)
 	group.PUT("/registration/mail", h.PutRegistrationMail)
 	group.POST("/registration/mail/test", h.PostRegistrationMailTest)
 	group.GET("/registration/invite-codes", h.GetRegistrationInviteCodes)
@@ -16,6 +15,10 @@ func registerManagementRegistrationRoutes(group *gin.RouterGroup, h *managementh
 	group.POST("/registration/invite-codes/batch", h.PostRegistrationInviteCodesBatch)
 	group.PATCH("/registration/invite-codes/:id", h.PatchRegistrationInviteCode)
 	group.DELETE("/registration/invite-codes/:id", h.DeleteRegistrationInviteCode)
+	group.GET("/registration/invite-rules", h.GetRegistrationInviteRules)
+	group.POST("/registration/invite-rules", h.PostRegistrationInviteRules)
+	group.PUT("/registration/invite-rules/:id", h.PutRegistrationInviteRules)
+	group.DELETE("/registration/invite-rules/:id", h.DeleteRegistrationInviteRules)
 	group.GET("/registration/records", h.GetRegistrationRecords)
 }
 
@@ -27,4 +30,6 @@ func registerPortalRegistrationRoutes(portal *gin.RouterGroup, h *managementhand
 	portal.POST("/registration/code", h.PostPortalRegistrationCode)
 	portal.POST("/registration/code/verify", h.PostPortalRegistrationCodeVerify)
 	portal.POST("/registration/invite", h.PostPortalRegistrationInvite)
+	// For a signed-in user: their own invite code and what it brought.
+	portal.GET("/invites", h.GetPortalInvites)
 }

@@ -18,12 +18,12 @@ func TestRegisterOpensAnAccountAndPaysTheReward(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, f *fixture) {
 		ctx := context.Background()
 		f.configure(f.tenant, Change{PlanIDs: ptr([]string{"plan-a", "plan-b"})})
-		invite := f.invite(NewInvites{Code: "welcome-2027", RewardUSD: 2.5, MaxUses: 3, Note: "launch"})
+		invite := f.invite(NewInvites{Code: "welcome-2027", Terms: credit(2.5), MaxUses: 3, Note: "launch"})
 		email := address("Alice")
 
 		// Typed the way people copy a code.
-		if reward, err := f.svc.PreviewInvite(ctx, f.tenant, " welcome 2027 "); err != nil || reward != 2.5 {
-			t.Fatalf("PreviewInvite = %v, %v", reward, err)
+		if preview, err := f.svc.PreviewInvite(ctx, f.tenant, " welcome 2027 "); err != nil || preview.RewardUSD != 2.5 || len(preview.Rules) != 1 {
+			t.Fatalf("PreviewInvite = %+v, %v", preview, err)
 		}
 		result, err := f.register(strings.ToUpper(email), "Welcome2027")
 		if err != nil {
@@ -51,7 +51,7 @@ func TestRegisterOpensAnAccountAndPaysTheReward(t *testing.T) {
 			t.Fatalf("plan bindings = %d, want 1", n)
 		}
 		records, total, err := f.svc.Records(ctx, f.tenant, RecordFilter{InviteCodeID: invite.ID})
-		if err != nil || total != 1 || records[0].EndUserID != user.ID || records[0].RewardUSD != 2.5 || records[0].AccountStatus != "active" || !records[0].EmailVerified {
+		if err != nil || total != 1 || records[0].EndUserID != user.ID || len(records[0].Rewards) != 1 || records[0].Rewards[0].AmountUSD != 2.5 || records[0].Rewards[0].Status != RewardGranted || records[0].AccountStatus != "active" || !records[0].EmailVerified {
 			t.Fatalf("records = %+v, %d, %v", records, total, err)
 		}
 		stats, err := f.svc.Stats(ctx, f.tenant)
@@ -86,7 +86,7 @@ func TestRegisterOpensAnAccountAndPaysTheReward(t *testing.T) {
 func TestInviteCodeIsNeverOverspent(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, f *fixture) {
 		const people, uses = 8, 3
-		invite := f.invite(NewInvites{RewardUSD: 1, MaxUses: uses})
+		invite := f.invite(NewInvites{Terms: credit(1), MaxUses: uses})
 		requests := make([]Request, people)
 		for i := range requests {
 			email := address("racer")
@@ -226,7 +226,7 @@ func TestTenantsDoNotShareCodes(t *testing.T) {
 		ctx := context.Background()
 		other, _ := f.newTenant()
 		f.configure(other, Change{Enabled: ptr(true), InviteCodes: ptr(true), InitialCreditUSD: ptr(1.0)})
-		invite := f.invite(NewInvites{Code: "SHARED", RewardUSD: 3, MaxUses: 5})
+		invite := f.invite(NewInvites{Code: "SHARED", Terms: credit(3), MaxUses: 5})
 		email := address("neighbour")
 		ticket := f.ticket(other, email)
 		if _, err := f.svc.Register(ctx, other, Request{Email: email, Ticket: ticket, Password: testPassword, InviteCode: invite.Code}); !errors.Is(err, ErrInviteInvalid) {
@@ -412,11 +412,14 @@ func TestClosed(t *testing.T) {
 			t.Errorf("Register = %v", err)
 		}
 
-		if id, err := f.svc.Tenant(ctx, strings.ToUpper(f.slug)); err != nil || id != f.tenant {
-			t.Errorf("Tenant = %q, %v", id, err)
+		if tenant, err := f.svc.Tenant(ctx, strings.ToUpper(f.slug)); err != nil || tenant.ID != f.tenant || tenant.Name != f.slug {
+			t.Errorf("Tenant = %+v, %v", tenant, err)
 		}
-		if _, err := f.svc.Tenant(ctx, "no-such-tenant"); !errors.Is(err, ErrClosed) {
-			t.Errorf("an unknown tenant = %v", err)
+		// The portal's plain address names nobody, not even the system tenant.
+		for _, slug := range []string{"", "  ", "no-such-tenant"} {
+			if _, err := f.svc.Tenant(ctx, slug); !errors.Is(err, ErrClosed) {
+				t.Errorf("tenant %q = %v", slug, err)
+			}
 		}
 		if _, err := f.db.Exec(`UPDATE tenants SET status = 'suspended' WHERE id = ?`, f.tenant); err != nil {
 			t.Fatal(err)
@@ -454,13 +457,13 @@ func TestSwitchedOnButNotReady(t *testing.T) {
 		if status := expect("a template with a daily limit"); status.RewardApplies {
 			t.Fatal("a reward would become the first total limit of an account that had none")
 		}
-		if _, err := f.svc.CreateInvites(ctx, f.tenant, NewInvites{RewardUSD: 1, MaxUses: 1}, "admin"); !errors.Is(err, ErrRewardMeaningless) {
+		if _, err := f.svc.CreateInvites(ctx, f.tenant, NewInvites{Terms: credit(1), MaxUses: 1}, "admin"); !errors.Is(err, ErrRewardMeaningless) {
 			t.Fatalf("a rewarding code then = %v, want ErrRewardMeaningless", err)
 		}
 		// A code made while it still meant something gives nothing now, and takes
 		// nothing away.
 		f.configure(f.tenant, Change{InitialCreditUSD: ptr(1.0)})
-		invite := f.invite(NewInvites{RewardUSD: 9, MaxUses: 1})
+		invite := f.invite(NewInvites{Terms: credit(9), MaxUses: 1})
 		f.configure(f.tenant, Change{InitialCreditUSD: ptr(0.0)})
 		result, err := f.register(address("daily"), invite.Code)
 		if err != nil || result.RewardUSD != 0 || result.Session.User.SpendingLimit != 0 || result.Session.User.PermissionProfileID != "starter" {
@@ -521,8 +524,8 @@ func TestDailyLimitAndDomains(t *testing.T) {
 func TestInviteManagement(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, f *fixture) {
 		ctx := context.Background()
-		batch, err := f.svc.CreateInvites(ctx, f.tenant, NewInvites{Count: 25, Note: "50% off_party", RewardUSD: 1.239, MaxUses: 0}, "admin")
-		if err != nil || len(batch) != 25 || batch[0].RewardUSD != 1.24 || batch[0].CreatedBy != "admin" {
+		batch, err := f.svc.CreateInvites(ctx, f.tenant, NewInvites{Count: 25, Note: "50% off_party", Terms: credit(1.239), MaxUses: 0}, "admin")
+		if err != nil || len(batch) != 25 || batch[0].Terms.Rules[0].GiveParams[paramUSD] != 1.24 || batch[0].CreatedBy != "admin" {
 			t.Fatalf("batch = %d, %v", len(batch), err)
 		}
 		seen := map[string]bool{}
@@ -547,8 +550,8 @@ func TestInviteManagement(t *testing.T) {
 		}
 
 		until := f.now.Add(time.Hour)
-		changed, err := f.svc.UpdateInvite(ctx, f.tenant, batch[0].ID, InvitePatch{MaxUses: ptr(5), RewardUSD: ptr(2.0), ExpiresAt: &until, Note: ptr(" vip ")})
-		if err != nil || changed.MaxUses != 5 || changed.RewardUSD != 2 || changed.Note != "vip" || changed.ExpiresAt == nil || !changed.ExpiresAt.Equal(until) {
+		changed, err := f.svc.UpdateInvite(ctx, f.tenant, batch[0].ID, InvitePatch{MaxUses: ptr(5), Terms: credit(2), ExpiresAt: &until, Note: ptr(" vip ")})
+		if err != nil || changed.MaxUses != 5 || changed.Terms.Rules[0].GiveParams[paramUSD] != 2 || changed.Note != "vip" || changed.ExpiresAt == nil || !changed.ExpiresAt.Equal(until) {
 			t.Fatalf("UpdateInvite = %+v, %v", changed, err)
 		}
 		if changed, err = f.svc.UpdateInvite(ctx, f.tenant, batch[0].ID, InvitePatch{NoExpiry: true}); err != nil || changed.ExpiresAt != nil || changed.MaxUses != 5 {
@@ -556,7 +559,7 @@ func TestInviteManagement(t *testing.T) {
 		}
 		var field *FieldError
 		for name, in := range map[string]NewInvites{
-			"reward_usd": {RewardUSD: -1}, "max_uses": {MaxUses: -1}, "count": {Count: maxBatch + 1},
+			"rules[0].give_params.usd": {Terms: credit(-1)}, "max_uses": {MaxUses: -1}, "count": {Count: maxBatch + 1},
 			"code": {Code: "a!"}, "expires_at": {ExpiresAt: ptr(f.now.Add(-time.Minute))}, "note": {Note: strings.Repeat("x", maxNote+1)},
 		} {
 			if _, err := f.svc.CreateInvites(ctx, f.tenant, in, "admin"); !errors.As(err, &field) || field.Field != name {

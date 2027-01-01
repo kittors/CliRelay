@@ -32,10 +32,11 @@
 
 | 地址 | 给谁 |
 | --- | --- |
-| `/manage/portal` | 有用户名和密码的人 |
+| `/manage/portal?tenant=标识` | 这个租户的用户，登录用；[开放注册](/admin/registration)后也从这里注册 |
+| `/manage/portal` | 哪个租户的用户都能登录，但不能注册 |
 | `/manage/key` | 手里只有 Key 的人 |
 
-「地址」标签里点图标就能复制。
+「地址」标签里点图标就能复制。切到别的租户，第一个地址跟着变。
 
 旧地址 `/manage/apikey-lookup` 和 `/manage/apikey-usage` 会自动跳过来，已经发出去的不用重发。
 

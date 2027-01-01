@@ -25,11 +25,17 @@ Look in the spam folder, wait a minute and press Send again. One address gets at
 
 Still nothing? Ask the administrator to send a test email under Sign-up & Invites → Email. If it fails, the reason is shown there; see [The test email did not arrive](/en/admin/registration#the-test-email-did-not-arrive).
 
-### No "Create an account" on the sign-in page
+### The sign-in page does not offer sign-up
 
-Sign-up is closed, or something is still missing. Under Sign-up & Invites, the line below Open sign-up says what; see [Three steps](/en/admin/registration#three-steps).
+`/manage/portal` is for signing in only. To sign up you need the **sign-up link** from your administrator, which looks like `/manage/portal?tenant=…`.
 
-If sign-up was opened in a business tenant, turn on Sign up from the portal's sign-in page there as well: see [Whose accounts the sign-in page opens](/en/admin/registration#whose-accounts-the-sign-in-page-opens).
+If you used that link and there is still no sign-up, this tenant has not opened it, or something is still missing. The administrator sees what under Sign-up & Invites; see [Three steps](/en/admin/registration#three-steps).
+
+### Somebody joined, but the reward did not arrive
+
+See how far they are on the Invite page: most rules wait until the new user has used a little. The reward arrives about a minute after that.
+
+An account without a total budget gets no reward, because there is nothing to add to. See [When rewards arrive](/en/admin/registration#when-rewards-arrive).
 
 ### Signed in, but "You have no role yet"
 

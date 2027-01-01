@@ -123,7 +123,7 @@ func (f *fixture) newTenant() (id, slug string) {
 
 func (f *fixture) configure(tenantID string, change Change) Settings {
 	f.t.Helper()
-	settings, err := UpdateSettings(context.Background(), tenantID, change, nil)
+	settings, err := f.svc.UpdateSettings(context.Background(), tenantID, change)
 	if err != nil {
 		f.t.Fatalf("UpdateSettings: %v", err)
 	}
@@ -197,6 +197,11 @@ func (f *fixture) count(query string, args ...any) int {
 		f.t.Fatal(err)
 	}
 	return n
+}
+
+// credit are terms that give the new user usd on the spot.
+func credit(usd float64) *Terms {
+	return &Terms{Rules: []Rule{{To: Invitee, When: WhenSignup, Give: GiveCredit, GiveParams: Params{paramUSD: usd}}}}
 }
 
 func address(name string) string { return name + "-" + uuid.NewString()[:8] + "@example.test" }
