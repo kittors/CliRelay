@@ -70,3 +70,30 @@ func TestVirtualModelOutputLimitStreaming(t *testing.T) {
 		t.Fatalf("calls = %s, want beta", got)
 	}
 }
+
+func TestVirtualModelOutputLimitExcludesEveryMember(t *testing.T) {
+	exec := &vmExecutor{}
+	handler := NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, newVirtualModelManager(t, exec, "alpha", "beta"))
+	p := plan("smart", "alpha", "beta")
+	p.Members[0].MinOutputTokens = 100
+	p.Members[1].MinOutputTokens = 200
+	ctx, _, _, trace := virtualModelContext(p)
+
+	_, _, errMsg := handler.ExecuteWithAuthManager(ctx, "openai", "smart", []byte(`{"max_tokens":50}`), "")
+	if errMsg == nil || errMsg.StatusCode != http.StatusForbidden ||
+		!strings.Contains(errMsg.Error.Error(), "no member this request can use") {
+		t.Fatalf("error = %+v, want no eligible member", errMsg)
+	}
+	if calls := exec.Calls(); len(calls) != 0 {
+		t.Fatalf("downstream calls = %v, want none", calls)
+	}
+	steps := memberSteps(trace)
+	if len(steps) != 2 || steps[0].Reason != routetrace.MemberNotAllowed || steps[1].Reason != routetrace.MemberNotAllowed {
+		t.Fatalf("trace = %+v, want both members skipped", steps)
+	}
+	for _, member := range p.Members {
+		if member.Skip != "" || member.Detail != "" {
+			t.Fatalf("shared plan mutated: %+v", member)
+		}
+	}
+}
