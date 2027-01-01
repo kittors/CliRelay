@@ -41,7 +41,7 @@ func members(plan *handlers.VirtualModelPlan) []string {
 
 func TestPlanVirtualModelSaysWhichMembersARequestMayUse(t *testing.T) {
 	server := virtualModelTestServer(config.VirtualModel{Name: "smart", Strategy: config.VirtualModelStrategyWeighted, Members: []config.VirtualModelMember{
-		{Group: "team", Model: "gpt-5", Weight: 2},
+		{Group: "team", Model: "gpt-5", Weight: 2, MinOutputTokens: 100},
 		{Group: "team", Model: "gpt-4o", Weight: 1},
 		{Model: "claude-sonnet-4-5"},
 		{Model: "o4-mini(low)"},
@@ -59,6 +59,9 @@ func TestPlanVirtualModelSaysWhichMembersARequestMayUse(t *testing.T) {
 	}
 	if detail := plan.Members[1].Detail; !strings.Contains(detail, `"gpt-4o"`) || !strings.Contains(detail, `"team"`) {
 		t.Fatalf("refusal = %q, want the group's refusal of the model", detail)
+	}
+	if plan.Members[0].MinOutputTokens != 100 {
+		t.Fatal("member output minimum was not propagated")
 	}
 	if plan.Members[0].Weight != 2 {
 		t.Fatalf("weight = %d, want the member's own", plan.Members[0].Weight)

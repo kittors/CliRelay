@@ -65,6 +65,8 @@ type VirtualModelMember struct {
 	Weight int `yaml:"weight,omitempty" json:"weight,omitempty"`
 	// TextOnly restricts the member to non-streaming text inference without tools.
 	TextOnly bool `yaml:"text-only,omitempty" json:"text-only,omitempty"`
+	// MinOutputTokens skips this member when the request specifies a smaller positive output limit.
+	MinOutputTokens int `yaml:"min-output-tokens,omitempty" json:"min-output-tokens,omitempty"`
 }
 
 // Weighted reports whether the virtual model picks its first member by weight.
@@ -200,6 +202,9 @@ func validateVirtualModelMembers(vm VirtualModel, names map[string]string, known
 		if member.Weight < 0 || member.Weight > MaxVirtualModelMemberWeight {
 			return fmt.Errorf("member %d of virtual model %q: weight must be between 0 and %d", position, name, MaxVirtualModelMemberWeight)
 		}
+		if member.MinOutputTokens < 0 {
+			return fmt.Errorf("member %d of virtual model %q: min-output-tokens must be nonnegative", position, name)
+		}
 		if member.Weight > 0 {
 			anyWeight = true
 		}
@@ -269,6 +274,7 @@ func sanitizeVirtualModelMembers(members []VirtualModelMember) []VirtualModelMem
 		member.Group = internalrouting.NormalizeGroupName(member.Group)
 		member.Model = strings.TrimSpace(member.Model)
 		member.Weight = min(max(member.Weight, 0), MaxVirtualModelMemberWeight)
+		member.MinOutputTokens = max(member.MinOutputTokens, 0)
 		if member.Model == "" {
 			continue
 		}

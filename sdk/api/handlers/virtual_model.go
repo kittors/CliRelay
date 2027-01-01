@@ -61,6 +61,8 @@ type VirtualModelMember struct {
 	Model    string
 	Weight   int
 	TextOnly bool
+	// MinOutputTokens is the smallest explicit output limit this member accepts.
+	MinOutputTokens int
 	// Skip is why the request may not use the member (routetrace.MemberNotAllowed
 	// or MemberDisabled), empty when it may; Detail says what refused it.
 	Skip   string
