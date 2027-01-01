@@ -9,7 +9,7 @@ import { localize, type Lang } from "./data/zh.ts";
 import * as X from "./data/panel.ts";
 import * as D from "./data/docs.ts";
 import { install as installPortal, portalExtra } from "./data/portal.ts";
-import { adminRegistration, portalRegistration } from "./data/registration.ts";
+import { adminRegistration, portalInvites, portalRegistration } from "./data/registration.ts";
 
 export type Mode = "admin" | "portal" | "key" | "signed-out";
 export const ORIGIN = "https://relay.example.com";
@@ -85,7 +85,9 @@ export async function install(page: Page, mode: Mode, lang: Lang, options: Recor
     const extra: typeof portal =
       mode === "key" ? (path, ...rest) => (path === "/v1/models" || path.endsWith("/public/tutorials") ? portal(path, ...rest) : undefined) : portal;
     const signup: typeof portal = (path, method, body, ...rest) =>
-      (options.signup ? portalRegistration(path, body) : undefined) ?? extra(path, method, body, ...rest);
+      (options.signup ? portalRegistration(path, body) : undefined) ??
+      (options.invites && path === "/v0/portal/invites" ? portalInvites : undefined) ??
+      extra(path, method, body, ...rest);
     await installPortal(page, { ...options, extra: signup, localize: t });
     return;
   }
