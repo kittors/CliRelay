@@ -108,8 +108,17 @@ func (s *Service) tenantTTL(ctx context.Context, tenantID string) (access, refre
 	if s == nil || s.db == nil {
 		return
 	}
+	return tenantTTLFrom(ctx, s.db, tenantID)
+}
+
+// tenantTTLFrom reads the tenant's session lifetimes through a connection or an
+// open transaction.
+func tenantTTLFrom(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, tenantID string) (access, refresh time.Duration) {
+	access, refresh = defaultAccessTTL, defaultRefreshTTL
 	var a, r sql.NullInt64
-	_ = s.db.QueryRowContext(ctx, `SELECT access_token_ttl_seconds, refresh_token_ttl_seconds FROM tenants WHERE id = ?`, tenantID).Scan(&a, &r)
+	_ = db.QueryRowContext(ctx, `SELECT access_token_ttl_seconds, refresh_token_ttl_seconds FROM tenants WHERE id = ?`, tenantID).Scan(&a, &r)
 	if a.Valid && a.Int64 > 0 {
 		access = time.Duration(a.Int64) * time.Second
 	}

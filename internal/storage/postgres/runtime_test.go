@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 69 {
-		t.Fatalf("RuntimeMigrations len = %d, want 69", len(migrations))
+	if len(migrations) != 70 {
+		t.Fatalf("RuntimeMigrations len = %d, want 70", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -302,6 +302,12 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 		!strings.Contains(got.SQL, "usage_rollup_buckets ADD COLUMN IF NOT EXISTS owner_delta DOUBLE PRECISION NOT NULL DEFAULT 0") ||
 		strings.Contains(got.SQL, "UPDATE") {
 		t.Fatalf("owner billed usage migration = %q: %q", got.Version, got.SQL)
+	}
+	// Accounts that exist keep an empty address, so the index must skip them.
+	if got := migrations[69]; got.Version != "202701010001_portal_signup" ||
+		!strings.Contains(got.SQL, "ON end_users(email_key) WHERE email_key <> ''") ||
+		!strings.Contains(got.SQL, "ON signup_records(tenant_id, invite_code_id, email_key) WHERE invite_code_id <> ''") {
+		t.Fatalf("portal sign-up migration = %q: %q", got.Version, got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

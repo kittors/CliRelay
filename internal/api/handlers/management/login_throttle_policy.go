@@ -98,6 +98,29 @@ func defaultThrottlePolicies() map[throttleScope]throttlePolicy {
 			ResetAfter: defaultFailureResetAfter,
 			HardBlock:  false,
 		},
+		// Registration buckets never ban: an office or a school signs up from one
+		// address, and a mistyped invite code is no attack.
+		scopeSignup: {
+			Short:      throttleWindow{Limit: 30, Window: defaultLoginFailureWindow},
+			Long:       throttleWindow{Limit: 200, Window: 24 * time.Hour},
+			Backoff:    []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute},
+			ResetAfter: 2 * time.Hour,
+			HardBlock:  false,
+		},
+		scopeSignupMail: {
+			Short:      throttleWindow{Limit: 15, Window: defaultLoginFailureWindow},
+			Long:       throttleWindow{Limit: 60, Window: 24 * time.Hour},
+			Backoff:    []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute},
+			ResetAfter: 2 * time.Hour,
+			HardBlock:  false,
+		},
+		scopeSignupTenant: {
+			Short:      throttleWindow{Limit: 300, Window: time.Hour},
+			Long:       throttleWindow{Limit: 2000, Window: 24 * time.Hour},
+			Backoff:    []time.Duration{5 * time.Minute, 15 * time.Minute},
+			ResetAfter: 2 * time.Hour,
+			HardBlock:  false,
+		},
 	}
 }
 
@@ -149,7 +172,7 @@ func throttlePoliciesFromConfig(cfg *config.Config) map[throttleScope]throttlePo
 }
 
 // credentialGuessScopes are the buckets that only fill when a stored secret was
-// actually compared. scopeUnauthenticated and scopeRefresh are excluded: they
+// actually compared. scopeUnauthenticated, scopeRefresh and the sign-up buckets are excluded: they
 // carry no guess signal, so the operator-facing "login failure window" knob must
 // not stretch their much shorter windows.
 var credentialGuessScopes = []throttleScope{

@@ -48,6 +48,7 @@ func RegisterManagement(engine *gin.Engine, h *managementhandlers.Handler, opts 
 	registerManagementUsageRoutes(mgmt, h)
 	registerManagementSettingsRoutes(mgmt, h)
 	registerManagementBillingRoutes(mgmt, h)
+	registerManagementRegistrationRoutes(mgmt, h)
 	registerManagementContentModerationRoutes(mgmt, h)
 	registerManagementAPIKeyRoutes(mgmt, h)
 	registerManagementLogRoutes(mgmt, h)

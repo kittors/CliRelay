@@ -24,6 +24,14 @@ const (
 	scopeRefresh
 	scopePortalPassword
 	scopePortalAccount
+	// scopeSignup counts what somebody without an account gets wrong while
+	// registering, and the accounts they open.
+	scopeSignup
+	// scopeSignupMail counts the verification mails one client asks for.
+	scopeSignupMail
+	// scopeSignupTenant counts all verification mails of one tenant, whoever asks:
+	// the last stop before its mail account is emptied from many addresses.
+	scopeSignupTenant
 )
 
 func (s throttleScope) String() string {
@@ -42,6 +50,12 @@ func (s throttleScope) String() string {
 		return "portal_password"
 	case scopePortalAccount:
 		return "portal_account"
+	case scopeSignup:
+		return "signup"
+	case scopeSignupMail:
+		return "signup_mail"
+	case scopeSignupTenant:
+		return "signup_tenant"
 	default:
 		return "unknown"
 	}

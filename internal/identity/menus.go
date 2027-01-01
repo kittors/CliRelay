@@ -115,6 +115,8 @@ var MenuCatalog = []MenuSeed{
 	{Code: "runtime.logs", ParentCode: "group.runtime", Type: "menu", Path: "/runtime/logs", Component: "logs", LabelKey: "shell.nav_logs", Icon: "file-text", PermissionCode: "system.logs.read", SortOrder: 30},
 	// Portal & users: everything about the people who use the gateway
 	{Code: "access.end-users", ParentCode: "group.portal", Type: "menu", Path: "/access/end-users", Component: "end-users", LabelKey: "shell.nav_end_users", Icon: "user-round", PermissionCode: "end_users.read", SortOrder: 10},
+	// How people open an account themselves: switches, mail, invite codes, who did.
+	{Code: "access.registration", ParentCode: "group.portal", Type: "menu", Path: "/access/registration", Component: "registration", LabelKey: "shell.nav_registration", Icon: "user-round-plus", PermissionCode: "end_users.read", SortOrder: 15},
 	// Stable code kept; quota templates belong with the accounts they are bound to.
 	{Code: "system.api-key-permissions", ParentCode: "group.portal", Type: "menu", Path: "/access/api-key-permissions", Component: "api-key-permissions", LabelKey: "shell.nav_api_key_permissions", Icon: "gauge", PermissionCode: "api_key_profiles.read", SortOrder: 20},
 	// What the portal shows: features per template, the service status, access freezes.

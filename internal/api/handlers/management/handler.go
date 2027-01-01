@@ -25,6 +25,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/observability"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/quotareset"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/servicestatus"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/signup"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 	sdkaccess "github.com/router-for-me/CLIProxyAPI/v6/sdk/access"
 	sdkAuth "github.com/router-for-me/CLIProxyAPI/v6/sdk/auth"
@@ -98,6 +99,8 @@ type Handler struct {
 	secretMasking *contentmoderation.SecretMaskingRegistry
 	// billingSvc serves tenant payment settings, plans, bindings, orders and XunhuPay webhooks.
 	billingSvc *billing.Service
+	// signupSvc opens portal accounts for people who register themselves.
+	signupSvc *signup.Service
 }
 
 type trendCacheEntry struct {
