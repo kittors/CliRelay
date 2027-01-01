@@ -38,6 +38,16 @@ var (
 	// raise, and setting one would take away instead of give.
 	ErrRewardMeaningless = errors.New("new accounts have no total limit to add a reward to")
 
+	// ErrInvitePersonal: a user's own code can be paused, not deleted or given
+	// terms of its own.
+	ErrInvitePersonal = errors.New("the code belongs to a user")
+	// ErrInvitesClosed: users cannot invite others right now.
+	ErrInvitesClosed = errors.New("invites are closed")
+
+	ErrTemplateNotFound = errors.New("invite rules not found")
+	// ErrTemplateInUse: the users' codes go by this template.
+	ErrTemplateInUse = errors.New("invite rules are in use")
+
 	ErrNotFound    = errors.New("invite code not found")
 	ErrUnavailable = errors.New("registration storage is unavailable")
 )

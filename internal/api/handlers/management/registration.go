@@ -17,15 +17,16 @@ import (
 //
 //	GET    /registration                       settings, what is still missing, mail channel, totals
 //	PUT    /registration/settings              change some of the settings
-//	PUT    /registration/home                  whether the portal's plain address signs up here (platform)
 //	PUT    /registration/mail                  the mail channel, as a whole
 //	POST   /registration/mail/test             send a mail through it
-//	GET    /registration/invite-codes          list
+//	GET    /registration/invite-codes          list, the operator's codes or the users' own
 //	POST   /registration/invite-codes          one of the operator's wording, or a batch
 //	POST   /registration/invite-codes/batch    enable, disable or delete several
 //	PATCH  /registration/invite-codes/:id      change one
 //	DELETE /registration/invite-codes/:id      remove one; who used it stays on record
-//	GET    /registration/records               who signed up, with which code, and what they got
+//	GET    /registration/records               who signed up, with which code, and what it gives either side
+//
+// What the users' codes give is in invite_rules.go.
 
 func (h *Handler) registrationAdmin(c *gin.Context) (*signup.Service, string, bool) {
 	svc := h.signupService()
@@ -79,23 +80,10 @@ func (h *Handler) respondRegistration(c *gin.Context, svc *signup.Service, tenan
 	if missing == nil {
 		missing = []signup.Missing{}
 	}
-	home, err := svc.Home(c.Request.Context())
-	if err != nil && !errors.Is(err, signup.ErrClosed) {
+	tenant, err := svc.TenantByID(c.Request.Context(), tenantID)
+	if err != nil {
 		respondRegistrationAdminError(c, err)
 		return
-	}
-	principal, _ := principalFromContext(c)
-	here := home.ID == tenantID
-	// The address names the tenant whenever the plain one leads elsewhere, and a
-	// business tenant's always: it was handed out, and the home may move on.
-	slug := ""
-	if (tenantID != identity.SystemTenantID || !here) && principal.EffectiveTenant.ID == tenantID {
-		slug = principal.EffectiveTenant.Slug
-	}
-	// Which other tenant has it is for those to know who can move it.
-	elsewhere := ""
-	if !here && home.ID != identity.SystemTenantID && principal.Has(permissionRegistrationHome) {
-		elsewhere = home.Name
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"settings":       status.Settings,
@@ -104,9 +92,8 @@ func (h *Handler) respondRegistration(c *gin.Context, svc *signup.Service, tenan
 		"reward_applies": status.RewardApplies,
 		"mail":           status.Mail.View(),
 		"stats":          stats,
-		"tenant_slug":    slug,
-		"home":           here,
-		"home_tenant":    elsewhere,
+		"tenant_slug":    tenant.Slug,
+		"tenant_name":    tenant.Name,
 	})
 }
 
@@ -128,7 +115,7 @@ func (h *Handler) PutRegistrationSettings(c *gin.Context) {
 	}
 	// Switching on what cannot work yet is allowed: the answer says what is
 	// missing, and visitors see a closed form until it is there.
-	settings, err := signup.UpdateSettings(c.Request.Context(), tenantID, change, nil)
+	settings, err := svc.UpdateSettings(c.Request.Context(), tenantID, change)
 	if err != nil {
 		respondRegistrationAdminError(c, err)
 		return
@@ -136,33 +123,10 @@ func (h *Handler) PutRegistrationSettings(c *gin.Context) {
 	auditRegistration(c, "registration.settings.update", "portal_registration", tenantID, map[string]any{
 		"enabled": settings.Enabled, "email_verification": settings.EmailVerification,
 		"invite_codes": settings.InviteCodes, "invite_required": settings.InviteRequired,
+		"user_invites": settings.UserInvites, "invite_template": settings.InviteTemplate,
 		"permission_profile_id": settings.PermissionProfileID, "initial_credit_usd": settings.InitialCreditUSD,
 		"daily_limit": settings.DailyLimit,
 	})
-	h.respondRegistration(c, svc, tenantID)
-}
-
-// permissionRegistrationHome: the portal's front page belongs to the platform,
-// so a tenant's own administrators cannot claim it.
-const permissionRegistrationHome = "platform.tenants.update"
-
-func (h *Handler) PutRegistrationHome(c *gin.Context) {
-	svc, tenantID, ok := h.registrationAdmin(c)
-	if !ok {
-		return
-	}
-	var body struct {
-		Home *bool `json:"home"`
-	}
-	if err := c.ShouldBindJSON(&body); err != nil || body.Home == nil {
-		writeInvalidBodyError(c, err)
-		return
-	}
-	if err := svc.SetHome(c.Request.Context(), tenantID, *body.Home); err != nil {
-		respondRegistrationAdminError(c, err)
-		return
-	}
-	auditRegistration(c, "registration.home.update", "portal_registration", tenantID, map[string]any{"home": *body.Home})
 	h.respondRegistration(c, svc, tenantID)
 }
 
@@ -226,6 +190,7 @@ func (h *Handler) GetRegistrationInviteCodes(c *gin.Context) {
 		return
 	}
 	items, total, err := svc.Invites(c.Request.Context(), tenantID, signup.InviteFilter{
+		Kind:   signup.InviteKind(strings.TrimSpace(c.Query("kind"))),
 		Status: signup.InviteStatus(strings.TrimSpace(c.Query("status"))), Query: c.Query("search"), Page: registrationPage(c),
 	})
 	if err != nil {
@@ -252,7 +217,7 @@ func (h *Handler) PostRegistrationInviteCodes(c *gin.Context) {
 		return
 	}
 	auditRegistration(c, "registration.invite.create", "invite_code", items[0].ID, map[string]any{
-		"count": len(items), "reward_usd": items[0].RewardUSD, "max_uses": items[0].MaxUses, "expires_at": items[0].ExpiresAt,
+		"count": len(items), "terms": items[0].Terms, "max_uses": items[0].MaxUses, "expires_at": items[0].ExpiresAt,
 	})
 	c.JSON(http.StatusCreated, gin.H{"items": items})
 }
@@ -273,7 +238,7 @@ func (h *Handler) PatchRegistrationInviteCode(c *gin.Context) {
 		return
 	}
 	auditRegistration(c, "registration.invite.update", "invite_code", invite.ID, map[string]any{
-		"enabled": invite.Enabled, "reward_usd": invite.RewardUSD, "max_uses": invite.MaxUses, "expires_at": invite.ExpiresAt,
+		"enabled": invite.Enabled, "terms": invite.Terms, "max_uses": invite.MaxUses, "expires_at": invite.ExpiresAt,
 	})
 	c.JSON(http.StatusOK, invite)
 }
@@ -284,11 +249,7 @@ func (h *Handler) DeleteRegistrationInviteCode(c *gin.Context) {
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
-	deleted, err := svc.BatchInvites(c.Request.Context(), tenantID, signup.InviteDelete, []string{id})
-	if err == nil && deleted == 0 {
-		err = signup.ErrNotFound
-	}
-	if err != nil {
+	if err := svc.DeleteInvite(c.Request.Context(), tenantID, id); err != nil {
 		respondRegistrationAdminError(c, err)
 		return
 	}

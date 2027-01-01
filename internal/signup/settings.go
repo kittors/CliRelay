@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/router-for-me/CLIProxyAPI/v6/internal/configsync"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/usage"
 )
 
@@ -44,8 +43,12 @@ type Settings struct {
 	// is opened.
 	EmailVerification bool `json:"email_verification"`
 	// InviteCodes shows the invite code field; InviteRequired makes it mandatory.
-	InviteCodes    bool       `json:"invite_codes"`
-	InviteRequired bool       `json:"invite_required"`
+	InviteCodes    bool `json:"invite_codes"`
+	InviteRequired bool `json:"invite_required"`
+	// UserInvites lets users invite with a code of their own; without it only the
+	// operator's codes work. InviteTemplate says what their codes promise.
+	UserInvites    bool       `json:"user_invites"`
+	InviteTemplate string     `json:"invite_template"`
 	DomainMode     DomainMode `json:"email_domain_mode"`
 	Domains        []string   `json:"email_domains"`
 	// PermissionProfileID is the template a new account is bound to.
@@ -63,6 +66,7 @@ type Settings struct {
 func Defaults() Settings {
 	return Settings{
 		EmailVerification: true, DomainMode: DomainsAny, Domains: []string{},
+		UserInvites: true, InviteTemplate: DefaultTemplate,
 		PlanIDs: []string{}, DailyLimit: defaultDailyLimit,
 	}
 }
@@ -73,6 +77,8 @@ type Change struct {
 	EmailVerification   *bool       `json:"email_verification"`
 	InviteCodes         *bool       `json:"invite_codes"`
 	InviteRequired      *bool       `json:"invite_required"`
+	UserInvites         *bool       `json:"user_invites"`
+	InviteTemplate      *string     `json:"invite_template"`
 	DomainMode          *DomainMode `json:"email_domain_mode"`
 	Domains             *[]string   `json:"email_domains"`
 	PermissionProfileID *string     `json:"permission_profile_id"`
@@ -98,6 +104,8 @@ func (s Settings) Apply(change Change) (Settings, error) {
 	set(&next.EmailVerification, change.EmailVerification)
 	set(&next.InviteCodes, change.InviteCodes)
 	set(&next.InviteRequired, change.InviteRequired)
+	set(&next.UserInvites, change.UserInvites)
+	set(&next.InviteTemplate, change.InviteTemplate)
 	set(&next.DomainMode, change.DomainMode)
 	set(&next.DailyLimit, change.DailyLimit)
 	set(&next.InitialCreditUSD, change.InitialCreditUSD)
@@ -152,6 +160,9 @@ func (s Settings) InviteField() bool { return s.InviteCodes }
 // InviteNeeded reports whether an account cannot be opened without a code.
 // "Required" only means something while invite codes are on at all.
 func (s Settings) InviteNeeded() bool { return s.InviteCodes && s.InviteRequired }
+
+// UsersInvite reports whether the codes of users work.
+func (s Settings) UsersInvite() bool { return s.InviteCodes && s.UserInvites }
 
 // DomainAllowed reports whether an address at domain may sign up. A listed
 // domain covers its subdomains.
@@ -220,33 +231,16 @@ func LoadSettings(ctx context.Context, tenantID string) (Settings, int64, error)
 	return settings, version, nil
 }
 
-// UpdateSettings applies change on top of what is stored, again if someone else
-// saved in between. check sees the result before it is stored.
-func UpdateSettings(ctx context.Context, tenantID string, change Change, check func(Settings) error) (Settings, error) {
-	if !usage.ConfigStoreAvailable() {
-		return Settings{}, ErrNotPersistent
-	}
-	var lastErr error
-	for range saveAttempts {
-		current, version, err := LoadSettings(ctx, tenantID)
+// UpdateSettings applies change on top of what is stored.
+func (s *Service) UpdateSettings(ctx context.Context, tenantID string, change Change) (Settings, error) {
+	if change.InviteTemplate != nil {
+		row, _, err := loadRulebook(ctx, tenantID)
 		if err != nil {
 			return Settings{}, err
 		}
-		next, err := current.Apply(change)
-		if err != nil {
-			return Settings{}, err
-		}
-		if check != nil {
-			if err := check(next); err != nil {
-				return Settings{}, err
-			}
-		}
-		if _, lastErr = usage.CompareAndSwapRuntimeSetting(ctx, tenantID, SettingKey, next, version); lastErr == nil {
-			return next, nil
-		}
-		if !errors.Is(lastErr, configsync.ErrVersionConflict) {
-			break
+		if row.pick(*change.InviteTemplate).ID != *change.InviteTemplate {
+			return Settings{}, ErrTemplateNotFound
 		}
 	}
-	return Settings{}, lastErr
+	return swapSetting(ctx, tenantID, SettingKey, LoadSettings, func(current Settings) (Settings, error) { return current.Apply(change) })
 }

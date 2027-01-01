@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/router-for-me/CLIProxyAPI/v6/internal/billing"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/config"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/enduser"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/identity"
@@ -25,6 +27,8 @@ import (
 type registrationFixture struct {
 	t      *testing.T
 	router *gin.Engine
+	// token is the session call sends along, if any.
+	token string
 	// sent is what left, newest last; fail makes the mail server refuse.
 	sent []mailer.Message
 	fail error
@@ -40,7 +44,7 @@ func newRegistrationFixture(t *testing.T) *registrationFixture {
 	}
 	db := usage.RuntimeDB()
 	portalaccounts.CreateSQLiteTables(t, db)
-	if err := errors.Join(signup.InitSQLiteTables(db), mailer.InitSQLiteTable(db)); err != nil {
+	if err := errors.Join(signup.InitSQLiteTables(db), mailer.InitSQLiteTable(db), billing.InitSQLiteTables(db)); err != nil {
 		t.Fatal(err)
 	}
 	for _, tenant := range [][3]string{{identity.SystemTenantID, "system", "system"}, {"00000000-0000-0000-0000-0000000000d1", "acme", "standard"}} {
@@ -68,6 +72,7 @@ func newRegistrationFixture(t *testing.T) *registrationFixture {
 	portal.POST("/registration/code/verify", h.PostPortalRegistrationCodeVerify)
 	portal.POST("/registration/invite", h.PostPortalRegistrationInvite)
 	portal.GET("/auth/me", h.GetPortalMe)
+	portal.GET("/invites", h.GetPortalInvites)
 	// The platform's operator, and the same one working in a business tenant.
 	for prefix, tenant := range map[string]identity.Tenant{
 		"/admin": {ID: identity.SystemTenantID, Slug: "system"},
@@ -75,12 +80,11 @@ func newRegistrationFixture(t *testing.T) *registrationFixture {
 	} {
 		admin := f.router.Group(prefix, func(c *gin.Context) {
 			c.Set(managementPrincipalKey, identity.Principal{EffectiveTenant: tenant, Permissions: map[string]bool{
-				"end_users.write": true, "end_users.read": true, permissionRegistrationHome: true,
+				"end_users.write": true, "end_users.read": true,
 			}})
 		})
 		admin.GET("", h.GetRegistration)
 		admin.PUT("/settings", h.PutRegistrationSettings)
-		admin.PUT("/home", h.PutRegistrationHome)
 		admin.PUT("/mail", h.PutRegistrationMail)
 		admin.POST("/mail/test", h.PostRegistrationMailTest)
 		admin.GET("/invite-codes", h.GetRegistrationInviteCodes)
@@ -89,6 +93,10 @@ func newRegistrationFixture(t *testing.T) *registrationFixture {
 		admin.PATCH("/invite-codes/:id", h.PatchRegistrationInviteCode)
 		admin.DELETE("/invite-codes/:id", h.DeleteRegistrationInviteCode)
 		admin.GET("/records", h.GetRegistrationRecords)
+		admin.GET("/invite-rules", h.GetRegistrationInviteRules)
+		admin.POST("/invite-rules", h.PostRegistrationInviteRules)
+		admin.PUT("/invite-rules/:id", h.PutRegistrationInviteRules)
+		admin.DELETE("/invite-rules/:id", h.DeleteRegistrationInviteRules)
 	}
 	return f
 }
@@ -98,6 +106,9 @@ func (f *registrationFixture) call(method, path, body string, status int, code s
 	f.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	if f.token != "" {
+		req.Header.Set("Authorization", "Bearer "+f.token)
+	}
 	rec := httptest.NewRecorder()
 	f.router.ServeHTTP(rec, req)
 	out := map[string]any{}
@@ -132,22 +143,44 @@ func (f *registrationFixture) open() {
 	f.call(http.MethodPut, "/admin/settings", `{"enabled":true,"invite_codes":true,"initial_credit_usd":2}`, 200, "")
 }
 
+// expectClosed wants a visitor to find nothing, whichever way they ask.
+func (f *registrationFixture) expectClosed(step, tenant string) {
+	f.t.Helper()
+	if got := f.call(http.MethodGet, "/portal/registration?tenant="+url.QueryEscape(tenant), "", 200, ""); len(got) != 1 || got["open"] != false {
+		f.t.Fatalf("%s: a visitor is told %v", step, got)
+	}
+	for path, body := range map[string]string{
+		"/portal/registration/code":        `"email":"alice@example.test"}`,
+		"/portal/registration/code/verify": `"email":"alice@example.test","code":"123456"}`,
+		"/portal/registration/invite":      `"invite_code":"WELCOME"}`,
+		"/portal/registration":             `"email":"alice@example.test","password":"Correct-Horse-42"}`,
+	} {
+		f.call(http.MethodPost, path, `{"tenant":"`+tenant+`",`+body, 403, "registration_closed")
+	}
+}
+
+// signUp goes from the mail to the account and returns its session.
+func (f *registrationFixture) signUp(tenant, email, invite string) (token string) {
+	f.t.Helper()
+	who := `{"tenant":"` + tenant + `","email":"` + email + `"`
+	f.call(http.MethodPost, "/portal/registration/code", who+`}`, 200, "")
+	ticket, _ := f.call(http.MethodPost, "/portal/registration/code/verify", who+`,"code":"`+f.code()+`"}`, 200, "")["ticket"].(string)
+	session := f.call(http.MethodPost, "/portal/registration", who+`,"ticket":"`+ticket+`","password":"Correct-Horse-42","invite_code":"`+invite+`"}`, 200, "")
+	token, _ = session["access_token"].(string)
+	return token
+}
+
+// as reads something with a user's session.
+func (f *registrationFixture) as(token, path string, status int, code string) map[string]any {
+	f.t.Helper()
+	f.token = token
+	defer func() { f.token = "" }()
+	return f.call(http.MethodGet, path, "", status, code)
+}
+
 func TestRegistrationStaysShutUntilItCanWork(t *testing.T) {
 	f := newRegistrationFixture(t)
-	closed := func(step string) {
-		t.Helper()
-		if got := f.call(http.MethodGet, "/portal/registration", "", 200, ""); len(got) != 1 || got["open"] != false {
-			t.Fatalf("%s: a visitor is told %v", step, got)
-		}
-		for path, body := range map[string]string{
-			"/portal/registration/code":        `{"email":"alice@example.test"}`,
-			"/portal/registration/code/verify": `{"email":"alice@example.test","code":"123456"}`,
-			"/portal/registration/invite":      `{"invite_code":"WELCOME"}`,
-			"/portal/registration":             `{"email":"alice@example.test","password":"Correct-Horse-42"}`,
-		} {
-			f.call(http.MethodPost, path, body, 403, "registration_closed")
-		}
-	}
+	closed := func(step string) { t.Helper(); f.expectClosed(step, "system") }
 	closed("out of the box")
 	got := f.call(http.MethodPut, "/admin/settings", `{"enabled":true}`, 200, "")
 	if missing, _ := json.Marshal(got["missing"]); got["open"] != false || string(missing) != `["mail","limits"]` {
@@ -169,66 +202,129 @@ func TestRegistrationStaysShutUntilItCanWork(t *testing.T) {
 	if got = f.call(http.MethodPost, "/admin/mail/test", `{"to":"me@relay.example"}`, 200, ""); got["open"] != true {
 		t.Fatalf("after a mail that arrived: %v", got)
 	}
-	if got = f.call(http.MethodGet, "/portal/registration", "", 200, ""); got["open"] != true || got["initial_credit_usd"] != 2.0 {
+	if got = f.call(http.MethodGet, "/portal/registration?tenant=system", "", 200, ""); got["open"] != true || got["initial_credit_usd"] != 2.0 {
 		t.Fatalf("a visitor is told %v", got)
 	}
 	// Another tenant did not ask for any of it.
-	for _, tenant := range []string{"acme", "nobody"} {
-		if got = f.call(http.MethodGet, "/portal/registration?tenant="+tenant, "", 200, ""); got["open"] != false {
-			t.Fatalf("%s: %v", tenant, got)
-		}
-		f.call(http.MethodPost, "/portal/registration/code", `{"tenant":"`+tenant+`","email":"alice@example.test"}`, 403, "registration_closed")
-	}
+	f.expectClosed("another tenant", "acme")
 	f.call(http.MethodPut, "/admin/settings", `{"enabled":false}`, 200, "")
 	closed("switched off again")
 }
 
-// With everybody in a business tenant, the portal's sign-in page has to offer
-// that tenant's sign-up; the links that tenant handed out keep naming it.
-func TestRegistrationFrontPageLeadsToTheChosenTenant(t *testing.T) {
+// Only the link says whose account it is. The portal's plain address, where the
+// users of every tenant sign in, opens none, whatever the system tenant allows.
+func TestRegistrationGoesByTheLink(t *testing.T) {
 	f := newRegistrationFixture(t)
+	f.open()
 	f.call(http.MethodPut, "/acme/mail", mailForm, 200, "")
 	f.call(http.MethodPost, "/acme/mail/test", `{"to":"me@relay.example","locale":"en"}`, 200, "")
-	got := f.call(http.MethodPut, "/acme/settings", `{"enabled":true,"initial_credit_usd":3}`, 200, "")
-	if got["open"] != true || got["home"] != false || got["home_tenant"] != "" || got["tenant_slug"] != "acme" {
-		t.Fatalf("open, but not on the front page: %v", got)
+	if got := f.call(http.MethodPut, "/acme/settings", `{"enabled":true,"invite_codes":true,"initial_credit_usd":3}`, 200, ""); got["open"] != true || got["tenant_slug"] != "acme" || got["tenant_name"] != "acme" {
+		t.Fatalf("acme: %v", got)
 	}
-	if got = f.call(http.MethodGet, "/portal/registration", "", 200, ""); got["open"] != false {
-		t.Fatalf("the front page offers what nobody put there: %v", got)
-	}
-	f.call(http.MethodPut, "/acme/home", `{}`, 400, "invalid_request_body")
-	if got = f.call(http.MethodPut, "/acme/home", `{"home":true}`, 200, ""); got["home"] != true || got["tenant_slug"] != "acme" {
-		t.Fatalf("on the front page: %v", got)
-	}
-	if got = f.call(http.MethodGet, "/portal/registration", "", 200, ""); got["open"] != true || got["initial_credit_usd"] != 3.0 {
-		t.Fatalf("a visitor of the front page is told %v", got)
-	}
-	// The system tenant's own address has to name it from now on.
-	if got = f.call(http.MethodGet, "/admin", "", 200, ""); got["home"] != false || got["home_tenant"] != "acme" || got["tenant_slug"] != "system" {
+	if got := f.call(http.MethodGet, "/admin", "", 200, ""); got["open"] != true || got["tenant_slug"] != "system" {
 		t.Fatalf("the system tenant: %v", got)
 	}
-	f.call(http.MethodPost, "/portal/registration/code", `{"email":"alice@example.test"}`, 200, "")
-	verified := f.call(http.MethodPost, "/portal/registration/code/verify", `{"email":"alice@example.test","code":"`+f.code()+`"}`, 200, "")
-	ticket, _ := verified["ticket"].(string)
-	f.call(http.MethodPost, "/portal/registration", `{"email":"alice@example.test","ticket":"`+ticket+`","password":"Correct-Horse-42"}`, 200, "")
-	if got = f.call(http.MethodGet, "/acme/records", "", 200, ""); got["total"] != 1.0 {
+	for _, tenant := range []string{"", " ", "nobody"} {
+		f.expectClosed("tenant "+tenant, tenant)
+	}
+	for _, want := range []struct {
+		tenant, name string
+		credit       float64
+	}{{"system", "", 2}, {"acme", "acme", 3}} {
+		if got := f.call(http.MethodGet, "/portal/registration?tenant="+want.tenant, "", 200, ""); got["open"] != true || got["tenant_name"] != want.name || got["initial_credit_usd"] != want.credit {
+			t.Fatalf("a visitor with the link of %s is told %v", want.tenant, got)
+		}
+	}
+	// The codes of one are nothing to the other.
+	f.call(http.MethodPost, "/admin/invite-codes", `{"code":"ONLYSYSTEM"}`, 201, "")
+	f.call(http.MethodPost, "/portal/registration/invite", `{"tenant":"system","invite_code":"ONLYSYSTEM"}`, 200, "")
+	f.call(http.MethodPost, "/portal/registration/invite", `{"tenant":"acme","invite_code":"ONLYSYSTEM"}`, 400, "invite_invalid")
+	f.signUp("acme", "alice@example.test", "")
+	if got := f.call(http.MethodGet, "/acme/records", "", 200, ""); got["total"] != 1.0 {
 		t.Fatalf("the account went elsewhere: %v", got)
 	}
-	f.call(http.MethodPut, "/acme/home", `{"home":false}`, 200, "")
-	if got = f.call(http.MethodGet, "/admin", "", 200, ""); got["home"] != true || got["home_tenant"] != "" || got["tenant_slug"] != "" {
-		t.Fatalf("handed back: %v", got)
+	if got := f.call(http.MethodGet, "/admin/records", "", 200, ""); got["total"] != 0.0 {
+		t.Fatalf("the system tenant sees %v", got)
 	}
+}
+
+// What the operator sets up is what the users' codes give, and a user sees it on
+// a page of their own.
+func TestRegistrationInvitesOfUsers(t *testing.T) {
+	f := newRegistrationFixture(t)
+	f.open()
+	book := f.call(http.MethodGet, "/admin/invite-rules", "", 200, "")
+	if templates, _ := book["templates"].([]any); len(templates) != 5 || book["selected"] != "spend_first" {
+		t.Fatalf("out of the box: %v", book)
+	}
+	ann := f.signUp("system", "ann@example.test", "")
+	me := f.as(ann, "/portal/auth/me", 200, "")
+	page := f.as(ann, "/portal/invites", 200, "")
+	code, _ := page["code"].(string)
+	if me["invites_enabled"] != true || code == "" || page["tenant_slug"] != "system" || page["enabled"] != true || page["reward_applies"] != true || page["total"] != 0.0 {
+		t.Fatalf("ann is told %v and %v", me["invites_enabled"], page)
+	}
+
+	refused := f.call(http.MethodPost, "/admin/invite-rules", `{"name":"Mine","terms":{"rules":[{"to":"inviter","when":"signup","give":"credit","give_params":{"usd":-1}}]}}`, 400, "invalid_field")
+	if at(refused, "error", "details", "field") != "rules[0].give_params.usd" {
+		t.Fatalf("a wrong amount = %v", refused)
+	}
+	book = f.call(http.MethodPost, "/admin/invite-rules", `{"name":"Mine","terms":{"rules":[{"to":"inviter","when":"signup","give":"credit","give_params":{"usd":4}},{"to":"invitee","when":"signup","give":"credit","give_params":{"usd":1}}]}}`, 201, "")
+	templates, _ := book["templates"].([]any)
+	id, _ := at(templates[5], "id").(string)
+	f.call(http.MethodPut, "/admin/settings", `{"invite_template":"nope"}`, 404, "not_found")
+	f.call(http.MethodPut, "/admin/settings", `{"invite_template":"`+id+`"}`, 200, "")
+	f.call(http.MethodDelete, "/admin/invite-rules/"+id, "", 409, "invite_rules_in_use")
+	f.call(http.MethodDelete, "/admin/invite-rules/nope", "", 404, "not_found")
+	if book = f.call(http.MethodPut, "/admin/invite-rules/"+id, `{"name":"Ours","terms":{"rules":[]}}`, 200, ""); book["selected"] != id {
+		t.Fatalf("after a change: %v", book)
+	}
+	f.call(http.MethodPut, "/admin/invite-rules/"+id, `{"name":"Ours","terms":{"rules":[{"to":"inviter","when":"signup","give":"credit","give_params":{"usd":4}},{"to":"invitee","when":"signup","give":"credit","give_params":{"usd":1}}]}}`, 200, "")
+
+	offer := f.call(http.MethodPost, "/portal/registration/invite", `{"tenant":"system","invite_code":"`+code+`"}`, 200, "")
+	if rules, _ := offer["rules"].([]any); offer["reward_usd"] != 1.0 || len(rules) != 1 {
+		t.Fatalf("ann's friend is told %v", offer)
+	}
+	f.signUp("system", "bob@example.test", code)
+	page = f.as(ann, "/portal/invites", 200, "")
+	people, _ := page["people"].([]any)
+	if at(page, "summary", "earned_usd") != 4.0 || len(people) != 1 || at(people[0], "email") != "b***@example.test" {
+		t.Fatalf("ann's page after bob came: %v", page)
+	}
+
+	list := f.call(http.MethodGet, "/admin/invite-codes?kind=personal&search=ann", "", 200, "")
+	items, _ := list["items"].([]any)
+	if list["total"] != 1.0 || at(items[0], "owner", "username") != "ann@example.test" {
+		t.Fatalf("the users' codes: %v", list)
+	}
+	own, _ := at(items[0], "id").(string)
+	f.call(http.MethodPatch, "/admin/invite-codes/"+own, `{"max_uses":1}`, 409, "invite_personal")
+	f.call(http.MethodDelete, "/admin/invite-codes/"+own, "", 409, "invite_personal")
+	records := f.call(http.MethodGet, "/admin/records?search=bob", "", 200, "")
+	items, _ = records["items"].([]any)
+	if at(items[0], "inviter", "username") != "ann@example.test" || len(at(items[0], "rewards").([]any)) != 2 {
+		t.Fatalf("the record says %v", items[0])
+	}
+
+	for _, change := range []string{`{"user_invites":false}`, `{"user_invites":true,"invite_codes":false}`, `{"invite_codes":true,"enabled":false}`} {
+		f.call(http.MethodPut, "/admin/settings", change, 200, "")
+		f.as(ann, "/portal/invites", 403, "invites_closed")
+		if me = f.as(ann, "/portal/auth/me", 200, ""); me["invites_enabled"] != false {
+			t.Fatalf("after %s ann is told %v", change, me["invites_enabled"])
+		}
+	}
+	f.call(http.MethodGet, "/portal/invites", "", 401, "session_revoked")
 }
 
 func TestRegistrationFromMailToSession(t *testing.T) {
 	f := newRegistrationFixture(t)
 	f.open()
-	created := f.call(http.MethodPost, "/admin/invite-codes", `{"code":"WELCOME","reward_usd":5,"max_uses":1,"note":"launch"}`, 201, "")
+	created := f.call(http.MethodPost, "/admin/invite-codes", `{"code":"WELCOME","terms":{"rules":[{"to":"invitee","when":"signup","give":"credit","give_params":{"usd":5}}]},"max_uses":1,"note":"launch"}`, 201, "")
 	items, _ := created["items"].([]any)
 	inviteID, _ := at(items[0], "id").(string)
 
-	const email = `"email":"Alice@Example.test"`
-	f.call(http.MethodPost, "/portal/registration/code", `{"email":"alice"}`, 400, "email_invalid")
+	const email = `"tenant":"system","email":"Alice@Example.test"`
+	f.call(http.MethodPost, "/portal/registration/code", `{"tenant":"system","email":"alice"}`, 400, "email_invalid")
 	sent := f.call(http.MethodPost, "/portal/registration/code", `{`+email+`,"locale":"ru"}`, 200, "")
 	if sent["resend_after_seconds"] != 60.0 || sent["expires_in_seconds"] != 600.0 {
 		t.Fatalf("code sent = %v", sent)
@@ -248,10 +344,10 @@ func TestRegistrationFromMailToSession(t *testing.T) {
 	}
 	ticket, _ := f.call(http.MethodPost, "/portal/registration/code/verify", `{`+email+`,"code":"`+code+`"}`, 200, "")["ticket"].(string)
 
-	if got := f.call(http.MethodPost, "/portal/registration/invite", `{"invite_code":" welcome "}`, 200, ""); got["reward_usd"] != 5.0 {
+	if got := f.call(http.MethodPost, "/portal/registration/invite", `{"tenant":"system","invite_code":" welcome "}`, 200, ""); got["reward_usd"] != 5.0 {
 		t.Fatalf("the code is worth %v", got)
 	}
-	f.call(http.MethodPost, "/portal/registration/invite", `{"invite_code":"WELCOMES"}`, 400, "invite_invalid")
+	f.call(http.MethodPost, "/portal/registration/invite", `{"tenant":"system","invite_code":"WELCOMES"}`, 400, "invite_invalid")
 	form := func(password, invite string) string {
 		return `{` + email + `,"ticket":"` + ticket + `","password":"` + password + `","invite_code":"` + invite + `"}`
 	}
@@ -285,7 +381,7 @@ func TestRegistrationFromMailToSession(t *testing.T) {
 	}
 	f.call(http.MethodPatch, "/admin/invite-codes/"+inviteID, `{"max_uses":5}`, 200, "")
 	f.call(http.MethodPost, "/admin/invite-codes/batch", `{"action":"disable","ids":["`+inviteID+`"]}`, 200, "")
-	f.call(http.MethodPost, "/portal/registration/invite", `{"invite_code":"WELCOME"}`, 400, "invite_disabled")
+	f.call(http.MethodPost, "/portal/registration/invite", `{"tenant":"system","invite_code":"WELCOME"}`, 400, "invite_disabled")
 	f.call(http.MethodDelete, "/admin/invite-codes/"+inviteID, "", 204, "")
 	for _, method := range []string{http.MethodDelete, http.MethodPatch} {
 		f.call(method, "/admin/invite-codes/"+inviteID, `{}`, 404, "not_found")
@@ -297,7 +393,7 @@ func TestRegistrationHidesWhyMailFailed(t *testing.T) {
 	f := newRegistrationFixture(t)
 	f.open()
 	f.fail = &mailer.SendError{Reason: mailer.ReasonAuth, Detail: "535 account relay suspended"}
-	got := f.call(http.MethodPost, "/portal/registration/code", `{"email":"alice@example.test"}`, 424, "mail_send_failed")
+	got := f.call(http.MethodPost, "/portal/registration/code", `{"tenant":"system","email":"alice@example.test"}`, 424, "mail_send_failed")
 	if strings.Contains(string(mustJSON(got)), "suspended") {
 		t.Fatalf("a visitor is told %v", got)
 	}
@@ -306,7 +402,7 @@ func TestRegistrationHidesWhyMailFailed(t *testing.T) {
 	}
 	// The address is not made to wait for a mail that never came.
 	f.fail = nil
-	f.call(http.MethodPost, "/portal/registration/code", `{"email":"alice@example.test"}`, 200, "")
+	f.call(http.MethodPost, "/portal/registration/code", `{"tenant":"system","email":"alice@example.test"}`, 200, "")
 }
 
 func TestRegistrationThrottlesOneClient(t *testing.T) {
@@ -314,9 +410,9 @@ func TestRegistrationThrottlesOneClient(t *testing.T) {
 	f.open()
 	limit := defaultThrottlePolicies()[scopeSignup].Short.Limit
 	for range limit {
-		f.call(http.MethodPost, "/portal/registration/invite", `{"invite_code":"GUESS-ING"}`, 400, "invite_invalid")
+		f.call(http.MethodPost, "/portal/registration/invite", `{"tenant":"system","invite_code":"GUESS-ING"}`, 400, "invite_invalid")
 	}
-	blocked := f.call(http.MethodPost, "/portal/registration/invite", `{"invite_code":"GUESS-ING"}`, 429, "too_many_requests")
+	blocked := f.call(http.MethodPost, "/portal/registration/invite", `{"tenant":"system","invite_code":"GUESS-ING"}`, 429, "too_many_requests")
 	if seconds, _ := at(blocked, "error", "details", "retry_after_seconds").(float64); seconds <= 0 {
 		t.Fatalf("blocked = %v", blocked)
 	}
@@ -325,7 +421,7 @@ func TestRegistrationThrottlesOneClient(t *testing.T) {
 	// Mails have a budget of their own, and it holds for any address.
 	limit = defaultThrottlePolicies()[scopeSignupMail].Short.Limit
 	for i := range limit - 1 {
-		f.call(http.MethodPost, "/portal/registration/code", `{"email":"user`+strings.Repeat("x", i)+`@example.test"}`, 200, "")
+		f.call(http.MethodPost, "/portal/registration/code", `{"tenant":"system","email":"user`+strings.Repeat("x", i)+`@example.test"}`, 200, "")
 	}
-	f.call(http.MethodPost, "/portal/registration/code", `{"email":"onemore@example.test"}`, 429, "too_many_requests")
+	f.call(http.MethodPost, "/portal/registration/code", `{"tenant":"system","email":"onemore@example.test"}`, 429, "too_many_requests")
 }

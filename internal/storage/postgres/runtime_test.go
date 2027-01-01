@@ -11,8 +11,8 @@ import (
 
 func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 	migrations := RuntimeMigrations()
-	if len(migrations) != 70 {
-		t.Fatalf("RuntimeMigrations len = %d, want 70", len(migrations))
+	if len(migrations) != 71 {
+		t.Fatalf("RuntimeMigrations len = %d, want 71", len(migrations))
 	}
 	// Membership table of multi-instance deployments.
 	if migrations[31].Version != "202609250001_cluster_nodes" {
@@ -308,6 +308,12 @@ func TestRuntimeMigrationsCoverCoreTables(t *testing.T) {
 		!strings.Contains(got.SQL, "ON end_users(email_key) WHERE email_key <> ''") ||
 		!strings.Contains(got.SQL, "ON signup_records(tenant_id, invite_code_id, email_key) WHERE invite_code_id <> ''") {
 		t.Fatalf("portal sign-up migration = %q: %q", got.Version, got.SQL)
+	}
+	// The old amounts have to be read before their columns go.
+	if got := migrations[70]; got.Version != "202701010002_invite_rules" ||
+		!strings.Contains(got.SQL, "INSERT INTO signup_rewards") ||
+		strings.Index(got.SQL, "INSERT INTO signup_rewards") > strings.Index(got.SQL, "DROP COLUMN IF EXISTS reward_usd") {
+		t.Fatalf("invite rules migration = %q: %q", got.Version, got.SQL)
 	}
 	// Appended from laterRuntimeMigrations() because migrations.go sits at its
 	// structure-gate size ceiling.

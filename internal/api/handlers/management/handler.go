@@ -69,6 +69,8 @@ type Handler struct {
 	alertService *alerting.Service
 	alertEngine  *alerting.Engine
 	alertSender  *alerting.Dispatcher
+	// stopRewards ends the loop that gives invite rewards (see invite_rules.go).
+	stopRewards context.CancelFunc
 	// poolCache keeps GET /ai-accounts/pool-capacity answers for a few seconds
 	// (see pool_capacity.go).
 	poolCache poolCapacityCache
@@ -197,6 +199,7 @@ func (h *Handler) Close() {
 	h.stopWarmupScheduler()
 	h.stopAlertEngine()
 	h.stopQuotaResetWatcher()
+	h.stopInviteRewards()
 }
 
 // NewHandler creates a new management handler instance.
