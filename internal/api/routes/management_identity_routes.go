@@ -62,6 +62,8 @@ func registerIdentityAuthRoutes(engine *gin.Engine, h *managementhandlers.Handle
 	portal.GET("/access-freezes", h.GetPortalAccessFreezes)
 	// Self-service portal billing (checkout & order history).
 	registerPortalBillingRoutes(portal, h)
+	// Opening an account oneself, while the tenant allows it.
+	registerPortalRegistrationRoutes(portal, h)
 }
 
 func registerManagementIdentityRoutes(group *gin.RouterGroup, h *managementhandlers.Handler) {

@@ -27,6 +27,8 @@ func surfaceForScope(scope throttleScope) string {
 		return authevents.SurfaceAdminLogin
 	case scopePortalPassword, scopePortalAccount:
 		return authevents.SurfacePortalLogin
+	case scopeSignup, scopeSignupMail, scopeSignupTenant:
+		return authevents.SurfacePortalSignup
 	case scopeRefresh:
 		return authevents.SurfaceRefresh
 	default:

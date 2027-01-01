@@ -19,6 +19,16 @@ If it was the right door, check the **username** next: not the display name, and
 
 Wait as long as the page says, or have an administrator reset the password.
 
+### The sign-up code does not arrive
+
+Look in the spam folder, wait a minute and press Send again. One address gets at most 10 codes a day.
+
+Still nothing? Ask the administrator to send a test email under Sign-up & Invites → Email. If it fails, the reason is shown there; see [The test email did not arrive](/en/admin/registration#the-test-email-did-not-arrive).
+
+### No "Create an account" on the sign-in page
+
+Sign-up is closed, or something is still missing. Under Sign-up & Invites, the line below Open sign-up says what; see [Three steps](/en/admin/registration#three-steps).
+
 ### Signed in, but "You have no role yet"
 
 The account is fine; it only lacks a role. A tenant administrator picks one under Admin Members.

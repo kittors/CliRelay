@@ -473,6 +473,7 @@ export function answer(path: string, write: boolean, body: string | null, lang: 
         "portal-keys": true,
         announcements: true,
         tutorials: true,
+        registration: true,
       },
     };
   }

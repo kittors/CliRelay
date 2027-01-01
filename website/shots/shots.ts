@@ -534,6 +534,88 @@ export const SHOTS: Record<string, Shot> = {
     ],
   },
 
+  // ── 自助注册 ──
+  "signup-settings": {
+    path: "/access/registration",
+    size: [1240, 1130],
+    marks: (page, say) => [
+      [page.getByRole("tablist").first(), "r"],
+      [page.getByRole("switch", { name: say("开放注册", "Open sign-up") }), "r"],
+      [page.getByRole("switch", { name: say("邀请码", "Invite codes"), exact: true }), "r"],
+      [page.getByLabel(say("自带额度", "Starting credit")), "r"],
+      [page.getByTestId("signup-preview").locator("form"), "tr"],
+    ],
+  },
+  "signup-mail": {
+    path: "/access/registration?tab=mail",
+    size: [1240, 1230],
+    prepare: (page, say) => page.getByLabel(say("发一封测试邮件", "Send a test email")).fill("me@example.com"),
+    marks: (page, say) => [
+      [page.getByRole("combobox", { name: say("邮件服务", "Mail service") }), "tr"],
+      [page.getByLabel(say("密码", "Password"), { exact: true }), "tr"],
+      [page.getByLabel(say("发件地址", "From address")), "tr"],
+      [button(page, say("发测试邮件", "Send test email")), "tr"],
+      [page.getByTestId("mail-preview"), "tr"],
+    ],
+  },
+  "signup-invite-new": {
+    path: "/access/registration?tab=invites",
+    size: TALL,
+    prepare: async (page, say) => {
+      await button(page, say("新建邀请码", "New invite code")).first().click();
+      await pause(page);
+      await dialog(page).getByLabel(say("奖励额度", "Reward")).fill("20");
+      await dialog(page).getByLabel(say("备注", "Note")).fill(say("给林一", "For Alice"));
+    },
+    crop: (page) => [dialog(page)],
+    marks: (page, say) => [
+      [dialog(page).getByRole("radio", { name: say("自己起一个", "Your own") }), "tr"],
+      [dialog(page).getByLabel(say("奖励额度", "Reward")), "l"],
+      [dialog(page).getByLabel(say("每个码能用几次", "Uses per code")), "r"],
+      [dialog(page).getByRole("radiogroup", { name: say("到期时间", "Expires") }), "tr"],
+    ],
+  },
+  "signup-invites": {
+    path: "/access/registration?tab=invites",
+    size: [1320, 620],
+    marks: (page, say) => [
+      [button(page, say("新建邀请码", "New invite code")), "tr"],
+      [rows(page).nth(0).getByRole("link"), "tr"],
+      [button(page, say("复制邀请链接", "Copy invite link")).first(), "tl"],
+    ],
+  },
+  "signup-portal": {
+    path: "/portal?signup=1",
+    mode: "signed-out",
+    options: { portal: true, signup: true },
+    size: PORTAL,
+    marks: (page, say) => [
+      [page.getByRole("textbox", { name: say("邮箱", "Email") }), "tr"],
+      [page.getByTestId("portal-entry-submit"), "tr"],
+      [page.getByTestId("portal-entry-switch"), "tr"],
+    ],
+  },
+  "signup-portal-details": {
+    path: "/portal?invite=FRIENDS",
+    mode: "signed-out",
+    options: { portal: true, signup: true },
+    size: PORTAL,
+    prepare: async (page, say) => {
+      await page.getByRole("textbox", { name: say("邮箱", "Email") }).fill("nora.w@example.com");
+      await page.getByTestId("portal-entry-submit").click();
+      await pause(page);
+      await page.getByRole("textbox", { name: say("邮箱验证码，6 位数字", "6-digit email code") }).fill("482916");
+      await pause(page, 1800);
+      await page.locator("[autocomplete=new-password]").fill("Example-Passw0rd");
+      await pause(page);
+    },
+    marks: (page, say) => [
+      [page.locator("[autocomplete=new-password]"), "tr"],
+      [page.getByRole("textbox", { name: say("邀请码", "Invite code") }), "tr"],
+      [page.getByTestId("portal-entry-submit"), "tr"],
+    ],
+  },
+
   // ── 后台成员与角色 ──
   members: {
     path: "/governance/users",

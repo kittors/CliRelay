@@ -9,6 +9,7 @@ import { localize, type Lang } from "./data/zh.ts";
 import * as X from "./data/panel.ts";
 import * as D from "./data/docs.ts";
 import { install as installPortal, portalExtra } from "./data/portal.ts";
+import { adminRegistration, portalRegistration } from "./data/registration.ts";
 
 export type Mode = "admin" | "portal" | "key" | "signed-out";
 export const ORIGIN = "https://relay.example.com";
@@ -83,7 +84,9 @@ export async function install(page: Page, mode: Mode, lang: Lang, options: Recor
     // 只拿着一把 Key 的人：没有账号的那些接口，模型照样能查。
     const extra: typeof portal =
       mode === "key" ? (path, ...rest) => (path === "/v1/models" || path.endsWith("/public/tutorials") ? portal(path, ...rest) : undefined) : portal;
-    await installPortal(page, { ...options, extra, localize: t });
+    const signup: typeof portal = (path, method, body, ...rest) =>
+      (options.signup ? portalRegistration(path, body) : undefined) ?? extra(path, method, body, ...rest);
+    await installPortal(page, { ...options, extra: signup, localize: t });
     return;
   }
 
@@ -101,7 +104,7 @@ export async function install(page: Page, mode: Mode, lang: Lang, options: Recor
         headers: { "x-cpa-version": D.VERSION, "x-cpa-build-date": "2026-12-28T06:10:00Z" },
       });
 
-    const special = D.answer(path, write, request.postData(), lang);
+    const special = adminRegistration(path, write, request.postData()) ?? D.answer(path, write, request.postData(), lang);
     if (special !== undefined) return json(special);
 
     const fixed: Record<string, () => unknown> = {

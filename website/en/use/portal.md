@@ -19,6 +19,8 @@ Ask whoever gave you the key what `your-host` is. The older addresses `/manage/a
 
 </Shot>
 
+No account yet? Look for Create an account at the bottom of the tank. Enter your email, type the code you receive and choose a password. If you have an invite code, add it for extra credit. Without that button, sign-up is closed; ask your administrator for an account.
+
 A few wrong attempts in a row lock the sign-in for a while; the page says how long. If you forgot the password, ask your administrator to reset it.
 
 ## How much is left

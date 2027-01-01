@@ -137,3 +137,7 @@ func timeBucketCase(column string, bounds []time.Time, layout string) (string, [
 	expr.WriteString(" END")
 	return expr.String(), args, keys
 }
+
+// DayStartUTC is the midnight before t in the usage timezone: where the daily
+// quotas and everything else that counts "today" start over.
+func DayStartUTC(t time.Time) time.Time { return cutoffStartUTCAt(t, 1) }

@@ -119,7 +119,9 @@ func permissionForManagementRequest(method, path string) string {
 			return "api_keys.write"
 		}
 		return "api_keys.read"
-	case strings.HasPrefix(relative, "/end-users"):
+	// Sign-ups make the same accounts an administrator makes on /end-users, and
+	// invite codes give the same quota: one permission for both.
+	case strings.HasPrefix(relative, "/end-users"), relative == "/registration", strings.HasPrefix(relative, "/registration/"):
 		if write {
 			return "end_users.write"
 		}
