@@ -17,6 +17,7 @@ import (
 //
 //	GET    /registration                       settings, what is still missing, mail channel, totals
 //	PUT    /registration/settings              change some of the settings
+//	PUT    /registration/home                  whether the portal's plain address signs up here (platform)
 //	PUT    /registration/mail                  the mail channel, as a whole
 //	POST   /registration/mail/test             send a mail through it
 //	GET    /registration/invite-codes          list
@@ -78,11 +79,23 @@ func (h *Handler) respondRegistration(c *gin.Context, svc *signup.Service, tenan
 	if missing == nil {
 		missing = []signup.Missing{}
 	}
-	// The address of a business tenant's form names the tenant; the system
-	// tenant's is the plain one.
+	home, err := svc.Home(c.Request.Context())
+	if err != nil && !errors.Is(err, signup.ErrClosed) {
+		respondRegistrationAdminError(c, err)
+		return
+	}
+	principal, _ := principalFromContext(c)
+	here := home.ID == tenantID
+	// The address names the tenant whenever the plain one leads elsewhere, and a
+	// business tenant's always: it was handed out, and the home may move on.
 	slug := ""
-	if principal, ok := principalFromContext(c); ok && tenantID != identity.SystemTenantID && principal.EffectiveTenant.ID == tenantID {
+	if (tenantID != identity.SystemTenantID || !here) && principal.EffectiveTenant.ID == tenantID {
 		slug = principal.EffectiveTenant.Slug
+	}
+	// Which other tenant has it is for those to know who can move it.
+	elsewhere := ""
+	if !here && home.ID != identity.SystemTenantID && principal.Has(permissionRegistrationHome) {
+		elsewhere = home.Name
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"settings":       status.Settings,
@@ -92,6 +105,8 @@ func (h *Handler) respondRegistration(c *gin.Context, svc *signup.Service, tenan
 		"mail":           status.Mail.View(),
 		"stats":          stats,
 		"tenant_slug":    slug,
+		"home":           here,
+		"home_tenant":    elsewhere,
 	})
 }
 
@@ -124,6 +139,30 @@ func (h *Handler) PutRegistrationSettings(c *gin.Context) {
 		"permission_profile_id": settings.PermissionProfileID, "initial_credit_usd": settings.InitialCreditUSD,
 		"daily_limit": settings.DailyLimit,
 	})
+	h.respondRegistration(c, svc, tenantID)
+}
+
+// permissionRegistrationHome: the portal's front page belongs to the platform,
+// so a tenant's own administrators cannot claim it.
+const permissionRegistrationHome = "platform.tenants.update"
+
+func (h *Handler) PutRegistrationHome(c *gin.Context) {
+	svc, tenantID, ok := h.registrationAdmin(c)
+	if !ok {
+		return
+	}
+	var body struct {
+		Home *bool `json:"home"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || body.Home == nil {
+		writeInvalidBodyError(c, err)
+		return
+	}
+	if err := svc.SetHome(c.Request.Context(), tenantID, *body.Home); err != nil {
+		respondRegistrationAdminError(c, err)
+		return
+	}
+	auditRegistration(c, "registration.home.update", "portal_registration", tenantID, map[string]any{"home": *body.Home})
 	h.respondRegistration(c, svc, tenantID)
 }
 

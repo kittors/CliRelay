@@ -22,7 +22,8 @@ import (
 //	POST /v0/portal/registration/invite        what an invite code is worth
 //	POST /v0/portal/registration               open the account and sign in
 //
-// Every one names the tenant by its slug; without one it is the system tenant.
+// Every one names the tenant by its slug; without one it is the home of the
+// portal's plain address (signup.HomeKey).
 // Each refuses on its own while registration is closed: that the page hides its
 // link keeps nobody from calling.
 

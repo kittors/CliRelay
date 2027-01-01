@@ -168,6 +168,17 @@ If that is not enough, turn on Invite code required, or accept only a few well-k
 
 Each tenant has its own switches, codes and mailbox, and they do not affect each other. The link of a tenant carries its name; copy it from below Open sign-up and it is right.
 
+### Whose accounts the sign-in page opens
+
+All tenants share the portal's sign-in page, and accounts opened from there **belong to the system tenant at first**. If your users are all in a business tenant:
+
+1. Switch to that tenant at the top right and turn on Open sign-up.
+2. Turn on Sign up from the portal's sign-in page below it.
+
+The sign-in page then offers sign-up, too, and the new accounts belong to this tenant. Only one tenant can have it at a time; turning it on elsewhere takes it from the one before. Links you already handed out keep working.
+
+Only the platform's administrators decide this (`platform.tenants.update`); a tenant's own administrator does not see it. Without it the tenant's link works just the same, there is only no button on the sign-in page.
+
 ## Who can change this page
 
 Whoever can change [portal users](/en/admin/portal-users): `end_users.read` to look and `end_users.write` to change. Among the ready-made roles those are the tenant administrator and the user operator.

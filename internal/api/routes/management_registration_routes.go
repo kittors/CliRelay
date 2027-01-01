@@ -8,6 +8,7 @@ import (
 func registerManagementRegistrationRoutes(group *gin.RouterGroup, h *managementhandlers.Handler) {
 	group.GET("/registration", h.GetRegistration)
 	group.PUT("/registration/settings", h.PutRegistrationSettings)
+	group.PUT("/registration/home", h.PutRegistrationHome)
 	group.PUT("/registration/mail", h.PutRegistrationMail)
 	group.POST("/registration/mail/test", h.PostRegistrationMailTest)
 	group.GET("/registration/invite-codes", h.GetRegistrationInviteCodes)

@@ -29,6 +29,8 @@ Still nothing? Ask the administrator to send a test email under Sign-up & Invite
 
 Sign-up is closed, or something is still missing. Under Sign-up & Invites, the line below Open sign-up says what; see [Three steps](/en/admin/registration#three-steps).
 
+If sign-up was opened in a business tenant, turn on Sign up from the portal's sign-in page there as well: see [Whose accounts the sign-in page opens](/en/admin/registration#whose-accounts-the-sign-in-page-opens).
+
 ### Signed in, but "You have no role yet"
 
 The account is fine; it only lacks a role. A tenant administrator picks one under Admin Members.

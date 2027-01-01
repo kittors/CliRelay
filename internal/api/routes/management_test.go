@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 496; got != want {
+	if got, want := len(routes), 497; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -259,6 +259,7 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodGet, "/v0/management/portal-appearance", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/portal-appearance", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/registration", "end_users.read"},
+		{http.MethodPut, "/v0/management/registration/home", "platform.tenants.update"},
 		{http.MethodPut, "/v0/management/registration/mail", "end_users.write"},
 		{http.MethodGet, "/v0/management/registration/records", "end_users.read"},
 		{http.MethodPatch, "/v0/management/registration/invite-codes/secret", "end_users.write"},
@@ -524,6 +525,7 @@ func expectedManagementRoutes() []string {
 		"PUT /v0/management/alerts/settings",
 		"GET /v0/management/registration",
 		"PUT /v0/management/registration/settings",
+		"PUT /v0/management/registration/home",
 		"PUT /v0/management/registration/mail",
 		"POST /v0/management/registration/mail/test",
 		"GET /v0/management/registration/invite-codes",

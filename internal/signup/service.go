@@ -3,7 +3,6 @@ package signup
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"strings"
 	"time"
 
@@ -150,28 +149,18 @@ func (s *Service) open(ctx context.Context, tenantID string) (Status, error) {
 }
 
 // Tenant resolves the tenant a sign-up page belongs to: the one named by slug,
-// or the system tenant. An unknown, suspended or expired one is simply closed.
+// or the home of the portal's plain address.
 func (s *Service) Tenant(ctx context.Context, slug string) (string, error) {
 	if !s.usable() {
 		return "", ErrClosed
 	}
-	column, value := "slug", strings.ToLower(strings.TrimSpace(slug))
-	if value == "" {
-		column, value = "id", identity.SystemTenantID
+	slug = strings.ToLower(strings.TrimSpace(slug))
+	if slug == "" {
+		home, err := s.Home(ctx)
+		return home.ID, err
 	}
-	var id, kind, status string
-	var expires sql.NullTime
-	err := s.db.QueryRowContext(ctx, `SELECT id, type, status, expires_at FROM tenants WHERE `+column+` = ?`, value).Scan(&id, &kind, &status, &expires)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrClosed
-	}
-	if err != nil {
-		return "", err
-	}
-	if status != "active" || (kind != "system" && expires.Valid && !expires.Time.After(s.clock())) {
-		return "", ErrClosed
-	}
-	return id, nil
+	tenant, err := s.activeTenant(ctx, "slug", slug)
+	return tenant.ID, err
 }
 
 // checkEmail normalizes an address and holds it against the domain rule.
