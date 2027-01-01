@@ -41,6 +41,8 @@ const overview = {
   mail,
   stats: { today: 6, total: 148, with_invite: 61, reward_usd: 540, credit_usd: 740, active_invites: 3 },
   tenant_slug: "",
+  home: true,
+  home_tenant: "",
 };
 
 const invite = (id: number, code: string, note: string, reward: number, max: number, used: number, expires: number | null, status = "active") => ({

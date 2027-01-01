@@ -68,19 +68,28 @@ func newRegistrationFixture(t *testing.T) *registrationFixture {
 	portal.POST("/registration/code/verify", h.PostPortalRegistrationCodeVerify)
 	portal.POST("/registration/invite", h.PostPortalRegistrationInvite)
 	portal.GET("/auth/me", h.GetPortalMe)
-	admin := f.router.Group("/admin", func(c *gin.Context) {
-		c.Set(managementPrincipalKey, identity.Principal{EffectiveTenant: identity.Tenant{ID: identity.SystemTenantID}, Permissions: map[string]bool{"end_users.write": true, "end_users.read": true}})
-	})
-	admin.GET("", h.GetRegistration)
-	admin.PUT("/settings", h.PutRegistrationSettings)
-	admin.PUT("/mail", h.PutRegistrationMail)
-	admin.POST("/mail/test", h.PostRegistrationMailTest)
-	admin.GET("/invite-codes", h.GetRegistrationInviteCodes)
-	admin.POST("/invite-codes", h.PostRegistrationInviteCodes)
-	admin.POST("/invite-codes/batch", h.PostRegistrationInviteCodesBatch)
-	admin.PATCH("/invite-codes/:id", h.PatchRegistrationInviteCode)
-	admin.DELETE("/invite-codes/:id", h.DeleteRegistrationInviteCode)
-	admin.GET("/records", h.GetRegistrationRecords)
+	// The platform's operator, and the same one working in a business tenant.
+	for prefix, tenant := range map[string]identity.Tenant{
+		"/admin": {ID: identity.SystemTenantID, Slug: "system"},
+		"/acme":  {ID: "00000000-0000-0000-0000-0000000000d1", Slug: "acme"},
+	} {
+		admin := f.router.Group(prefix, func(c *gin.Context) {
+			c.Set(managementPrincipalKey, identity.Principal{EffectiveTenant: tenant, Permissions: map[string]bool{
+				"end_users.write": true, "end_users.read": true, permissionRegistrationHome: true,
+			}})
+		})
+		admin.GET("", h.GetRegistration)
+		admin.PUT("/settings", h.PutRegistrationSettings)
+		admin.PUT("/home", h.PutRegistrationHome)
+		admin.PUT("/mail", h.PutRegistrationMail)
+		admin.POST("/mail/test", h.PostRegistrationMailTest)
+		admin.GET("/invite-codes", h.GetRegistrationInviteCodes)
+		admin.POST("/invite-codes", h.PostRegistrationInviteCodes)
+		admin.POST("/invite-codes/batch", h.PostRegistrationInviteCodesBatch)
+		admin.PATCH("/invite-codes/:id", h.PatchRegistrationInviteCode)
+		admin.DELETE("/invite-codes/:id", h.DeleteRegistrationInviteCode)
+		admin.GET("/records", h.GetRegistrationRecords)
+	}
 	return f
 }
 
@@ -172,6 +181,43 @@ func TestRegistrationStaysShutUntilItCanWork(t *testing.T) {
 	}
 	f.call(http.MethodPut, "/admin/settings", `{"enabled":false}`, 200, "")
 	closed("switched off again")
+}
+
+// With everybody in a business tenant, the portal's sign-in page has to offer
+// that tenant's sign-up; the links that tenant handed out keep naming it.
+func TestRegistrationFrontPageLeadsToTheChosenTenant(t *testing.T) {
+	f := newRegistrationFixture(t)
+	f.call(http.MethodPut, "/acme/mail", mailForm, 200, "")
+	f.call(http.MethodPost, "/acme/mail/test", `{"to":"me@relay.example","locale":"en"}`, 200, "")
+	got := f.call(http.MethodPut, "/acme/settings", `{"enabled":true,"initial_credit_usd":3}`, 200, "")
+	if got["open"] != true || got["home"] != false || got["home_tenant"] != "" || got["tenant_slug"] != "acme" {
+		t.Fatalf("open, but not on the front page: %v", got)
+	}
+	if got = f.call(http.MethodGet, "/portal/registration", "", 200, ""); got["open"] != false {
+		t.Fatalf("the front page offers what nobody put there: %v", got)
+	}
+	f.call(http.MethodPut, "/acme/home", `{}`, 400, "invalid_request_body")
+	if got = f.call(http.MethodPut, "/acme/home", `{"home":true}`, 200, ""); got["home"] != true || got["tenant_slug"] != "acme" {
+		t.Fatalf("on the front page: %v", got)
+	}
+	if got = f.call(http.MethodGet, "/portal/registration", "", 200, ""); got["open"] != true || got["initial_credit_usd"] != 3.0 {
+		t.Fatalf("a visitor of the front page is told %v", got)
+	}
+	// The system tenant's own address has to name it from now on.
+	if got = f.call(http.MethodGet, "/admin", "", 200, ""); got["home"] != false || got["home_tenant"] != "acme" || got["tenant_slug"] != "system" {
+		t.Fatalf("the system tenant: %v", got)
+	}
+	f.call(http.MethodPost, "/portal/registration/code", `{"email":"alice@example.test"}`, 200, "")
+	verified := f.call(http.MethodPost, "/portal/registration/code/verify", `{"email":"alice@example.test","code":"`+f.code()+`"}`, 200, "")
+	ticket, _ := verified["ticket"].(string)
+	f.call(http.MethodPost, "/portal/registration", `{"email":"alice@example.test","ticket":"`+ticket+`","password":"Correct-Horse-42"}`, 200, "")
+	if got = f.call(http.MethodGet, "/acme/records", "", 200, ""); got["total"] != 1.0 {
+		t.Fatalf("the account went elsewhere: %v", got)
+	}
+	f.call(http.MethodPut, "/acme/home", `{"home":false}`, 200, "")
+	if got = f.call(http.MethodGet, "/admin", "", 200, ""); got["home"] != true || got["home_tenant"] != "" || got["tenant_slug"] != "" {
+		t.Fatalf("handed back: %v", got)
+	}
 }
 
 func TestRegistrationFromMailToSession(t *testing.T) {
