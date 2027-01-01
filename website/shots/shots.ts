@@ -540,10 +540,10 @@ export const SHOTS: Record<string, Shot> = {
     size: [1240, 1130],
     marks: (page, say) => [
       [page.getByRole("tablist").first(), "r"],
-      [page.getByRole("switch", { name: say("开放注册", "Open sign-up") }), "bl"],
-      [page.getByRole("switch", { name: say("邀请码", "Invite codes"), exact: true }), "bl"],
-      [page.getByLabel(say("自带额度", "Starting credit")), "bl"],
-      [page.getByTestId("signup-preview"), "tr"],
+      [page.getByRole("switch", { name: say("开放注册", "Open sign-up") }), "r"],
+      [page.getByRole("switch", { name: say("邀请码", "Invite codes"), exact: true }), "r"],
+      [page.getByLabel(say("自带额度", "Starting credit")), "r"],
+      [page.getByTestId("signup-preview").locator("form"), "tr"],
     ],
   },
   "signup-mail": {
@@ -570,8 +570,8 @@ export const SHOTS: Record<string, Shot> = {
     crop: (page) => [dialog(page)],
     marks: (page, say) => [
       [dialog(page).getByRole("radio", { name: say("自己起一个", "Your own") }), "tr"],
-      [dialog(page).getByLabel(say("奖励额度", "Reward")), "tr"],
-      [dialog(page).getByLabel(say("每个码能用几次", "Uses per code")), "tr"],
+      [dialog(page).getByLabel(say("奖励额度", "Reward")), "l"],
+      [dialog(page).getByLabel(say("每个码能用几次", "Uses per code")), "r"],
       [dialog(page).getByRole("radiogroup", { name: say("到期时间", "Expires") }), "tr"],
     ],
   },
@@ -579,7 +579,7 @@ export const SHOTS: Record<string, Shot> = {
     path: "/access/registration?tab=invites",
     size: [1320, 620],
     marks: (page, say) => [
-      [button(page, say("新建邀请码", "New invite code")), "bl"],
+      [button(page, say("新建邀请码", "New invite code")), "tr"],
       [rows(page).nth(0).getByRole("link"), "tr"],
       [button(page, say("复制邀请链接", "Copy invite link")).first(), "tl"],
     ],
