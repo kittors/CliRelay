@@ -36,6 +36,7 @@ const zhSidebar = sidebar("/", [
     [
       ["admin/roles", "后台成员与角色"],
       ["admin/portal-users", "建门户用户并发给对方"],
+      ["admin/registration", "注册与邀请码"],
       ["admin/quota-templates", "额度模板"],
       ["admin/portal-settings", "门户设置"],
       ["admin/tutorials", "使用教程"],
@@ -98,6 +99,7 @@ const enSidebar = sidebar("/en/", [
     [
       ["admin/roles", "Admin members and roles"],
       ["admin/portal-users", "Add a portal user"],
+      ["admin/registration", "Sign-up and invites"],
       ["admin/quota-templates", "Quota templates"],
       ["admin/portal-settings", "Portal settings"],
       ["admin/tutorials", "Guides"],

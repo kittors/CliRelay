@@ -587,6 +587,7 @@ func isTenantScopedManagementPath(path string) bool {
 		relative == "/service-status", relative == "/quota-resets", relative == "/portal-access", relative == "/portal-appearance",
 		relative == "/announcements", strings.HasPrefix(relative, "/announcements/"),
 		relative == "/tutorials", strings.HasPrefix(relative, "/tutorials/"),
+		relative == "/registration", strings.HasPrefix(relative, "/registration/"),
 		relative == "/billing", strings.HasPrefix(relative, "/billing/"):
 		return true
 	// Tenant auth-file quota/connectivity probes use /api-call with a

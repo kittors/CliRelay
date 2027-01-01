@@ -19,6 +19,24 @@ If it was the right door, check the **username** next: not the display name, and
 
 Wait as long as the page says, or have an administrator reset the password.
 
+### The sign-up code does not arrive
+
+Look in the spam folder, wait a minute and press Send again. One address gets at most 10 codes a day.
+
+Still nothing? Ask the administrator to send a test email under Sign-up & Invites → Email. If it fails, the reason is shown there; see [The test email did not arrive](/en/admin/registration#the-test-email-did-not-arrive).
+
+### The sign-in page does not offer sign-up
+
+`/manage/portal` is for signing in only. To sign up you need the **sign-up link** from your administrator, which looks like `/manage/portal?tenant=…`.
+
+If you used that link and there is still no sign-up, this tenant has not opened it, or something is still missing. The administrator sees what under Sign-up & Invites; see [Three steps](/en/admin/registration#three-steps).
+
+### Somebody joined, but the reward did not arrive
+
+See how far they are on the Invite page: most rules wait until the new user has used a little. The reward arrives about a minute after that.
+
+An account without a total budget gets no reward, because there is nothing to add to. See [When rewards arrive](/en/admin/registration#when-rewards-arrive).
+
 ### Signed in, but "You have no role yet"
 
 The account is fine; it only lacks a role. A tenant administrator picks one under Admin Members.

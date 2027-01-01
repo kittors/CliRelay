@@ -43,6 +43,7 @@ func (h *Handler) throttlePolicySnapshot() []gin.H {
 	scopes := []throttleScope{
 		scopeUnauthenticated, scopeManagementKey, scopeUserPassword,
 		scopeUserAccount, scopeRefresh, scopePortalPassword, scopePortalAccount,
+		scopeSignup, scopeSignupMail, scopeSignupTenant,
 	}
 	rendered := make([]gin.H, 0, len(scopes))
 	for _, scope := range scopes {
@@ -78,6 +79,8 @@ func throttleKeyDimension(scope throttleScope) string {
 	switch scope {
 	case scopeUserAccount, scopePortalAccount:
 		return "username"
+	case scopeSignupTenant:
+		return "tenant"
 	default:
 		return "client_ip"
 	}

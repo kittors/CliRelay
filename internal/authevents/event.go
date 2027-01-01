@@ -31,6 +31,7 @@ const (
 const (
 	SurfaceAdminLogin    = "admin_login"
 	SurfacePortalLogin   = "portal_login"
+	SurfacePortalSignup  = "portal_signup"
 	SurfaceManagementKey = "management_key"
 	SurfaceRefresh       = "refresh"
 	SurfaceRequest       = "request"

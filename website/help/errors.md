@@ -83,4 +83,24 @@
 | 409 | `version_conflict` | 你打开之后别人改过，刷新再改 |
 | 409 | `protected_resource` | 受保护的项目，不能改或删，比如现成角色 |
 
+## 自助注册
+
+| 状态 | code | 是什么 |
+| --- | --- | --- |
+| 403 | `registration_closed` | 没带租户标识，租户没有开放注册，或者还差发信、限额没配好 |
+| 403 | `registration_daily_limit` | 今天的注册名额用完了 |
+| 400 | `email_domain_not_allowed` | 这种邮箱不收 |
+| 409 | `email_taken` | 这个邮箱已经有账号，直接登录 |
+| 400 | `email_code_wrong`、`email_code_expired`、`email_code_exhausted` | 验证码不对、过了 10 分钟、错了 5 次 |
+| 429 | `email_code_wait`、`email_code_daily_limit` | 发得太密，或者这个邮箱今天发满 10 封 |
+| 400 | `invite_required`、`invite_invalid`、`invite_disabled`、`invite_expired`、`invite_used_up` | 没填邀请码，或者邀请码用不了 |
+| 409 | `invite_repeated` | 这个邮箱用过这个邀请码 |
+| 403 | `invites_closed` | 管理员没开放注册，或者关了用户邀请 |
+| 400 | `invite_reward_without_limit` | 新账号没有总额度上限，送额度没处加，先填自带额度 |
+| 409 | `invite_personal` | 这是用户自己的邀请码，只能改备注、停用、启用 |
+| 409 | `invite_rules_in_use` | 这套邀请规则正在用，换成别的再删 |
+| 424 | `mail_send_failed` | 验证码没发出去，在「注册与邀请码」→「发信」里看原因 |
+
+怎么配见[注册与邀请码](/admin/registration)。
+
 表里没有的，一般是上游原样返回的错误，按上游的说明查。

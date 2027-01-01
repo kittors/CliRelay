@@ -32,10 +32,11 @@ Phones follow only the first choice and the text size. When a table does not fit
 
 | Address | For |
 | --- | --- |
-| `/manage/portal` | people with a username and password |
+| `/manage/portal?tenant=name` | this tenant's users, for signing in, and for signing up once you [open sign-up](/en/admin/registration) |
+| `/manage/portal` | users of any tenant, for signing in only |
 | `/manage/key` | people who only have a key |
 
-The icons in the Addresses tab copy them.
+The icons in the Addresses tab copy them. Switch to another tenant and the first address changes with it.
 
 The older `/manage/apikey-lookup` and `/manage/apikey-usage` redirect here, so links you already sent keep working.
 

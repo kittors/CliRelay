@@ -2,6 +2,9 @@ package management
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -75,17 +78,40 @@ func TestPortalUserBillsAKeyAtARateOfTheirOwn(t *testing.T) {
 			}
 		}
 	}
+	// Amounts are compared with the numbers of a page, not looked for in its text:
+	// "0.6" is also in a time like 11:11:50.607Z.
+	carries := func(page string, amount float64) bool {
+		t.Helper()
+		for decoder := json.NewDecoder(strings.NewReader(page)); ; {
+			token, err := decoder.Token()
+			if errors.Is(err, io.EOF) {
+				return false
+			}
+			if err != nil {
+				t.Fatalf("%s: %v", page, err)
+			}
+			if number, ok := token.(float64); ok && math.Abs(number-amount) < 1e-9 {
+				return true
+			}
+		}
+	}
 
 	const token = "cpt_alice-profiles"
 	call(http.MethodGet, "/portal/me", token, "", http.StatusOK, `"owned-key-rates":true`)
 	call(http.MethodPatch, "/portal/keys/"+key.ID, token, `{"pricing":{"rate":-1}}`, http.StatusBadRequest)
 	call(http.MethodPatch, "/portal/keys/"+key.ID, token, `{"pricing":{"rate":0.8}}`, http.StatusOK, `"pricing":{"rate":0.8}`)
 	silent(call(http.MethodPost, "/portal/keys", token, `{"name":"another","pricing":{"rate":2}}`, http.StatusCreated, `"pricing":{"rate":2}`), "owner-pricing")
-	usage.InsertRequestLog(usage.RequestLogEntry{APIKey: key.Key, Model: "sold", Source: "codex", Timestamp: time.Now().UTC(),
+	// The last moment with "0.6" in it, hh:mm:s0.607565933: the logs show the time in full.
+	const fraction = 607565933 * time.Nanosecond
+	loggedAt := time.Now().UTC().Add(-fraction).Truncate(10 * time.Second).Add(fraction)
+	usage.InsertRequestLog(usage.RequestLogEntry{APIKey: key.Key, Model: "sold", Source: "codex", Timestamp: loggedAt,
 		Tokens: usage.TokenStats{InputTokens: 1_000_000, TotalTokens: 1_000_000}})
 
 	mine := call(http.MethodGet, "/portal/keys", token, "", http.StatusOK, `"pricing":{"rate":0.8}`, `"lifetime-spending-used":0.8`, `"account-spending":{"day":0.6,"lifetime":0.6}`)
 	silent(mine, "real-spending", "owner-pricing")
+	if !carries(mine, 0.6) {
+		t.Fatalf("the amount of the account is not found in %s", mine)
+	}
 	call(http.MethodGet, "/end-users/"+f.alice+"/api-keys", "", "", http.StatusOK, `"owner-pricing":{"rate":0.8}`, `"lifetime-spending-used":0.8`, `"real-spending":{"day":1,"lifetime":1}`)
 	call(http.MethodPost, "/public/logs", token, `{"days":1}`, http.StatusOK, `"cost":0.6`)
 
@@ -95,9 +121,15 @@ func TestPortalUserBillsAKeyAtARateOfTheirOwn(t *testing.T) {
 	if err != nil || math.Abs(left-16) > 1e-9 {
 		t.Fatalf("left to the holder = %s", holder)
 	}
-	silent(holder, "0.6", "pricing")
-	silent(call(http.MethodPost, "/public/logs", "", `{"api_key":"`+key.Key+`","days":1}`, http.StatusOK, `"cost":0.8`), "0.6", "billing_rate")
-	silent(call(http.MethodPost, "/public/chart", "", `{"api_key":"`+key.Key+`","days":7}`, http.StatusOK, `"cost":0.8`), "0.6")
+	logs := call(http.MethodPost, "/public/logs", "", `{"api_key":"`+key.Key+`","days":1}`, http.StatusOK, `"cost":0.8`, loggedAt.Format(time.RFC3339Nano))
+	chart := call(http.MethodPost, "/public/chart", "", `{"api_key":"`+key.Key+`","days":7}`, http.StatusOK, `"cost":0.8`)
+	silent(holder, "pricing")
+	silent(logs, "billing_rate")
+	for _, page := range []string{holder, logs, chart} {
+		if carries(page, 0.6) {
+			t.Fatalf("%s gives away what the account pays", page)
+		}
+	}
 
 	// The account's own user reads its prices with the key and says who they are.
 	ctx := context.Background()

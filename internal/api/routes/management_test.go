@@ -26,7 +26,7 @@ func TestRegisterManagementRouteTable(t *testing.T) {
 		routes[key] = route
 	}
 
-	if got, want := len(routes), 481; got != want {
+	if got, want := len(routes), 501; got != want {
 		t.Fatalf("route count = %d, want %d", got, want)
 	}
 	if got, want := sortedRouteKeys(routes), expectedManagementRoutes(); !slices.Equal(got, want) {
@@ -258,6 +258,12 @@ func TestManagementRoutePermissionsComplete(t *testing.T) {
 		{http.MethodPut, "/v0/management/portal-access", "tenant_settings.write"},
 		{http.MethodGet, "/v0/management/portal-appearance", "tenant_settings.read"},
 		{http.MethodPut, "/v0/management/portal-appearance", "tenant_settings.write"},
+		{http.MethodGet, "/v0/management/registration", "end_users.read"},
+		{http.MethodGet, "/v0/management/registration/invite-rules", "end_users.read"},
+		{http.MethodPut, "/v0/management/registration/invite-rules/both", "end_users.write"},
+		{http.MethodPut, "/v0/management/registration/mail", "end_users.write"},
+		{http.MethodGet, "/v0/management/registration/records", "end_users.read"},
+		{http.MethodPatch, "/v0/management/registration/invite-codes/secret", "end_users.write"},
 		{http.MethodGet, "/v0/management/end-users/user-1/portal-access", "end_users.read"},
 		{http.MethodPut, "/v0/management/end-users/user-1/portal-access", "end_users.write"},
 		{http.MethodGet, "/v0/management/api-key-entries/key-1/portal-access", "api_keys.read"},
@@ -392,6 +398,12 @@ func expectedManagementRoutes() []string {
 		"GET /v0/portal/privacy-masking/records",
 		"GET /v0/portal/privacy-masking/records/:key",
 		"GET /v0/portal/access-freezes",
+		"GET /v0/portal/registration",
+		"GET /v0/portal/invites",
+		"POST /v0/portal/registration",
+		"POST /v0/portal/registration/code",
+		"POST /v0/portal/registration/code/verify",
+		"POST /v0/portal/registration/invite",
 		"GET /v0/portal/billing/overview",
 		"POST /v0/portal/billing/orders",
 		"GET /v0/portal/billing/orders",
@@ -513,6 +525,20 @@ func expectedManagementRoutes() []string {
 		"GET /v0/management/alerts/settings",
 		"POST /v0/management/alerts/test",
 		"PUT /v0/management/alerts/settings",
+		"GET /v0/management/registration",
+		"PUT /v0/management/registration/settings",
+		"PUT /v0/management/registration/mail",
+		"POST /v0/management/registration/mail/test",
+		"GET /v0/management/registration/invite-codes",
+		"POST /v0/management/registration/invite-codes",
+		"POST /v0/management/registration/invite-codes/batch",
+		"PATCH /v0/management/registration/invite-codes/:id",
+		"DELETE /v0/management/registration/invite-codes/:id",
+		"GET /v0/management/registration/invite-rules",
+		"POST /v0/management/registration/invite-rules",
+		"PUT /v0/management/registration/invite-rules/:id",
+		"DELETE /v0/management/registration/invite-rules/:id",
+		"GET /v0/management/registration/records",
 		"GET /v0/management/billing/settings",
 		"PUT /v0/management/billing/settings",
 		"POST /v0/management/billing/settings/test",

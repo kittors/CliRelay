@@ -211,6 +211,9 @@ func TestManagementAPIPostgresAllRoutesSmoke(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			path := postgresSmokePath(routePath)
 			body := postgresSmokeBody(method, routePath)
+			if routePath == "/v0/management/latest-version" {
+				stubLatestRelease(t)
+			}
 			rec := client.request(method, path, body)
 			if postgresSmokeAllowsStatus(routePath, rec.Code, rec.Body.String()) {
 				return
@@ -220,6 +223,33 @@ func TestManagementAPIPostgresAllRoutesSmoke(t *testing.T) {
 			}
 		})
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// stubLatestRelease stands in for GitHub until the test ends. The latest-version
+// route asks api.github.com, which limits anonymous requests by address: CI runners
+// share theirs, so the real answer is often a 403 and the route's a 502.
+func stubLatestRelease(t *testing.T) {
+	t.Helper()
+	original, asked := http.DefaultTransport, false
+	t.Cleanup(func() {
+		http.DefaultTransport = original
+		if !asked {
+			t.Error("the latest release was not asked of the stub")
+		}
+	})
+	http.DefaultTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "api.github.com" {
+			return nil, fmt.Errorf("unexpected request to %s", req.URL)
+		}
+		asked = true
+		rec := httptest.NewRecorder()
+		_, _ = rec.WriteString(`{"tag_name":"v0.0.0-smoke"}`)
+		return rec.Result(), nil
+	})
 }
 
 func setupPostgresManagementClient(t *testing.T) postgresManagementClient {

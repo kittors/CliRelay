@@ -226,6 +226,8 @@ func (h *Handler) GetPortalMe(c *gin.Context) {
 		"capabilities":        capabilities,
 		"word_policy_allowed": h.portalWordAllowed(c, user),
 		"billing_enabled":     features[portalaccess.Billing] && h.portalBillingEnabled(c, user),
+		// Whether there is a page for inviting others (invite_rules.go).
+		"invites_enabled": h.portalInvitesEnabled(c.Request.Context(), user.TenantID),
 		// Which parts of the portal this user gets (portal_access.go). An older
 		// backend does not send it, and everything it has is on then.
 		"portal_features": features,

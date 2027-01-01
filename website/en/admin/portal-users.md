@@ -2,6 +2,8 @@
 
 A portal user is somebody who uses the gateway. Each has one account with as many API keys as needed, all sharing one quota.
 
+Too many to add one by one? [Open sign-up](/en/admin/registration) and let them do it.
+
 <Shot name="portal-users" alt="The Portal Users page: menu on the left, list on the right">
 
 1. **Where it is**: Portal & Users → Portal Users in the menu.

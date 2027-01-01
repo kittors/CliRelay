@@ -356,12 +356,15 @@ type configCapabilities struct {
 	Tutorials bool `json:"tutorials"`
 	// QuotaResets: GET /quota-resets and /v0/management/public/quota-resets.
 	QuotaResets bool `json:"quota-resets"`
+	// Registration: the /registration routes (sign-up settings, mail channel, invite
+	// codes, records) and the portal's /v0/portal/registration.
+	Registration bool `json:"registration"`
 }
 
 // currentCapabilities is what this build declares, in GET /config and in
 // GET /v0/auth/me.
 func currentCapabilities() configCapabilities {
-	return configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, PortalFeatures: true, PortalSubjects: true, PortalAppearance: true, PortalKeys: true, Announcements: true, Tutorials: true, QuotaResets: true}
+	return configCapabilities{PayloadRulesDryRun: true, Alerts: true, PoolCapacity: true, PrivacyMasking: true, NodeMetrics: true, Billing: true, ServiceStatus: true, PortalAccess: true, PortalFeatures: true, PortalSubjects: true, PortalAppearance: true, PortalKeys: true, Announcements: true, Tutorials: true, QuotaResets: true, Registration: true}
 }
 
 func newConfigResponse(cfg *config.Config, versions map[string]int64) configResponse {

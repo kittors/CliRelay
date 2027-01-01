@@ -122,6 +122,12 @@ func laterRuntimeMigrations() []Migration {
 		// billed at them. See owner_rate_migrations.go.
 		{Version: "202612310001_owner_rates", SQL: ownerRatesSQL},
 		{Version: "202612310002_owner_billed_usage", SQL: ownerBilledUsageSQL},
+		// Portal sign-up: mail channel, email codes, invite codes, and a record per
+		// account opened this way. See signup_migrations.go.
+		{Version: "202701010001_portal_signup", SQL: signupSQL},
+		// Invite terms, a code for every portal user, and the rewards promised.
+		// See invite_rules_migrations.go.
+		{Version: "202701010002_invite_rules", SQL: inviteRulesSQL},
 	}
 }
 

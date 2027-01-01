@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/router-for-me/CLIProxyAPI/v6/internal/loginlockout"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -106,28 +105,14 @@ func (s *Service) Login(ctx context.Context, username, password, userAgent strin
 	}
 
 	accessTTL, refreshTTL := s.tenantTTL(ctx, u.TenantID)
-	accessPlain, accessHash, err := randomPrefixedToken(accessPrefix)
-	if err != nil {
-		return result, err
-	}
-	refreshPlain, refreshHash, err := randomPrefixedToken(refreshPrefix)
-	if err != nil {
-		return result, err
-	}
-	sessionID := uuid.NewString()
 	now := time.Now().UTC()
-	accessExp := now.Add(accessTTL)
-	refreshExp := now.Add(refreshTTL)
-	uaSum := sha256.Sum256([]byte(userAgent))
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return result, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `
-		INSERT INTO end_user_sessions (id, end_user_id, tenant_id, access_token_hash, refresh_token_hash, access_expires_at, refresh_expires_at, user_agent_hash)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, sessionID, u.ID, u.TenantID, accessHash, refreshHash, accessExp, refreshExp, hex.EncodeToString(uaSum[:])); err != nil {
+	opened, err := insertSessionTx(ctx, tx, u.TenantID, u.ID, userAgent, now, accessTTL, refreshTTL)
+	if err != nil {
 		return result, err
 	}
 	if _, err = tx.ExecContext(ctx, `
@@ -145,10 +130,7 @@ func (s *Service) Login(ctx context.Context, username, password, userAgent strin
 	u.LockedUntil = nil
 	nowLogin := now
 	u.LastLoginAt = &nowLogin
-	return LoginResult{
-		AccessToken: accessPlain, RefreshToken: refreshPlain, TokenType: "Bearer",
-		ExpiresAt: accessExp, RefreshExpiresAt: refreshExp, User: u, MustChangePassword: u.MustChangePassword,
-	}, nil
+	return opened.result(u), nil
 }
 
 func (s *Service) Authenticate(ctx context.Context, token string) (User, string, error) {

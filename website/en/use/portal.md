@@ -19,6 +19,8 @@ Ask whoever gave you the key what `your-host` is. The older addresses `/manage/a
 
 </Shot>
 
+No account yet? Ask your administrator for the **sign-up link**, or a friend for their **invite link**. Open it, enter your email, type the code you receive and choose a password. An invite link has the code filled in already and gives you extra credit.
+
 A few wrong attempts in a row lock the sign-in for a while; the page says how long. If you forgot the password, ask your administrator to reset it.
 
 ## How much is left
@@ -144,6 +146,12 @@ If your administrator keeps it on, the menu has a Guide: step by step, with pict
 3. **Steps**: press one to jump to it.
 
 </Shot>
+
+## Invite friends
+
+When your administrator allows it, the portal has an Invite page with your own code and link. One tap copies them, and a phone can share them directly.
+
+The page says what both of you get and how far each friend is. Rewards arrive by themselves and raise your total budget.
 
 ## When it does not work
 
